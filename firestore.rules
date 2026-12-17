@@ -1,0 +1,338 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidKexoTag(tag) {
+      return tag is string && tag.size() >= 4 && tag.size() <= 32 && tag.matches('^[a-zA-Z0-9_]{2,20}#[0-9]{4}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'kexoTag', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'kexoTag', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidKexoTag(data.kexoTag)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGamerProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'kexoTag', 'displayName', 'avatarColor', 'status',
+          'currentGame', 'streamPlatform', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'kexoTag', 'displayName', 'avatarColor', 'status',
+          'currentGame', 'streamPlatform', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidKexoTag(data.kexoTag)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.avatarColor is string && data.avatarColor.size() == 7 && data.avatarColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.status in ['online', 'gaming', 'recording', 'live', 'offline']
+        && data.currentGame is string && data.currentGame.size() <= 80
+        && data.streamPlatform is string && data.streamPlatform.size() <= 32
+        && data.bio is string && data.bio.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTagDirectoryEntry(data) {
+      return data.keys().hasAll(['uid', 'kexoTag', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'kexoTag', 'displayName', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidKexoTag(data.kexoTag)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'fromTag', 'fromName', 'toTag', 'toName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'fromTag', 'fromName', 'toTag', 'toName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && isValidKexoTag(data.fromTag)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 48
+        && isValidKexoTag(data.toTag)
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 48
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendLink(data, expectedOwnerUid, expectedFriendUid) {
+      return data.keys().hasAll(['ownerUid', 'friendUid', 'friendTag', 'friendName', 'requestId', 'addedAt'])
+        && data.keys().hasOnly(['ownerUid', 'friendUid', 'friendTag', 'friendName', 'requestId', 'addedAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.friendUid)
+        && data.ownerUid == expectedOwnerUid
+        && data.friendUid == expectedFriendUid
+        && data.ownerUid != data.friendUid
+        && isValidKexoTag(data.friendTag)
+        && data.friendName is string && data.friendName.size() >= 1 && data.friendName.size() <= 48
+        && isValidId(data.requestId)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidSquadInvite(data) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'fromTag', 'fromName', 'gameName',
+          'mode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'fromTag', 'fromName', 'gameName',
+          'mode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && isValidKexoTag(data.fromTag)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 48
+        && data.gameName is string && data.gameName.size() >= 1 && data.gameName.size() <= 80
+        && data.mode in ['co-stream', 'gameplay-squad', 'watch-party']
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Private User Account (PII Isolated - Owner Only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['kexoTag', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Master Gate Subcollection: Accepted Friends
+      match /friends/{friendUid} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        // Created atomically when recipient accepts a pending friend request
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && isValidFriendLink(incoming(), userId, friendUid)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/friendRequests/$(incoming().requestId))
+          && get(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.status == 'pending'
+          && get(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.toUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.status == 'accepted'
+          && (
+            (userId == request.auth.uid && friendUid == get(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.fromUid)
+            || (friendUid == request.auth.uid && userId == get(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.fromUid)
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && (request.auth.uid == userId || request.auth.uid == friendUid)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // 2. Public PII-Free Gamer Profiles (Exact UID Get Only - No List Scraping)
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidGamerProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidGamerProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'avatarColor', 'status', 'currentGame', 'streamPlatform', 'bio', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // 3. Exact Kexo Tag Directory (Lookup by exact sanitized tag key, no list)
+    match /tagDirectory/{tagKey} {
+      allow get: if isSignedIn() && isValidId(tagKey);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(tagKey)
+        && isValidTagDirectoryEntry(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/profiles/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(tagKey)
+        && existing().uid == request.auth.uid
+        && isValidTagDirectoryEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().kexoTag == existing().kexoTag
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(tagKey)
+        && existing().uid == request.auth.uid;
+    }
+
+    // 4. Friend Requests (Scoped to Sender & Recipient Only)
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/profiles/$(incoming().toUid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromTag == existing().fromTag
+        && incoming().fromName == existing().fromName
+        && incoming().toTag == existing().toTag
+        && incoming().toName == existing().toName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          (incoming().status == 'declined')
+          || (
+            incoming().status == 'accepted'
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/friends/$(existing().fromUid))
+            && existsAfter(/databases/$(database)/documents/users/$(existing().fromUid)/friends/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // 5. Squad / Co-Stream Invites (Strictly Accepted Friends Only)
+    match /squadInvites/{inviteId} {
+      allow get: if isSignedIn()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidSquadInvite(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/friends/$(incoming().toUid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidSquadInvite(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromTag == existing().fromTag
+        && incoming().fromName == existing().fromName
+        && incoming().gameName == existing().gameName
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in ['accepted', 'declined'];
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+  }
+}

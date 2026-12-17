@@ -1,0 +1,1269 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { FriendsView } from './components/FriendsView';
+import { LiveStreamView } from './components/LiveStreamView';
+import { PluginsView } from './components/PluginsView';
+import { PresetsView } from './components/PresetsView';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { RecordingsView } from './components/RecordingsView';
+import { SettingsView } from './components/SettingsView';
+import { StudioView } from './components/StudioView';
+import { TopBar } from './components/TopBar';
+import { INITIAL_STUDIO_STATE } from './data/defaultStudio';
+import { StudioMediaEngine } from './engine/mediaEngine';
+import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
+import { auth, db, testFirestoreConnection } from './lib/firebase';
+import {
+  AppTab,
+  AudioChannel,
+  AutomationMacro,
+  ObsLogEntry,
+  RecordingChapter,
+  RecordingItem,
+  RecordingPreset,
+  Scene,
+  SceneSource,
+  SourceKind,
+  StudioPlugin,
+  StudioSettings,
+  StudioState,
+  TransitionKind,
+} from './types/studio';
+import {
+  buildRecordingFilename,
+  detectGameTitleFromTrackLabel,
+  getFormatSpec,
+  matchesHotkey,
+  RECORDING_FORMATS,
+  RESOLUTION_SPECS,
+} from './utils/gameDetection';
+import { dispatchObsWebSocketRequest } from './utils/obsCompat';
+import {
+  createDefaultStreamConfig,
+  getStreamPlatformPreset,
+  StreamDestinationConfig,
+  StreamPlatformId,
+} from './utils/livestreamEngine';
+import {
+  applyRecordingPreset,
+  createCustomPreset,
+  evaluateMacros,
+} from './utils/presetsAndDesktop';
+import {
+  addScene,
+  createSource,
+  deleteScene,
+  reorderSources,
+  updateAudioChannel,
+  updateSceneById,
+} from './utils/studioLogic';
+
+const STORAGE_KEY = 'trgvc_capvyr_state_v1';
+
+function loadInitialState(): StudioState {
+  if (typeof window === 'undefined') return INITIAL_STUDIO_STATE;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return INITIAL_STUDIO_STATE;
+    const parsed = JSON.parse(raw) as Partial<StudioState>;
+    if (!parsed || !Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+      return INITIAL_STUDIO_STATE;
+    }
+
+    const validResolution = RESOLUTION_SPECS.some((r) => r.id === parsed.settings?.resolution)
+      ? parsed.settings!.resolution
+      : INITIAL_STUDIO_STATE.settings.resolution;
+    const validFormat = RECORDING_FORMATS.some((f) => f.id === parsed.settings?.format)
+      ? parsed.settings!.format
+      : INITIAL_STUDIO_STATE.settings.format;
+
+    return {
+      ...INITIAL_STUDIO_STATE,
+      ...parsed,
+      settings: {
+        ...INITIAL_STUDIO_STATE.settings,
+        ...(parsed.settings || {}),
+        resolution: validResolution,
+        format: validFormat,
+        privateHud: {
+          ...INITIAL_STUDIO_STATE.settings.privateHud,
+          ...(parsed.settings?.privateHud || {}),
+        },
+        hotkeys: {
+          ...INITIAL_STUDIO_STATE.settings.hotkeys,
+          ...(parsed.settings?.hotkeys || {}),
+        },
+      },
+      plugins:
+        Array.isArray(parsed.plugins) && parsed.plugins.length > 0
+          ? parsed.plugins
+          : INITIAL_STUDIO_STATE.plugins,
+      customPresets: Array.isArray(parsed.customPresets)
+        ? parsed.customPresets
+        : INITIAL_STUDIO_STATE.customPresets,
+      macros:
+        Array.isArray(parsed.macros) && parsed.macros.length > 0
+          ? parsed.macros
+          : INITIAL_STUDIO_STATE.macros,
+      audioChannels:
+        Array.isArray(parsed.audioChannels) && parsed.audioChannels.length > 0
+          ? parsed.audioChannels
+          : INITIAL_STUDIO_STATE.audioChannels,
+    };
+  } catch {
+    return INITIAL_STUDIO_STATE;
+  }
+}
+
+export default function App() {
+  const [state, setState] = useState<StudioState>(loadInitialState);
+  const [activeTab, setActiveTab] = useState<AppTab>('studio');
+  const [recordings, setRecordings] = useState<RecordingItem[]>([]);
+  const [obsLogs, setObsLogs] = useState<ObsLogEntry[]>([]);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  // Runtime capture & recording states
+  const [isRecording, setIsRecording] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [recordDurationSec, setRecordDurationSec] = useState(0);
+  const [recordedBytes, setRecordedBytes] = useState(0);
+  const [availableStorageBytes, setAvailableStorageBytes] = useState<number | null>(null);
+  const [replayBufferActive, setReplayBufferActive] = useState(false);
+  const [displayLive, setDisplayLive] = useState(false);
+  const [cameraLive, setCameraLive] = useState(false);
+  const [micLive, setMicLive] = useState(false);
+  const [privacyShieldActive, setPrivacyShieldActive] = useState(false);
+  const [preRollRemainingSec, setPreRollRemainingSec] = useState(0);
+
+  // Livestream state (streamKey held STRICTLY in memory — NEVER persisted to storage)
+  const [streamConfig, setStreamConfig] = useState<StreamDestinationConfig>(() =>
+    createDefaultStreamConfig('youtube')
+  );
+  const [isLive, setIsLive] = useState(false);
+  const [liveDurationSec, setLiveDurationSec] = useState(0);
+  const [liveStats, setLiveStats] = useState<LiveBroadcastStats | null>(null);
+
+  // Firebase Auth & pending friend request badge
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [pendingFriendCount, setPendingFriendCount] = useState(0);
+
+  const [transitionTrigger, setTransitionTrigger] = useState<{
+    id: number;
+    fromScene: Scene;
+    toScene: Scene;
+  } | null>(null);
+
+  const mediaEngineRef = useRef<StudioMediaEngine | null>(null);
+  if (!mediaEngineRef.current) {
+    mediaEngineRef.current = new StudioMediaEngine();
+  }
+  const broadcasterRef = useRef<KexoWhipBroadcaster | null>(null);
+  if (!broadcasterRef.current) {
+    broadcasterRef.current = new KexoWhipBroadcaster();
+  }
+  const programCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeChaptersRef = useRef<RecordingChapter[]>([]);
+  const statusTimerRef = useRef<number | null>(null);
+  const preRollTimerRef = useRef<number | null>(null);
+  const recordDurationRef = useRef(0);
+  recordDurationRef.current = recordDurationSec;
+  const recordingStartDateRef = useRef<Date>(new Date());
+
+  const formatStatuses = useMemo(
+    () => mediaEngineRef.current?.getSupportedFormatStatuses() ?? [],
+    []
+  );
+
+  const flashStatus = useCallback((msg: string) => {
+    setStatusMessage(msg);
+    if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = window.setTimeout(() => setStatusMessage(null), 4000);
+  }, []);
+
+  // Query real available browser/disk storage quota for the Private HUD & Storage Calculator
+  useEffect(() => {
+    const queryStorage = async () => {
+      if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+        try {
+          const est = await navigator.storage.estimate();
+          if (typeof est.quota === 'number') {
+            const used = typeof est.usage === 'number' ? est.usage : 0;
+            setAvailableStorageBytes(Math.max(0, est.quota - used));
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+    queryStorage();
+  }, [recordings.length]);
+
+  // Persist studio configuration to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [state]);
+
+  // Sync audio mixer channel gain/filters with Web Audio graph
+  useEffect(() => {
+    mediaEngineRef.current?.syncAudioChannels(state.audioChannels);
+  }, [state.audioChannels]);
+
+  // Cleanup media engine & broadcaster on unmount
+  useEffect(() => {
+    const engine = mediaEngineRef.current;
+    const broadcaster = broadcasterRef.current;
+    return () => {
+      if (preRollTimerRef.current) window.clearInterval(preRollTimerRef.current);
+      broadcaster?.stopBroadcast();
+      engine?.dispose();
+    };
+  }, []);
+
+  // Firebase Auth listener & startup connectivity check
+  useEffect(() => {
+    testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setAuthUser(u);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Track pending incoming friend request count for TopBar indicator when signed in
+  useEffect(() => {
+    if (!authReady || !authUser) {
+      setPendingFriendCount(0);
+      return;
+    }
+    const q = query(
+      collection(db, 'friendRequests'),
+      where('toUid', '==', authUser.uid),
+      limit(20)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const pending = snap.docs.filter((d) => d.data().status === 'pending').length;
+        setPendingFriendCount(pending);
+      },
+      () => {
+        // Silent badge listener failure — FriendsView handles full error reporting
+      }
+    );
+    return () => unsub();
+  }, [authReady, authUser]);
+
+  // Recording duration ticker
+  useEffect(() => {
+    if (!isRecording || isPaused) return;
+    const id = window.setInterval(() => {
+      setRecordDurationSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRecording, isPaused]);
+
+  // Livestream duration ticker
+  useEffect(() => {
+    if (!isLive) return;
+    const id = window.setInterval(() => {
+      setLiveDurationSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isLive]);
+
+  const handleSelectScene = useCallback(
+    (sceneId: string) => {
+      setState((prev) => {
+        const target = prev.scenes.find((s) => s.id === sceneId);
+        if (!target) return prev;
+        if (prev.studioMode) {
+          return {
+            ...prev,
+            previewSceneId: sceneId,
+            selectedSourceId: target.sources[target.sources.length - 1]?.id ?? null,
+          };
+        }
+        const current = prev.scenes.find((s) => s.id === prev.activeSceneId);
+        if (current && current.id !== target.id) {
+          setTransitionTrigger({ id: Date.now(), fromScene: current, toScene: target });
+          const autoMark = prev.plugins.some(
+            (p) => p.id === 'obs-source-record' && p.enabled && p.config.autoMarkSceneSwitch
+          );
+          if (isRecording && autoMark) {
+            activeChaptersRef.current.push({
+              timeSec: recordDurationRef.current,
+              label: `Scene: ${target.name}`,
+            });
+          }
+        }
+        return {
+          ...prev,
+          activeSceneId: sceneId,
+          selectedSourceId: target.sources[target.sources.length - 1]?.id ?? null,
+        };
+      });
+    },
+    [isRecording]
+  );
+
+  const handleTransitionToProgram = useCallback(() => {
+    setState((prev) => {
+      const fromScene = prev.scenes.find((s) => s.id === prev.activeSceneId);
+      const toScene = prev.scenes.find((s) => s.id === prev.previewSceneId);
+      if (!fromScene || !toScene) return prev;
+      setTransitionTrigger({ id: Date.now(), fromScene, toScene });
+      return {
+        ...prev,
+        activeSceneId: toScene.id,
+      };
+    });
+    flashStatus('Transitioned Preview to Program');
+  }, [flashStatus]);
+
+  const handleTogglePrivacyShield = useCallback(() => {
+    setPrivacyShieldActive((prev) => {
+      const next = !prev;
+      // Mute microphone automatically when Privacy Shield engages so private audio cannot leak
+      setState((st) => ({
+        ...st,
+        audioChannels: st.audioChannels.map((c) =>
+          c.id === 'ch-mic' ? { ...c, muted: next } : c
+        ),
+      }));
+      flashStatus(
+        next
+          ? 'Privacy Shield ON — output blanked & mic muted'
+          : 'Privacy Shield OFF — output restored'
+      );
+      return next;
+    });
+  }, [flashStatus]);
+
+  const startRecordingNow = useCallback(() => {
+    if (isRecording) return;
+    const canvas = programCanvasRef.current;
+    const engine = mediaEngineRef.current;
+    if (!canvas || !engine) {
+      flashStatus('Switch to Studio view to start recording.');
+      setActiveTab('studio');
+      return;
+    }
+    const res = engine.startRecording(canvas, state.settings, (bytes) => {
+      setRecordedBytes(bytes);
+    });
+    if (!res.ok) {
+      flashStatus(res.error || 'Unable to start recording.');
+      return;
+    }
+    recordingStartDateRef.current = new Date();
+    activeChaptersRef.current = [];
+    setRecordDurationSec(0);
+    setRecordedBytes(0);
+    setIsPaused(false);
+    setIsRecording(true);
+
+    // Execute Advanced Scene Switcher macros for recording start
+    const macroPluginActive = state.plugins.some(
+      (p) => p.id === 'obs-advanced-scene-switcher' && p.installed && p.enabled
+    );
+    if (macroPluginActive) {
+      const triggered = evaluateMacros(state.macros, 'on-record-start');
+      for (const macro of triggered) {
+        if (macro.action === 'switch-scene' && macro.targetSceneId) {
+          setState((prev) =>
+            prev.scenes.some((s) => s.id === macro.targetSceneId)
+              ? { ...prev, activeSceneId: macro.targetSceneId! }
+              : prev
+          );
+        } else if (macro.action === 'show-hud') {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              privateHud: { ...prev.settings.privateHud, enabled: true },
+            },
+          }));
+        }
+      }
+    }
+
+    const fmt = getFormatSpec(state.settings.format);
+    flashStatus(`Recording ${state.settings.activeGameName || 'Gameplay'} (${fmt.codecLabel})`);
+  }, [flashStatus, isRecording, state.macros, state.plugins, state.settings]);
+
+  const handleStartRecording = useCallback(() => {
+    if (isRecording || preRollRemainingSec > 0) return;
+    const delay = state.settings.preRollCountdownSec;
+    if (!delay || activeTab !== 'studio') {
+      startRecordingNow();
+      return;
+    }
+    setPreRollRemainingSec(delay);
+    let remaining = delay;
+    if (preRollTimerRef.current) window.clearInterval(preRollTimerRef.current);
+    preRollTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (preRollTimerRef.current) {
+          window.clearInterval(preRollTimerRef.current);
+          preRollTimerRef.current = null;
+        }
+        setPreRollRemainingSec(0);
+        startRecordingNow();
+      } else {
+        setPreRollRemainingSec(remaining);
+      }
+    }, 1000);
+  }, [activeTab, isRecording, preRollRemainingSec, startRecordingNow, state.settings.preRollCountdownSec]);
+
+  const handleStopRecording = useCallback(async () => {
+    if (!isRecording) return;
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    const duration = Math.max(1, recordDurationRef.current);
+    const chapters = [...activeChaptersRef.current];
+    const startDate = recordingStartDateRef.current;
+    const result = await engine.stopRecording();
+    setIsRecording(false);
+    setIsPaused(false);
+    setRecordDurationSec(0);
+    setRecordedBytes(0);
+    activeChaptersRef.current = [];
+
+    if (result && result.blob.size > 0) {
+      const url = URL.createObjectURL(result.blob);
+      const fmt = getFormatSpec(state.settings.format);
+      const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+      const named = buildRecordingFilename(gameName, startDate, fmt.extension);
+      const item: RecordingItem = {
+        id: `rec-${Date.now().toString(36)}`,
+        title: named.displayTitle,
+        filename: named.filename,
+        gameName,
+        createdAt: startDate.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        durationSec: duration,
+        sizeBytes: result.blob.size,
+        resolution: state.settings.resolution,
+        fps: state.settings.fps,
+        codecLabel: fmt.codecLabel,
+        mimeType: result.mimeType,
+        kind: 'recording',
+        url,
+        chapters,
+      };
+      setRecordings((prev) => [item, ...prev]);
+      flashStatus(`Saved ${named.filename}`);
+    } else {
+      flashStatus('Recording stopped');
+    }
+  }, [
+    flashStatus,
+    isRecording,
+    state.settings.activeGameName,
+    state.settings.format,
+    state.settings.fps,
+    state.settings.resolution,
+  ]);
+
+  // Auto-Split long recordings cleanly to protect marathon gameplay sessions
+  useEffect(() => {
+    const splitMins = state.settings.autoSplitMinutes;
+    if (!isRecording || isPaused || splitMins <= 0) return;
+    if (recordDurationSec > 0 && recordDurationSec >= splitMins * 60) {
+      handleStopRecording().then(() => {
+        window.setTimeout(() => startRecordingNow(), 250);
+      });
+    }
+  }, [
+    handleStopRecording,
+    isPaused,
+    isRecording,
+    recordDurationSec,
+    startRecordingNow,
+    state.settings.autoSplitMinutes,
+  ]);
+
+  const handleSelectStreamPlatform = useCallback((platformId: StreamPlatformId) => {
+    const preset = getStreamPlatformPreset(platformId);
+    setStreamConfig((prev) => ({
+      ...prev,
+      platformId: preset.id,
+      ingestUrl: preset.defaultIngestUrl,
+      bitrateKbps: preset.recommendedBitrateKbps,
+      fps: preset.recommendedFps,
+      resolution: preset.recommendedResolution,
+      vodDmcaProtection: preset.requiresVodExclusion ? true : prev.vodDmcaProtection,
+    }));
+  }, []);
+
+  const handleStartBroadcast = useCallback(
+    async (testMode: boolean) => {
+      const canvas = programCanvasRef.current;
+      const broadcaster = broadcasterRef.current;
+      const engine = mediaEngineRef.current;
+      if (!canvas || !broadcaster) {
+        flashStatus('Open Studio once to initialize the video canvas.');
+        return;
+      }
+
+      if (streamConfig.privacyShieldOnStart && !privacyShieldActive) {
+        setPrivacyShieldActive(true);
+      }
+
+      const audioStream = engine?.getMixedAudioStream() || null;
+      const res = await broadcaster.startBroadcast(
+        canvas,
+        audioStream,
+        streamConfig,
+        testMode,
+        (stats) => setLiveStats(stats)
+      );
+
+      if (!res.ok) {
+        flashStatus(res.error || 'Could not start broadcast.');
+        return;
+      }
+
+      setLiveDurationSec(0);
+      setIsLive(true);
+      if (streamConfig.autoRecordWhileLive && !isRecording) {
+        startRecordingNow();
+      }
+      const preset = getStreamPlatformPreset(streamConfig.platformId);
+      flashStatus(
+        testMode
+          ? `Safe Test Broadcast live (${preset.shortName} profile)`
+          : `Live on ${preset.name} via encrypted WebRTC`
+      );
+    },
+    [flashStatus, isRecording, privacyShieldActive, startRecordingNow, streamConfig]
+  );
+
+  const handleStopBroadcast = useCallback(() => {
+    broadcasterRef.current?.stopBroadcast();
+    setIsLive(false);
+    setLiveDurationSec(0);
+    setLiveStats(null);
+    flashStatus('Broadcast ended safely');
+  }, [flashStatus]);
+
+  const handleToggleRecord = useCallback(() => {
+    if (isRecording) {
+      handleStopRecording();
+    } else {
+      handleStartRecording();
+    }
+  }, [handleStartRecording, handleStopRecording, isRecording]);
+
+  const handleTogglePause = useCallback(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine || !isRecording) return;
+    if (isPaused) {
+      engine.resumeRecording();
+      setIsPaused(false);
+      flashStatus('Recording resumed');
+    } else {
+      engine.pauseRecording();
+      setIsPaused(true);
+      flashStatus('Recording paused');
+    }
+  }, [flashStatus, isPaused, isRecording]);
+
+  const handleTakeScreenshot = useCallback(async () => {
+    const canvas = programCanvasRef.current;
+    const engine = mediaEngineRef.current;
+    if (!canvas || !engine) return;
+    const snap = await engine.captureCanvasSnapshot(canvas);
+    if (!snap) {
+      flashStatus('Could not capture screenshot.');
+      return;
+    }
+    const now = new Date();
+    const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+    const named = buildRecordingFilename(gameName, now, 'png');
+    const item: RecordingItem = {
+      id: `snap-${Date.now().toString(36)}`,
+      title: named.displayTitle,
+      filename: named.filename,
+      gameName,
+      createdAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      durationSec: 0,
+      sizeBytes: snap.blob.size,
+      resolution: state.settings.resolution,
+      fps: state.settings.fps,
+      codecLabel: 'PNG Lossless',
+      mimeType: 'image/png',
+      kind: 'screenshot',
+      url: snap.dataUrl,
+      chapters: [],
+    };
+    setRecordings((prev) => [item, ...prev]);
+    flashStatus(`Saved ${named.filename}`);
+  }, [flashStatus, state.settings.activeGameName, state.settings.fps, state.settings.resolution]);
+
+  const handleToggleReplayBuffer = useCallback(() => {
+    const canvas = programCanvasRef.current;
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (replayBufferActive) {
+      engine.stopReplayBuffer();
+      setReplayBufferActive(false);
+      flashStatus('Replay Buffer stopped');
+    } else if (canvas) {
+      const started = engine.startReplayBuffer(canvas, state.settings);
+      if (started) {
+        setReplayBufferActive(true);
+        flashStatus(`Replay Buffer active (rolling ${state.settings.replayBufferSeconds}s)`);
+      } else {
+        flashStatus('Replay Buffer unavailable in this browser.');
+      }
+    }
+  }, [flashStatus, replayBufferActive, state.settings]);
+
+  const handleSaveReplay = useCallback(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine || !replayBufferActive) return;
+    const clip = engine.saveReplayClip();
+    if (!clip || clip.blob.size === 0) {
+      flashStatus('Buffering replay frames... try again in a second.');
+      return;
+    }
+    const url = URL.createObjectURL(clip.blob);
+    const now = new Date();
+    const fmt = getFormatSpec(state.settings.format);
+    const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+    const named = buildRecordingFilename(`${gameName}_Replay`, now, fmt.extension);
+    const item: RecordingItem = {
+      id: `rep-${Date.now().toString(36)}`,
+      title: named.displayTitle,
+      filename: named.filename,
+      gameName,
+      createdAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      durationSec: clip.durationSec,
+      sizeBytes: clip.blob.size,
+      resolution: state.settings.resolution,
+      fps: state.settings.fps,
+      codecLabel: fmt.codecLabel,
+      mimeType: clip.mimeType,
+      kind: 'replay',
+      url,
+      chapters: [],
+    };
+    setRecordings((prev) => [item, ...prev]);
+    flashStatus(`Saved replay ${named.filename}`);
+  }, [
+    flashStatus,
+    replayBufferActive,
+    state.settings.activeGameName,
+    state.settings.format,
+    state.settings.fps,
+    state.settings.resolution,
+  ]);
+
+  const handleToggleDisplayCapture = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (displayLive) {
+      engine.stopDisplayCapture();
+      setDisplayLive(false);
+      flashStatus('Game / screen capture stopped');
+      return;
+    }
+    const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
+    const res = await engine.startDisplayCapture(desktopCh, () => {
+      setDisplayLive(false);
+      flashStatus('Capture window closed');
+    });
+    if (res.ok) {
+      setDisplayLive(true);
+      if (state.settings.autoDetectGame && res.label) {
+        const detected = detectGameTitleFromTrackLabel(res.label);
+        if (detected) {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, activeGameName: detected },
+          }));
+          flashStatus(`Detected game: ${detected}`);
+          return;
+        }
+      }
+      flashStatus(`Capturing: ${res.label}`);
+    } else {
+      flashStatus(res.error || 'Screen capture cancelled');
+    }
+  }, [displayLive, flashStatus, state.audioChannels, state.settings.autoDetectGame]);
+
+  const handleToggleCameraCapture = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (cameraLive) {
+      engine.stopCameraCapture();
+      setCameraLive(false);
+      flashStatus('Camera stopped');
+      return;
+    }
+    const res = await engine.startCameraCapture();
+    if (res.ok) {
+      setCameraLive(true);
+      flashStatus(`Camera live: ${res.label}`);
+    } else {
+      flashStatus(res.error || 'Camera access unavailable');
+    }
+  }, [cameraLive, flashStatus]);
+
+  const handleToggleMicCapture = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (micLive) {
+      engine.stopMicCapture();
+      setMicLive(false);
+      flashStatus('Microphone disconnected');
+      return;
+    }
+    const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+    const res = await engine.startMicCapture(micCh);
+    if (res.ok) {
+      setMicLive(true);
+      flashStatus(`Microphone live: ${res.label}`);
+    } else {
+      flashStatus(res.error || 'Microphone access unavailable');
+    }
+  }, [flashStatus, micLive, state.audioChannels]);
+
+  const handleAddChapterMarker = useCallback(() => {
+    const plugin = state.plugins.find((p) => p.id === 'obs-source-record');
+    const prefix = String(plugin?.config.defaultMarkerPrefix || 'Highlight');
+    const count = activeChaptersRef.current.length + 1;
+    activeChaptersRef.current.push({
+      timeSec: recordDurationRef.current,
+      label: `${prefix} ${count}`,
+    });
+    flashStatus(`Marked chapter "${prefix} ${count}"`);
+  }, [flashStatus, state.plugins]);
+
+  const handleExecuteObsCommand = useCallback(
+    (requestType: string, requestData: Record<string, unknown>) => {
+      const now = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const reqEntry: ObsLogEntry = {
+        id: `log-req-${Date.now()}-${Math.random()}`,
+        timestamp: now,
+        direction: 'request',
+        requestType,
+        payload: JSON.stringify(requestData, null, 2),
+        ok: true,
+      };
+
+      const res = dispatchObsWebSocketRequest(
+        requestType,
+        requestData,
+        state,
+        { isRecording, recordDurationSec: recordDurationRef.current },
+        {
+          setActiveScene: (sceneId) => handleSelectScene(sceneId),
+          toggleChannelMute: (channelId) =>
+            setState((prev) => ({
+              ...prev,
+              audioChannels: prev.audioChannels.map((c) =>
+                c.id === channelId ? { ...c, muted: !c.muted } : c
+              ),
+            })),
+          setSourceVisibility: (sceneId, sourceId, visible) =>
+            setState((prev) => ({
+              ...prev,
+              scenes: updateSceneById(prev.scenes, sceneId, (sc) => ({
+                ...sc,
+                sources: sc.sources.map((s) => (s.id === sourceId ? { ...s, visible } : s)),
+              })),
+            })),
+          startRecording: handleStartRecording,
+          stopRecording: handleStopRecording,
+          takeScreenshot: handleTakeScreenshot,
+        }
+      );
+
+      const resEntry: ObsLogEntry = {
+        id: `log-res-${Date.now()}-${Math.random()}`,
+        timestamp: now,
+        direction: 'response',
+        requestType,
+        payload: JSON.stringify(
+          { requestStatus: res.requestStatus, responseData: res.responseData },
+          null,
+          2
+        ),
+        ok: res.ok,
+      };
+
+      setObsLogs((prev) => [resEntry, reqEntry, ...prev].slice(0, 40));
+    },
+    [
+      handleSelectScene,
+      handleStartRecording,
+      handleStopRecording,
+      handleTakeScreenshot,
+      isRecording,
+      state,
+    ]
+  );
+
+  // Global configurable shortcuts for separate Record, Pause, Stop, Private HUD, and Studio controls
+  useEffect(() => {
+    if (!state.settings.hotkeysEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const hk = state.settings.hotkeys;
+
+      // Number keys 1-5 switch scenes (only without modifiers)
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (state.scenes[idx]) {
+          handleSelectScene(state.scenes[idx].id);
+        }
+        return;
+      }
+
+      if (matchesHotkey(e, hk.startRecord)) {
+        e.preventDefault();
+        if (!isRecording) {
+          handleStartRecording();
+        }
+      } else if (matchesHotkey(e, hk.pauseResume)) {
+        e.preventDefault();
+        if (isRecording) {
+          handleTogglePause();
+        }
+      } else if (matchesHotkey(e, hk.stopRecord)) {
+        e.preventDefault();
+        if (isRecording) {
+          handleStopRecording();
+        }
+      } else if (matchesHotkey(e, hk.toggleHud)) {
+        e.preventDefault();
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            privateHud: {
+              ...prev.settings.privateHud,
+              enabled: !prev.settings.privateHud.enabled,
+            },
+          },
+        }));
+      } else if (matchesHotkey(e, hk.privacyShield)) {
+        e.preventDefault();
+        handleTogglePrivacyShield();
+      } else if (matchesHotkey(e, hk.screenshot)) {
+        e.preventDefault();
+        handleTakeScreenshot();
+      } else if (matchesHotkey(e, hk.saveReplay) && replayBufferActive) {
+        e.preventDefault();
+        handleSaveReplay();
+      } else if (matchesHotkey(e, hk.toggleMuteMic)) {
+        e.preventDefault();
+        setState((prev) => ({
+          ...prev,
+          audioChannels: prev.audioChannels.map((c) =>
+            c.id === 'ch-mic' ? { ...c, muted: !c.muted } : c
+          ),
+        }));
+      } else if (matchesHotkey(e, hk.transition) && state.studioMode) {
+        e.preventDefault();
+        handleTransitionToProgram();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleSaveReplay,
+    handleSelectScene,
+    handleStartRecording,
+    handleStopRecording,
+    handleTakeScreenshot,
+    handleTogglePause,
+    handleTogglePrivacyShield,
+    handleTransitionToProgram,
+    isRecording,
+    replayBufferActive,
+    state.scenes,
+    state.settings.hotkeys,
+    state.settings.hotkeysEnabled,
+    state.studioMode,
+  ]);
+
+  const activePluginsCount = state.plugins.filter((p) => p.installed && p.enabled).length;
+
+  return (
+    <div
+      className="h-screen w-full flex flex-col bg-[#09090B] text-[#FAFAFA] overflow-hidden"
+      data-recording={isRecording ? 'true' : 'false'}
+      data-paused={isPaused ? 'true' : 'false'}
+      data-active-tab={activeTab}
+    >
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        isRecording={isRecording}
+        isPaused={isPaused}
+        isLive={isLive}
+        recordDurationSec={recordDurationSec}
+        recordingsCount={recordings.length}
+        activePluginsCount={activePluginsCount}
+        pendingFriendCount={pendingFriendCount}
+        onToggleRecord={handleToggleRecord}
+      />
+
+      <div className={activeTab === 'studio' ? 'flex-1 flex min-h-0' : 'hidden'}>
+        <StudioView
+          state={state}
+          mediaEngine={mediaEngineRef.current}
+          programCanvasRef={programCanvasRef}
+          isVisible={activeTab === 'studio'}
+          isRecording={isRecording}
+          isPaused={isPaused}
+          recordDurationSec={recordDurationSec}
+          recordedBytes={recordedBytes}
+          availableStorageBytes={availableStorageBytes}
+          replayBufferActive={replayBufferActive}
+          displayLive={displayLive}
+          cameraLive={cameraLive}
+          micLive={micLive}
+          transitionTrigger={transitionTrigger}
+          statusMessage={statusMessage}
+          onSelectScene={handleSelectScene}
+          onAddScene={(name) => setState((prev) => addScene(prev, name))}
+          onDeleteScene={(sceneId) => setState((prev) => deleteScene(prev, sceneId))}
+          onSelectSource={(sourceId) => setState((prev) => ({ ...prev, selectedSourceId: sourceId }))}
+          onAddSource={(kind: SourceKind, name: string, extra) => {
+            setState((prev) => {
+              const targetSceneId = prev.studioMode ? prev.previewSceneId : prev.activeSceneId;
+              const targetScene = prev.scenes.find((s) => s.id === targetSceneId);
+              if (!targetScene) return prev;
+              const src = createSource(kind, name, targetScene.sources.length);
+              if (extra?.text && kind === 'text') src.settings.text = extra.text;
+              if (extra?.url && kind === 'browser') src.settings.url = extra.url;
+              if (extra?.color && kind === 'color') src.settings.color = extra.color;
+              return {
+                ...prev,
+                scenes: updateSceneById(prev.scenes, targetSceneId, (sc) => ({
+                  ...sc,
+                  sources: [...sc.sources, src],
+                })),
+                selectedSourceId: src.id,
+              };
+            });
+            flashStatus(`Added source "${name}"`);
+          }}
+          onUpdateSource={(sceneId: string, sourceId: string, patch: Partial<SceneSource>) => {
+            setState((prev) => ({
+              ...prev,
+              scenes: updateSceneById(prev.scenes, sceneId, (sc) => ({
+                ...sc,
+                sources: sc.sources.map((s) => (s.id === sourceId ? { ...s, ...patch } : s)),
+              })),
+            }));
+          }}
+          onReorderSource={(sceneId: string, sourceId: string, dir: 'up' | 'down') => {
+            setState((prev) => ({
+              ...prev,
+              scenes: updateSceneById(prev.scenes, sceneId, (sc) => ({
+                ...sc,
+                sources: reorderSources(sc.sources, sourceId, dir),
+              })),
+            }));
+          }}
+          onDeleteSource={(sceneId: string, sourceId: string) => {
+            setState((prev) => ({
+              ...prev,
+              scenes: updateSceneById(prev.scenes, sceneId, (sc) => ({
+                ...sc,
+                sources: sc.sources.filter((s) => s.id !== sourceId),
+              })),
+              selectedSourceId: prev.selectedSourceId === sourceId ? null : prev.selectedSourceId,
+            }));
+          }}
+          onToggleStudioMode={() =>
+            setState((prev) => ({
+              ...prev,
+              studioMode: !prev.studioMode,
+              previewSceneId: prev.previewSceneId || prev.activeSceneId,
+            }))
+          }
+          onTransitionToProgram={handleTransitionToProgram}
+          onChangeTransition={(kind: TransitionKind, durationMs: number) =>
+            setState((prev) => ({
+              ...prev,
+              transitionKind: kind,
+              transitionDurationMs: durationMs,
+            }))
+          }
+          onToggleDisplayCapture={handleToggleDisplayCapture}
+          onToggleCameraCapture={handleToggleCameraCapture}
+          onToggleMicCapture={handleToggleMicCapture}
+          onUpdateAudioChannel={(channelId: string, patch: Partial<AudioChannel>) =>
+            setState((prev) => ({
+              ...prev,
+              audioChannels: updateAudioChannel(prev.audioChannels, channelId, patch),
+            }))
+          }
+          onStopRecording={handleStopRecording}
+          onTogglePause={handleTogglePause}
+          onToggleReplayBuffer={handleToggleReplayBuffer}
+          onSaveReplay={handleSaveReplay}
+          onTakeScreenshot={handleTakeScreenshot}
+          onAddChapterMarker={handleAddChapterMarker}
+          onChangeGameName={(name) =>
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, activeGameName: name },
+            }))
+          }
+          onTogglePrivateHud={() =>
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                privateHud: {
+                  ...prev.settings.privateHud,
+                  enabled: !prev.settings.privateHud.enabled,
+                },
+              },
+            }))
+          }
+          privacyShieldActive={privacyShieldActive}
+          onTogglePrivacyShield={handleTogglePrivacyShield}
+          preRollRemainingSec={preRollRemainingSec}
+          isLive={isLive}
+        />
+      </div>
+
+      {activeTab === 'live' && (
+        <LiveStreamView
+          config={streamConfig}
+          settings={state.settings}
+          isLive={isLive}
+          liveDurationSec={liveDurationSec}
+          liveStats={liveStats}
+          privacyShieldActive={privacyShieldActive}
+          onUpdateConfig={(patch) => setStreamConfig((prev) => ({ ...prev, ...patch }))}
+          onSelectPlatform={handleSelectStreamPlatform}
+          onStartBroadcast={handleStartBroadcast}
+          onStopBroadcast={handleStopBroadcast}
+          onTogglePrivacyShield={handleTogglePrivacyShield}
+          onSyncStudioToStream={() => {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                resolution: streamConfig.resolution,
+                fps: streamConfig.fps,
+                videoBitrateKbps: streamConfig.bitrateKbps,
+                vodAudioTrackExclusion: streamConfig.vodDmcaProtection,
+              },
+            }));
+            flashStatus(`Synced Studio output to ${streamConfig.resolution} @ ${streamConfig.fps}fps`);
+          }}
+        />
+      )}
+
+      {activeTab === 'friends' && (
+        <FriendsView
+          user={authUser}
+          authReady={authReady}
+          activeGameName={state.settings.activeGameName}
+          isRecording={isRecording}
+          isLive={isLive}
+          livePlatformName={getStreamPlatformPreset(streamConfig.platformId).shortName}
+          onStatusNotice={flashStatus}
+        />
+      )}
+
+      {activeTab === 'presets' && (
+        <PresetsView
+          settings={state.settings}
+          customPresets={state.customPresets}
+          macros={state.macros}
+          scenes={state.scenes}
+          availableStorageBytes={availableStorageBytes}
+          onApplyPreset={(preset: RecordingPreset) => {
+            setState((prev) => ({
+              ...prev,
+              settings: applyRecordingPreset(prev.settings, preset),
+            }));
+            flashStatus(`Applied preset "${preset.name}"`);
+          }}
+          onUpdateSettings={(patch: Partial<StudioSettings>) => {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, ...patch },
+            }));
+            flashStatus('Applied hardware optimization profile');
+          }}
+          onSaveCustomPreset={(name: string, tagline: string) => {
+            const created = createCustomPreset(name, tagline, state.settings);
+            setState((prev) => ({
+              ...prev,
+              customPresets: [created, ...prev.customPresets],
+              settings: { ...prev.settings, activePresetId: created.id },
+            }));
+            flashStatus(`Saved custom preset "${created.name}"`);
+          }}
+          onDeleteCustomPreset={(presetId: string) => {
+            setState((prev) => ({
+              ...prev,
+              customPresets: prev.customPresets.filter((p) => p.id !== presetId),
+              settings:
+                prev.settings.activePresetId === presetId
+                  ? { ...prev.settings, activePresetId: 'custom' }
+                  : prev.settings,
+            }));
+          }}
+          onToggleMacro={(macroId: string) => {
+            setState((prev) => ({
+              ...prev,
+              macros: prev.macros.map((m) =>
+                m.id === macroId ? { ...m, enabled: !m.enabled } : m
+              ),
+            }));
+          }}
+          onAddMacro={(macro: Omit<AutomationMacro, 'id'>) => {
+            setState((prev) => ({
+              ...prev,
+              macros: [
+                ...prev.macros,
+                { ...macro, id: `macro-${Date.now().toString(36)}` },
+              ],
+            }));
+            flashStatus('Added automation macro');
+          }}
+          onDeleteMacro={(macroId: string) => {
+            setState((prev) => ({
+              ...prev,
+              macros: prev.macros.filter((m) => m.id !== macroId),
+            }));
+          }}
+          onGoToStudio={() => setActiveTab('studio')}
+        />
+      )}
+
+      {activeTab === 'plugins' && (
+        <PluginsView
+          state={state}
+          obsLogs={obsLogs}
+          onTogglePluginEnabled={(pluginId) =>
+            setState((prev) => ({
+              ...prev,
+              plugins: prev.plugins.map((p) =>
+                p.id === pluginId ? { ...p, enabled: !p.enabled } : p
+              ),
+            }))
+          }
+          onTogglePluginInstalled={(pluginId) =>
+            setState((prev) => ({
+              ...prev,
+              plugins: prev.plugins.map((p) =>
+                p.id === pluginId
+                  ? { ...p, installed: !p.installed, enabled: !p.installed }
+                  : p
+              ),
+            }))
+          }
+          onUpdatePluginConfig={(pluginId, key, value) =>
+            setState((prev) => ({
+              ...prev,
+              plugins: prev.plugins.map((p) =>
+                p.id === pluginId ? { ...p, config: { ...p.config, [key]: value } } : p
+              ),
+            }))
+          }
+          onAddCustomPlugin={(plugin: StudioPlugin) =>
+            setState((prev) => ({
+              ...prev,
+              plugins: [plugin, ...prev.plugins],
+            }))
+          }
+          onRemoveCustomPlugin={(pluginId) =>
+            setState((prev) => ({
+              ...prev,
+              plugins: prev.plugins.filter((p) => p.id !== pluginId),
+            }))
+          }
+          onImportObsScenes={(importedScenes, collectionName) => {
+            setState((prev) => ({
+              ...prev,
+              scenes: [...prev.scenes, ...importedScenes],
+              activeSceneId: importedScenes[0]?.id || prev.activeSceneId,
+              selectedSourceId: importedScenes[0]?.sources[0]?.id ?? null,
+            }));
+            flashStatus(`Imported OBS Collection "${collectionName}"`);
+          }}
+          onExecuteObsCommand={handleExecuteObsCommand}
+          onClearObsLogs={() => setObsLogs([])}
+        />
+      )}
+
+      {activeTab === 'recordings' && (
+        <RecordingsView
+          recordings={recordings}
+          onRename={(id, title) =>
+            setRecordings((prev) => prev.map((r) => (r.id === id ? { ...r, title } : r)))
+          }
+          onDelete={(id) => {
+            setRecordings((prev) => {
+              const found = prev.find((r) => r.id === id);
+              if (found && found.url.startsWith('blob:')) {
+                URL.revokeObjectURL(found.url);
+              }
+              return prev.filter((r) => r.id !== id);
+            });
+          }}
+          onBackToStudio={() => setActiveTab('studio')}
+        />
+      )}
+
+      {activeTab === 'settings' && (
+        <SettingsView
+          settings={state.settings}
+          formatStatuses={formatStatuses}
+          availableStorageBytes={availableStorageBytes}
+          onUpdateSettings={(patch: Partial<StudioSettings>) =>
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, ...patch },
+            }))
+          }
+          onResetStudio={() => {
+            setState(INITIAL_STUDIO_STATE);
+            window.localStorage.removeItem(STORAGE_KEY);
+            flashStatus('Kexo reset to defaults');
+          }}
+        />
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}

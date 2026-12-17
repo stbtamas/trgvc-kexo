@@ -1,0 +1,6 @@
+{
+  "name": "Aperture Studio",
+  "description": "Modern, lightweight screen recorder and broadcast studio with real-time scene compositing, audio mixing, replay buffer, and OBS plugin support.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,623 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Lock,
+  Radio,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  Terminal,
+  Trash2,
+  Wifi,
+} from 'lucide-react';
+import { LiveBroadcastStats } from '../engine/whipBroadcaster';
+import { StudioSettings } from '../types/studio';
+import { getResolutionSpec } from '../utils/gameDetection';
+import {
+  buildSafeDesktopRtmpsCommand,
+  evaluateStreamSafety,
+  getStreamPlatformPreset,
+  maskStreamKey,
+  STREAM_PLATFORM_PRESETS,
+  StreamDestinationConfig,
+  StreamPlatformId,
+  validateStreamEndpointUrl,
+} from '../utils/livestreamEngine';
+import { formatTimecode } from '../utils/studioLogic';
+import { ToggleSwitch } from './ToggleSwitch';
+
+interface LiveStreamViewProps {
+  config: StreamDestinationConfig;
+  settings: StudioSettings;
+  isLive: boolean;
+  liveDurationSec: number;
+  liveStats: LiveBroadcastStats | null;
+  privacyShieldActive: boolean;
+  onUpdateConfig: (patch: Partial<StreamDestinationConfig>) => void;
+  onSelectPlatform: (platformId: StreamPlatformId) => void;
+  onStartBroadcast: (testMode: boolean) => void;
+  onStopBroadcast: () => void;
+  onTogglePrivacyShield: () => void;
+  onSyncStudioToStream: () => void;
+}
+
+export function LiveStreamView({
+  config,
+  settings,
+  isLive,
+  liveDurationSec,
+  liveStats,
+  privacyShieldActive,
+  onUpdateConfig,
+  onSelectPlatform,
+  onStartBroadcast,
+  onStopBroadcast,
+  onTogglePrivacyShield,
+  onSyncStudioToStream,
+}: LiveStreamViewProps) {
+  const [revealKey, setRevealKey] = useState(false);
+  const [showRelayCmd, setShowRelayCmd] = useState(false);
+  const [copiedRelay, setCopiedRelay] = useState(false);
+
+  // Auto-relock stream key visibility after 5 seconds for safety
+  useEffect(() => {
+    if (!revealKey) return;
+    const timer = window.setTimeout(() => setRevealKey(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [revealKey]);
+
+  const activePreset = useMemo(
+    () => getStreamPlatformPreset(config.platformId),
+    [config.platformId]
+  );
+
+  const urlValidation = useMemo(
+    () => validateStreamEndpointUrl(config.ingestUrl, activePreset.protocol),
+    [config.ingestUrl, activePreset.protocol]
+  );
+
+  const safety = useMemo(
+    () => evaluateStreamSafety(config, settings),
+    [config, settings]
+  );
+
+  const relayCommand = useMemo(
+    () => buildSafeDesktopRtmpsCommand(config),
+    [config]
+  );
+
+  const resSpec = getResolutionSpec(config.resolution);
+
+  const toggleSecondaryPlatform = (id: StreamPlatformId) => {
+    const exists = config.secondaryPlatformIds.includes(id);
+    const next = exists
+      ? config.secondaryPlatformIds.filter((p) => p !== id)
+      : [...config.secondaryPlatformIds, id];
+    onUpdateConfig({ secondaryPlatformIds: next });
+  };
+
+  const handleCopyRelay = async () => {
+    try {
+      await navigator.clipboard.writeText(relayCommand);
+      setCopiedRelay(true);
+      window.setTimeout(() => setCopiedRelay(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <main className="flex-1 overflow-y-auto bg-[#09090B]">
+      <div className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-8">
+        {/* Header + Primary Broadcast Actions */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/[0.06] pb-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-[#FAFAFA]">
+                Go Live Studio
+              </h1>
+              {isLive && (
+                <span
+                  data-testid="live-broadcast-indicator"
+                  className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[#FB7185]"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#E11D48] animate-pulse" />
+                  <span>
+                    {liveStats?.mode === 'test-loopback' ? 'TEST LIVE' : 'ON AIR'} ·{' '}
+                    {formatTimecode(liveDurationSec)}
+                  </span>
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-[#A1A1AA] mt-1">
+              Safe, one-click livestreaming presets for YouTube, Twitch, Kick, TikTok, and encrypted browser WebRTC with memory-only key protection.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onTogglePrivacyShield}
+              aria-pressed={privacyShieldActive}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                privacyShieldActive
+                  ? 'bg-[#E11D48]/20 border border-[#E11D48]/45 text-[#FDA4AF]'
+                  : 'bg-[#16161B] border border-white/[0.08] text-[#E4E4E7] hover:bg-[#1E1E24]'
+              }`}
+            >
+              {privacyShieldActive ? (
+                <ShieldAlert className="w-3.5 h-3.5" />
+              ) : (
+                <Shield className="w-3.5 h-3.5" />
+              )}
+              <span>{privacyShieldActive ? 'Privacy Shield On' : 'Privacy Shield (F7)'}</span>
+            </button>
+
+            {isLive ? (
+              <button
+                type="button"
+                data-testid="stop-broadcast-btn"
+                onClick={onStopBroadcast}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_0_20px_rgba(225,29,72,0.35)] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>End Broadcast</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-testid="test-broadcast-btn"
+                  onClick={() => onStartBroadcast(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#16161B] hover:bg-[#202028] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Wifi className="w-3.5 h-3.5 text-[#34D399]" />
+                  <span>Safe Test Broadcast</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="go-live-btn"
+                  onClick={() => onStartBroadcast(activePreset.protocol !== 'whip')}
+                  disabled={activePreset.protocol === 'whip' && !safety.readyToBroadcast}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white disabled:opacity-40 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Radio className="w-3.5 h-3.5 text-[#E11D48]" />
+                  <span>
+                    {activePreset.protocol === 'whip'
+                      ? 'Go Live (WebRTC WHIP)'
+                      : `Start ${activePreset.shortName} Preview`}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Active Live Broadcast Stats Strip */}
+        {isLive && liveStats && (
+          <section
+            aria-label="Live broadcast telemetry"
+            className="rounded-2xl bg-[#16161B] border border-[#E11D48]/35 p-4 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#FAFAFA]">
+                <Radio className="w-3.5 h-3.5 text-[#E11D48]" />
+                <span>{activePreset.name}</span>
+              </span>
+              <span className="font-mono text-[#D4D4D8]">{liveStats.connectionState}</span>
+              <span className="font-mono text-[#34D399]">
+                {liveStats.bitrateKbps.toLocaleString()} kbps
+              </span>
+              <span className="font-mono text-[#FAFAFA]">{liveStats.fps} fps</span>
+              <span className="font-mono text-[#A1A1AA]">
+                Dropped: {liveStats.droppedFrames}
+              </span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#34D399]">
+              <Lock className="w-3.5 h-3.5" />
+              <span>{liveStats.encrypted ? 'DTLS / TLS Encrypted' : 'Unencrypted'}</span>
+            </div>
+          </section>
+        )}
+
+        {/* 1. Major Platform Presets Grid */}
+        <section aria-label="Streaming platform presets" className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                1. Choose Your Platform Preset
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">
+                Automatically configures encrypted ingest servers, recommended bitrate caps, keyframe pacing, and aspect ratio.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onSyncStudioToStream}
+              className="text-xs font-medium text-[#D4D4D8] hover:text-[#FAFAFA] underline underline-offset-4 self-start sm:self-auto"
+            >
+              Sync Studio Canvas to {resSpec.shortLabel} {config.fps}fps
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {STREAM_PLATFORM_PRESETS.map((preset) => {
+              const selected = config.platformId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`platform-preset-${preset.id}`}
+                  aria-pressed={selected}
+                  onClick={() => onSelectPlatform(preset.id)}
+                  className={`text-left rounded-2xl p-4 transition-all ${
+                    selected
+                      ? 'bg-[#16161B] border border-white/30 shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
+                      : 'kexo-panel hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      {preset.name}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase text-[#A1A1AA]">
+                      {preset.protocol}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[#A1A1AA] leading-relaxed">{preset.tagline}</p>
+                  <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono text-[#D4D4D8]">
+                    <span>
+                      {getResolutionSpec(preset.recommendedResolution).shortLabel} ·{' '}
+                      {preset.recommendedFps}fps
+                    </span>
+                    <span className="text-[#34D399]">
+                      {(preset.recommendedBitrateKbps / 1000).toFixed(1)} Mbps
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 2. Encrypted Ingest & Memory-Only Stream Key Vault + Safety Checklist */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left 7 Columns: Stream Destination, Vault & Broadcast Settings */}
+          <div className="lg:col-span-7 rounded-2xl kexo-panel p-6 space-y-5">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                2. Encrypted Connection &amp; Key Vault ({activePreset.name})
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">{activePreset.setupDocsHint}</p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="stream-title" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Stream Title
+                </label>
+                <input
+                  id="stream-title"
+                  type="text"
+                  value={config.streamTitle}
+                  onChange={(e) => onUpdateConfig({ streamTitle: e.target.value })}
+                  placeholder="Ranked Grind · 1440p60"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-sm text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                />
+              </div>
+              <div>
+                <label htmlFor="stream-category" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Game / Category
+                </label>
+                <input
+                  id="stream-category"
+                  type="text"
+                  value={config.streamCategory}
+                  onChange={(e) => onUpdateConfig({ streamCategory: e.target.value })}
+                  placeholder="Cyberpunk 2077"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-sm text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                />
+              </div>
+            </div>
+
+            {/* Ingest Server URL */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="stream-ingest-url" className="text-xs text-[#A1A1AA]">
+                  Ingest Server URL
+                </label>
+                <span
+                  className={`font-mono text-[11px] ${
+                    urlValidation.valid && urlValidation.encrypted
+                      ? 'text-[#34D399]'
+                      : urlValidation.valid
+                        ? 'text-[#FBBF24]'
+                        : 'text-[#FB7185]'
+                  }`}
+                >
+                  {urlValidation.valid && urlValidation.encrypted
+                    ? 'TLS Encrypted'
+                    : urlValidation.valid
+                      ? 'Unencrypted Warning'
+                      : 'Blocked / Invalid URL'}
+                </span>
+              </div>
+              <input
+                id="stream-ingest-url"
+                type="url"
+                value={config.ingestUrl}
+                onChange={(e) => onUpdateConfig({ ingestUrl: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] font-mono text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
+              />
+              {urlValidation.error && (
+                <p className="text-xs text-[#FB7185]">{urlValidation.error}</p>
+              )}
+              {urlValidation.warning && (
+                <p className="text-xs text-[#FBBF24]">{urlValidation.warning}</p>
+              )}
+            </div>
+
+            {/* Memory-Only Stream Key Vault */}
+            <div className="rounded-xl bg-[#0D0D10] border border-white/[0.08] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="stream-key-input" className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FAFAFA]">
+                  <Lock className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                  <span>Stream Key (Memory-Only Vault)</span>
+                </label>
+                <span className="font-mono text-[11px] text-[#71717A]">
+                  {maskStreamKey(config.streamKey)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  id="stream-key-input"
+                  data-testid="stream-key-input"
+                  type={revealKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={config.streamKey}
+                  onChange={(e) => onUpdateConfig({ streamKey: e.target.value })}
+                  placeholder="Paste secret stream key (never saved to storage)"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+                />
+                <button
+                  type="button"
+                  onClick={() => setRevealKey((v) => !v)}
+                  aria-label={revealKey ? 'Hide stream key' : 'Briefly reveal stream key'}
+                  className="p-2 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.08] text-[#D4D4D8] shrink-0"
+                >
+                  {revealKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+                {config.streamKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateConfig({ streamKey: '' });
+                      setRevealKey(false);
+                    }}
+                    aria-label="Clear stream key from memory"
+                    className="p-2 rounded-lg bg-[#18181D] hover:bg-[#E11D48]/20 border border-white/[0.08] text-[#A1A1AA] hover:text-[#FB7185] shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-[#71717A]">
+                Protected in RAM only — automatically wiped on tab close and never written to browser storage, cloud sync, or terminal logs.
+              </p>
+            </div>
+
+            {/* Bitrate, Delay & Safety Switches */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <label htmlFor="stream-bitrate" className="text-[#A1A1AA]">
+                    Upload Bitrate
+                  </label>
+                  <span className="font-mono text-[#FAFAFA]">
+                    {config.bitrateKbps.toLocaleString()} kbps
+                  </span>
+                </div>
+                <input
+                  id="stream-bitrate"
+                  type="range"
+                  min={2500}
+                  max={Math.max(12000, activePreset.maxBitrateKbps)}
+                  step={500}
+                  value={config.bitrateKbps}
+                  onChange={(e) => onUpdateConfig({ bitrateKbps: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="stream-delay" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Anti-Stream-Snipe Delay
+                </label>
+                <select
+                  id="stream-delay"
+                  value={config.streamDelaySec}
+                  onChange={(e) =>
+                    onUpdateConfig({
+                      streamDelaySec: Number(e.target.value) as 0 | 10 | 30 | 60,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                >
+                  <option value={0}>0s (Ultra-Low Latency)</option>
+                  <option value={10}>10s Competitive Delay</option>
+                  <option value={30}>30s Tournament Safe</option>
+                  <option value={60}>60s High-Stakes Anti-Snipe</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">Auto-Record Local Backup</span>
+                <ToggleSwitch
+                  checked={config.autoRecordWhileLive}
+                  onChange={(v) => onUpdateConfig({ autoRecordWhileLive: v })}
+                  ariaLabel="Auto-record local backup while live"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">VOD DMCA Music Isolation</span>
+                <ToggleSwitch
+                  checked={config.vodDmcaProtection}
+                  onChange={(v) => onUpdateConfig({ vodDmcaProtection: v })}
+                  ariaLabel="Enable VOD DMCA music isolation"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">Start with Privacy Shield</span>
+                <ToggleSwitch
+                  checked={config.privacyShieldOnStart}
+                  onChange={(v) => onUpdateConfig({ privacyShieldOnStart: v })}
+                  ariaLabel="Start stream with Privacy Shield active"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">Multistream Relay Mode</span>
+                <ToggleSwitch
+                  checked={config.multistreamEnabled}
+                  onChange={(v) => onUpdateConfig({ multistreamEnabled: v })}
+                  ariaLabel="Enable multistream relay targets"
+                />
+              </div>
+            </div>
+
+            {config.multistreamEnabled && (
+              <div className="rounded-xl bg-[#0D0D10] border border-white/[0.07] p-3.5 space-y-2">
+                <div className="text-xs font-medium text-[#FAFAFA]">
+                  Secondary Multistream Destinations
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {STREAM_PLATFORM_PRESETS.filter(
+                    (p) => p.id !== config.platformId && p.protocol === 'rtmps'
+                  ).map((p) => {
+                    const active = config.secondaryPlatformIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => toggleSecondaryPlatform(p.id)}
+                        aria-pressed={active}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-[#FAFAFA] text-[#09090B]'
+                            : 'bg-[#18181D] text-[#A1A1AA] border border-white/[0.08] hover:text-[#FAFAFA]'
+                        }`}
+                      >
+                        {p.shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right 5 Columns: Pre-Flight Stream Safety Checklist + Safe Desktop Relay */}
+          <div className="lg:col-span-5 space-y-5">
+            <section
+              aria-label="Stream safety checklist"
+              data-testid="stream-safety-checklist"
+              className="rounded-2xl kexo-panel p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                    Broadcast Safety Guard
+                  </h2>
+                </div>
+                <span className="font-mono text-sm font-semibold text-[#34D399]">
+                  {safety.score}%
+                </span>
+              </div>
+
+              <ul className="space-y-2.5">
+                {safety.checks.map((chk) => (
+                  <li
+                    key={chk.id}
+                    className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3 flex items-start gap-2.5"
+                  >
+                    {chk.passed ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          chk.severity === 'critical' ? 'text-[#FB7185]' : 'text-[#FBBF24]'
+                        }`}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[#FAFAFA]">{chk.label}</div>
+                      <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-snug">{chk.detail}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {/* Secret-Redacted Native Desktop RTMPS Relay Drawer */}
+            <section className="rounded-2xl kexo-panel p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-[#FAFAFA]" aria-hidden="true" />
+                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                    Desktop RTMPS Relay
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRelayCmd((v) => !v)}
+                  className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA]"
+                >
+                  {showRelayCmd ? 'Hide' : 'Show Command'}
+                </button>
+              </div>
+              <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                Browsers stream natively via WebRTC WHIP; for YouTube/Twitch/Kick RTMPS push on Windows, macOS, or Linux, Kexo Desktop uses an environment-variable relay so keys never enter shell history.
+              </p>
+
+              {showRelayCmd && (
+                <div className="space-y-2 pt-1">
+                  <pre className="p-3 rounded-xl bg-[#09090B] border border-white/[0.08] font-mono text-[11px] text-[#D4D4D8] overflow-x-auto leading-relaxed">
+                    {relayCommand}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={handleCopyRelay}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#FAFAFA]"
+                  >
+                    {copiedRelay ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                        <span>Copied Redacted Command</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Safe Command</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
