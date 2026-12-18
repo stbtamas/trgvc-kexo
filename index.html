@@ -3,34 +3,125 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Kexo — TRGVC Gameplay &amp; Screen Studio</title>
+    <meta name="color-scheme" content="dark" />
+    <title>Kexo Studio — TRGVC 2K/8K Gameplay Recorder &amp; Live Studio</title>
     <meta
       name="description"
-      content="Kexo by TRGVC: modern, ultra-light 8K gameplay and screen recorder with private HUD, OBS community plugins, one-click presets, and cross-platform standalone app support."
+      content="Record 2K/8K gameplay, stream live with real-time chat and viewer counts, import OBS JSON scene collections, and install KexoSetup-v2.0.0.exe on Windows."
     />
-    <meta property="og:title" content="Kexo — TRGVC Gameplay &amp; Screen Studio" />
+    <meta
+      name="keywords"
+      content="Kexo, TRGVC, gameplay recorder, 2K 1440p60, 8K screen recorder, livestream studio, OBS scene collection import, vertical monitor layout, KexoSetup.exe, live chat dock"
+    />
+    <meta name="author" content="TRGVC" />
+    <meta name="application-name" content="Kexo Studio" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- OpenGraph / Discord / Slack / Social Preview -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Kexo Studio · TRGVC" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Kexo Studio — TRGVC 2K/8K Gameplay Recorder &amp; Live Studio" />
     <meta
       property="og:description"
-      content="Modern 8K gameplay and screen recorder with private HUD, OBS community plugins, and one-click presets in the TRGVC ecosystem."
+      content="Ultra-light 2K/8K gameplay recorder and broadcast studio with animated TRGVC scenes, vertical monitor chat dock, OBS JSON import, and single-file Windows installer."
     />
-    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="Kexo Studio Aperture-K Geometric Broadcast Emblem" />
+
+    <!-- Twitter / X Social Card -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Kexo Studio — TRGVC 2K/8K Gameplay Recorder &amp; Live Studio" />
+    <meta
+      name="twitter:description"
+      content="Record 2K/8K gameplay, go live on YouTube/Twitch/Kick with live viewer counts, import OBS JSON collections, and download KexoSetup-v2.0.0.exe."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+
+    <!-- Theme, PWA & Native App Shell Metadata -->
     <meta name="theme-color" content="#09090B" />
+    <meta name="msapplication-TileColor" content="#09090B" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Kexo" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Kexo Studio" />
+
+    <!-- Icons & Favicons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <!-- Typography -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Schema.org Structured Data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Kexo Studio",
+        "alternateName": "Kexo by TRGVC",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Windows 10, Windows 11, macOS, Linux, Web",
+        "softwareVersion": "2.0.0",
+        "description": "Modern 2K/8K gameplay recorder and livestream broadcast studio with animated TRGVC scenes, real-time live chat, live viewer counts, OBS Studio JSON scene collection import, and single-file KexoSetup-v2.0.0.exe Windows installer.",
+        "publisher": {
+          "@type": "Organization",
+          "name": "TRGVC"
+        },
+        "featureList": [
+          "2K 1440p60 & 8K Gameplay Recording Presets with AV1/H.265 Hardware Tuning",
+          "Direct Livestreaming Presets for YouTube, Twitch, Kick, TikTok, Facebook, X, Trovo, and WHIP",
+          "Animated TRGVC Broadcast Scenes (Starting Soon, Be Right Back, Stream Ending, TRGVC Lobby)",
+          "Vertical Monitor (1080x1920) OBS-Style Studio Layout with Integrated Live Chat",
+          "Live Concurrent Viewer Count Telemetry",
+          "OBS Studio JSON Scene Collection Importer & Exporter with Filter Mapping",
+          "Single-File Native Windows Setup Executable (KexoSetup-v2.0.0.exe)"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
   </head>
-  <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-white/20 selection:text-white">
+  <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-[#E11D48]/30 selection:text-white">
+    <noscript>
+      <div
+        style="
+          min-height: 100vh;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: #09090b;
+          color: #fafafa;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+          padding: 24px;
+          text-align: center;
+        "
+      >
+        <div style="max-width: 440px">
+          <h1 style="font-size: 20px; font-weight: 700; margin-bottom: 8px">
+            Kexo Studio requires JavaScript
+          </h1>
+          <p style="font-size: 14px; color: #a1a1aa; line-height: 1.6">
+            Please enable JavaScript in your browser to launch the Kexo 2K/8K Gameplay Recorder and
+            TRGVC Broadcast Studio.
+          </p>
+        </div>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

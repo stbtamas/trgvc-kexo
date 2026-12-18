@@ -103,7 +103,7 @@ export function TopBar({
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#FAFAFA] rounded-full"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#E11D48] via-[#FB7185] to-[#FAFAFA] rounded-full"
                 />
               )}
             </button>
@@ -132,10 +132,10 @@ export function TopBar({
           type="button"
           onClick={onOpenInstaller}
           data-testid="open-installer-btn"
-          title="Download Kexo Windows Setup Installer"
+          title="Download KexoSetup-v2.0.0.exe"
           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
         >
-          <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <Download className="w-3.5 h-3.5 text-[#34D399] shrink-0" aria-hidden="true" />
           <span className="hidden xl:inline">Install PC</span>
         </button>
 

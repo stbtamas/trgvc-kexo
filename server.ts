@@ -4,6 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import {
+  generateWindowsSetupExe,
+  KEXO_APP_VERSION,
+  KEXO_SETUP_EXE_FILENAME,
+  sanitizeInstallerAppUrl,
+} from './src/utils/desktopInstaller.ts';
+import {
   parseTwitchViewerCountResponse,
   parseYouTubeViewerCountFromHtml,
   sanitizeViewerTarget,
@@ -14,6 +20,28 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+let cachedKexoIconPng: Uint8Array | null | undefined;
+
+function loadKexoIconPng(): Uint8Array | null {
+  if (cachedKexoIconPng !== undefined) return cachedKexoIconPng;
+  const candidates = [
+    path.resolve(__dirname, 'public', 'pwa-192x192.png'),
+    path.resolve(__dirname, 'dist', 'pwa-192x192.png'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        cachedKexoIconPng = new Uint8Array(fs.readFileSync(p));
+        return cachedKexoIconPng;
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  cachedKexoIconPng = null;
+  return null;
+}
 
 interface CachedViewerResponse {
   expiresAt: number;
@@ -145,9 +173,100 @@ async function startServer() {
     res.json(payload);
   });
 
+  // Direct single-file Windows x64 GUI PE32+ Setup Executable download
+  const serveWindowsSetupExe: express.RequestHandler = (req, res) => {
+    const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+    const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : req.protocol;
+    const host = req.get('host') || `localhost:${PORT}`;
+    const defaultOrigin = `${proto}://${host}`;
+    const rawUrl = typeof req.query.url === 'string' && req.query.url.trim() ? req.query.url : defaultOrigin;
+
+    const parseFlag = (val: unknown, fallback: boolean): boolean => {
+      if (val === '0' || val === 'false') return false;
+      if (val === '1' || val === 'true') return true;
+      return fallback;
+    };
+
+    const artifact = generateWindowsSetupExe({
+      appUrl: sanitizeInstallerAppUrl(rawUrl),
+      verticalMonitorDefault: parseFlag(req.query.vertical, true),
+      createDesktopShortcut: parseFlag(req.query.desktop, true),
+      createStartMenuShortcut: parseFlag(req.query.startMenu, true),
+      autoLaunchAfterInstall: parseFlag(req.query.launch, true),
+      version: KEXO_APP_VERSION,
+      iconPngBytes: loadKexoIconPng(),
+    });
+
+    res.setHeader('Content-Type', artifact.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${KEXO_SETUP_EXE_FILENAME}"`);
+    res.setHeader('Content-Length', String(artifact.bytes.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Kexo-Version', artifact.version);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(Buffer.from(artifact.bytes));
+  };
+
+  app.get(`/api/download/${KEXO_SETUP_EXE_FILENAME}`, serveWindowsSetupExe);
+  app.get('/api/download/KexoSetup.exe', serveWindowsSetupExe);
+  app.get('/api/download/setup.exe', serveWindowsSetupExe);
+
   if (!IS_PROD) {
+    // HMR is disabled behind the Cloud Run preview proxy; serve a zero-WebSocket
+    // /@vite/client shim implementing Vite's 5 client exports (CSS injection + no-op HMR context)
+    // so Vite never attempts to open unreachable ws://...:24678 sockets.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  }
+  style.textContent = content;
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const search = url.slice(pathname.length);
+  return pathname + (search ? search + '&' + queryToInject : '?' + queryToInject);
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
