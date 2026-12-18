@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Download, EyeOff, Monitor, RotateCcw } from 'lucide-react';
-import { FormatSupportStatus } from '../engine/mediaEngine';
+import { Download, EyeOff, FolderOpen, HardDrive, Monitor, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import { DiskTargetInfo, FormatSupportStatus } from '../engine/mediaEngine';
 import {
   DownscaleFilter,
   HardwareEncoderTarget,
@@ -11,6 +11,13 @@ import {
   StoragePresetId,
   StudioSettings,
 } from '../types/studio';
+import { KEXO_APP_VERSION } from '../utils/desktopInstaller';
+import {
+  calculateMarathonCapacity,
+  SEGMENT_STRATEGIES,
+  SegmentStrategyId,
+  STORAGE_OPTIMIZER_PROFILES,
+} from '../utils/diskRecording';
 import {
   buildRecordingFilename,
   estimateStorageMetrics,
@@ -36,6 +43,10 @@ interface SettingsViewProps {
   settings: StudioSettings;
   formatStatuses: FormatSupportStatus[];
   availableStorageBytes: number | null;
+  diskTargetInfo: DiskTargetInfo;
+  onPickDiskDirectory: () => void;
+  onPickDiskFile: () => void;
+  onClearDiskTarget: () => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
   onResetStudio: () => void;
 }
@@ -44,6 +55,10 @@ export function SettingsView({
   settings,
   formatStatuses,
   availableStorageBytes,
+  diskTargetInfo,
+  onPickDiskDirectory,
+  onPickDiskFile,
+  onClearDiskTarget,
   onUpdateSettings,
   onResetStudio,
 }: SettingsViewProps) {
@@ -101,8 +116,14 @@ export function SettingsView({
     settings.storagePreset,
     availableStorageBytes
   );
+  const marathonEst = calculateMarathonCapacity({
+    baseBitrateKbps: settings.videoBitrateKbps,
+    formatId: settings.format,
+    preset: settings.storagePreset,
+    audioBitrateKbps: 320,
+  });
   const sampleFile = buildRecordingFilename(
-    settings.activeGameName || 'Cyberpunk 2077',
+    settings.activeGameName || 'Gameplay',
     new Date(),
     activeFormatSpec.extension
   );
@@ -157,6 +178,164 @@ export function SettingsView({
             <span>Reset Studio Defaults</span>
           </button>
         </div>
+
+        {/* 0. 100GB+ Direct-to-Disk Streaming Engine & Filesize Optimizer */}
+        <section
+          data-testid="disk-storage-optimizer-panel"
+          className="rounded-2xl kexo-panel p-6 space-y-5 border border-[#10B981]/20"
+        >
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <HardDrive className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                  100GB+ Direct-to-Disk Recording &amp; Filesize Optimizer
+                </h2>
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#34D399]">
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Zero-RAM Sequential Write Queue</span>
+                </span>
+              </div>
+              <p className="text-xs text-[#A1A1AA]">
+                Streams video chunks directly onto your SSD/HDD as they encode so RAM stays flat (~0 MB backlog) even during 12-hour, 100GB–1TB+ sessions.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onPickDiskDirectory}
+                data-testid="pick-disk-folder-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Select Recording Folder</span>
+              </button>
+              <button
+                type="button"
+                onClick={onPickDiskFile}
+                data-testid="pick-disk-file-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
+              >
+                <HardDrive className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                <span>Pick Output File</span>
+              </button>
+              {diskTargetInfo.mode === 'direct-disk' && (
+                <button
+                  type="button"
+                  onClick={onClearDiskTarget}
+                  title="Reset to automatic OPFS zero-RAM disk cache"
+                  className="p-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Active Destination & Marathon Capacity Readout */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.08]">
+              <div className="text-[11px] text-[#71717A]">Active Write Pipeline</div>
+              <div
+                data-testid="active-disk-mode"
+                className={`mt-1 text-xs font-semibold font-mono truncate ${
+                  diskTargetInfo.mode === 'direct-disk'
+                    ? 'text-[#34D399]'
+                    : diskTargetInfo.mode === 'opfs'
+                      ? 'text-[#93C5FD]'
+                      : 'text-[#FBBF24]'
+                }`}
+              >
+                {diskTargetInfo.label}
+              </div>
+              <div className="mt-1 text-[11px] text-[#71717A]">
+                {diskTargetInfo.mode === 'direct-disk'
+                  ? 'Unlimited native NTFS/exFAT/APFS file size'
+                  : diskTargetInfo.mode === 'opfs'
+                    ? 'Private disk cache active — pick folder for 100GB+ direct saves'
+                    : '512 MB safe memory cap active'}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.08]">
+              <div className="text-[11px] text-[#71717A]">100 GB Marathon Capacity</div>
+              <div className="mt-1 text-sm font-bold font-mono text-[#FAFAFA] tabular-nums">
+                {marathonEst.hoursPer100Gb} hrs / 100 GB
+              </div>
+              <div className="mt-1 text-[11px] font-mono text-[#A1A1AA] tabular-nums">
+                {marathonEst.gbPerHour} GB/hr · {marathonEst.hoursPer1Tb} hrs / 1 TB
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.08]">
+              <label htmlFor="set-segment-strategy" className="block text-[11px] text-[#71717A]">
+                File Size &amp; Crash-Safety Mode
+              </label>
+              <select
+                id="set-segment-strategy"
+                data-testid="segment-strategy-select"
+                value={settings.diskSegmentStrategy || 'unlimited-single'}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    diskSegmentStrategy: e.target.value as SegmentStrategyId,
+                  })
+                }
+                className="mt-1 w-full px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+              >
+                {SEGMENT_STRATEGIES.map((seg) => (
+                  <option key={seg.id} value={seg.id}>
+                    {seg.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 1-Click Storage Efficiency Optimizer Profiles */}
+          <div className="space-y-2">
+            <span className="block text-xs text-[#A1A1AA]">
+              1-Click Filesize Optimization Profiles (Optimized for Long 100GB+ Recordings)
+            </span>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {STORAGE_OPTIMIZER_PROFILES.map((prof) => {
+                const isSelected =
+                  settings.format === prof.format &&
+                  settings.storagePreset === prof.storagePreset &&
+                  settings.videoBitrateKbps === prof.videoBitrateKbps;
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    data-testid={`storage-profile-${prof.id}`}
+                    onClick={() =>
+                      onUpdateSettings({
+                        format: prof.format,
+                        storagePreset: prof.storagePreset,
+                        videoBitrateKbps: prof.videoBitrateKbps,
+                        diskSegmentStrategy: prof.segmentStrategy,
+                        activePresetId: 'custom',
+                      })
+                    }
+                    className={`text-left p-3.5 rounded-xl border transition-colors ${
+                      isSelected
+                        ? 'border-[#34D399]/50 bg-[#10B981]/10'
+                        : 'border-white/[0.07] bg-[#0D0D10] hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#FAFAFA]">{prof.label}</span>
+                      <span className="font-mono text-[11px] text-[#34D399]">{prof.badge}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#A1A1AA] leading-relaxed">
+                      {prof.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
         {/* 1. Resolution (up to 8K + Vertical), Frame Rate, & 2027 Codecs */}
         <section className="rounded-2xl kexo-panel p-6 space-y-5">
@@ -644,9 +823,9 @@ export function SettingsView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {(
               [
-                ['startRecord', 'Start Recording'],
+                ['startRecord', 'Start / Stop Recording'],
                 ['pauseResume', 'Pause / Resume'],
-                ['stopRecord', 'Stop Recording'],
+                ['stopRecord', 'Explicit Stop'],
                 ['toggleHud', 'Toggle Private HUD'],
                 ['privacyShield', 'Privacy Shield (Boss Key)'],
                 ['screenshot', 'Capture Screenshot'],
@@ -825,7 +1004,7 @@ export function SettingsView({
                 onClick={() =>
                   triggerTextDownload(
                     'tauri.conf.json',
-                    generateTauriConfigJson('2.0.0'),
+                    generateTauriConfigJson(KEXO_APP_VERSION),
                     'application/json'
                   )
                 }

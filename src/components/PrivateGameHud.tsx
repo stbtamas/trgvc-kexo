@@ -1,5 +1,6 @@
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, HardDrive } from 'lucide-react';
 import { PrivateHudConfig } from '../types/studio';
+import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
@@ -17,6 +18,9 @@ interface PrivateGameHudProps {
   codecLabel: string;
   isLive?: boolean;
   viewerSnapshot?: LiveViewerSnapshot | null;
+  diskTelemetry?: DiskWriteTelemetry | null;
+  hotkeyStart?: string;
+  hotkeyPause?: string;
 }
 
 const CORNER_CLASSES: Record<PrivateHudConfig['corner'], string> = {
@@ -27,9 +31,8 @@ const CORNER_CLASSES: Record<PrivateHudConfig['corner'], string> = {
 };
 
 /**
- * Private In-Game Performance HUD rendered strictly in the HTML DOM layer above
- * the compositor <canvas>. Because MediaRecorder captures canvas.captureStream(),
- * this HUD is visible only to the user and NEVER recorded into the video file.
+ * Private In-Game Performance & Recording Status HUD rendered strictly in the HTML DOM layer above
+ * the compositor <canvas> so it is visible only to the user and NEVER burned into exported video.
  */
 export function PrivateGameHud({
   config,
@@ -45,6 +48,9 @@ export function PrivateGameHud({
   codecLabel,
   isLive = false,
   viewerSnapshot = null,
+  diskTelemetry = null,
+  hotkeyStart = 'F9',
+  hotkeyPause = 'F10',
 }: PrivateGameHudProps) {
   if (!config.enabled) return null;
 
@@ -55,40 +61,56 @@ export function PrivateGameHud({
       ? 0
       : null;
 
-  const stateLabel = isLive
-    ? isRecording
-      ? 'LIVE · REC'
-      : 'LIVE'
-    : isRecording
-      ? isPaused
-        ? 'PAUSED'
-        : 'REC'
-      : 'READY';
-  const stateColor =
-    isLive || (isRecording && !isPaused)
-      ? 'text-[#FB7185]'
-      : isRecording && isPaused
-        ? 'text-[#F59E0B]'
-        : 'text-[#A1A1AA]';
+  const isActiveRec = isRecording && !isPaused;
+  const statusBannerText = isActiveRec
+    ? isLive
+      ? 'LIVE · RECORDING'
+      : 'RECORDING'
+    : isRecording && isPaused
+      ? 'PAUSED'
+      : isLive
+        ? 'LIVE ON AIR'
+        : 'NOT RECORDING';
+
+  const statusBannerClass = isActiveRec
+    ? 'bg-[#E11D48]/25 border-[#E11D48]/55 text-[#FFE4E6]'
+    : isRecording && isPaused
+      ? 'bg-[#F59E0B]/20 border-[#F59E0B]/50 text-[#FEF3C7]'
+      : isLive
+        ? 'bg-[#E11D48]/20 border-[#E11D48]/45 text-[#FDA4AF]'
+        : 'bg-white/[0.05] border-white/[0.1] text-[#A1A1AA]';
+
+  const dotClass = isActiveRec
+    ? 'bg-[#E11D48] animate-pulse'
+    : isRecording && isPaused
+      ? 'bg-[#F59E0B]'
+      : isLive
+        ? 'bg-[#FB7185] animate-pulse'
+        : 'bg-[#52525B]';
+
+  const storageModeShort =
+    diskTelemetry?.storageMode === 'direct-disk'
+      ? 'SSD Direct'
+      : diskTelemetry?.storageMode === 'opfs'
+        ? 'OPFS Disk'
+        : '100GB+ Ready';
 
   return (
     <div
       data-testid="private-game-hud"
+      data-hud-status={
+        isActiveRec ? 'recording' : isRecording && isPaused ? 'paused' : isLive ? 'live' : 'idle'
+      }
       aria-label="Private game overlay (not recorded)"
-      style={{ opacity: Math.max(0.35, Math.min(1, config.opacity / 100)) }}
-      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} rounded-xl border border-white/[0.12] bg-[#09090B]/80 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.65)] transition-opacity duration-150 ${
-        config.compact ? 'px-3.5 py-1.5' : 'px-4 py-3 min-w-[244px]'
+      style={{ opacity: Math.max(0.55, Math.min(1, config.opacity / 100)) }}
+      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} rounded-xl border border-white/[0.16] bg-[#09090B]/95 shadow-[0_16px_38px_rgba(0,0,0,0.82)] transition-opacity duration-150 ${
+        config.compact ? 'px-3.5 py-1.5' : 'px-3.5 py-2.5 min-w-[280px]'
       }`}
     >
       {config.compact ? (
-        <div className="flex items-center gap-3 text-[11px] font-mono text-[#FAFAFA]">
-          <span className={`font-semibold ${stateColor}`}>{stateLabel}</span>
-          {showViewersRow && (
-            <span className="inline-flex items-center gap-1 text-[#FB7185]">
-              <Eye className="w-3 h-3" aria-hidden="true" />
-              <span>{formatViewerCount(effectiveViewerCount)}</span>
-            </span>
-          )}
+        <div className="flex items-center gap-2.5 text-[11px] font-mono text-[#FAFAFA]">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+          <span className="font-bold tracking-wide">{statusBannerText}</span>
           {config.showTimer && <span>{formatTimecode(recordDurationSec)}</span>}
           {config.showFps && <span className="text-[#34D399]">{liveFps} FPS</span>}
           {config.showStorage && (
@@ -99,14 +121,30 @@ export function PrivateGameHud({
         </div>
       ) : (
         <div className="space-y-2">
-          {/* Header: Game Name + Private / Not Recorded indicator */}
-          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-2">
+          {/* Unmistakable Recording Status Banner */}
+          <div
+            data-testid="hud-recording-status"
+            className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-3 ${statusBannerClass}`}
+          >
+            <span className="inline-flex items-center gap-2 text-[11px] font-bold tracking-wider">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+              <span>{statusBannerText}</span>
+            </span>
+            {config.showTimer && (
+              <span className="font-mono text-xs font-bold tabular-nums text-[#FAFAFA]">
+                {formatTimecode(recordDurationSec)}
+              </span>
+            )}
+          </div>
+
+          {/* Game Name + Private Badge */}
+          <div className="flex items-center justify-between gap-2 text-[11px]">
             {config.showGameName ? (
-              <span className="text-xs font-semibold text-[#FAFAFA] truncate max-w-[162px] tracking-tight">
-                {gameName || 'Unrecognized Game'}
+              <span className="font-semibold text-[#FAFAFA] truncate max-w-[170px] tracking-tight">
+                {gameName || 'No Game Detected'}
               </span>
             ) : (
-              <span className="text-xs font-semibold text-[#FAFAFA] tracking-tight">Game HUD</span>
+              <span className="font-semibold text-[#FAFAFA]">Game HUD</span>
             )}
             <span className="inline-flex items-center gap-1 text-[10px] text-[#A1A1AA] shrink-0">
               <EyeOff className="w-3 h-3" aria-hidden="true" />
@@ -114,41 +152,56 @@ export function PrivateGameHud({
             </span>
           </div>
 
-          {/* Metrics Grid */}
-          <div className="grid grid-cols-3 gap-3 text-[11px]">
+          {/* Core Metrics */}
+          <div className="grid grid-cols-3 gap-2.5 text-[11px] pt-1 border-t border-white/[0.06]">
             {config.showFps && (
               <div>
                 <div className="text-[10px] text-[#71717A]">FPS</div>
-                <div className="font-mono font-semibold text-[#34D399] mt-0.5">{liveFps}</div>
-              </div>
-            )}
-
-            {config.showTimer && (
-              <div>
-                <div className={`text-[10px] font-semibold ${stateColor}`}>{stateLabel}</div>
-                <div className="font-mono font-semibold text-[#FAFAFA] mt-0.5">
-                  {formatTimecode(recordDurationSec)}
+                <div className="font-mono font-semibold text-[#34D399] mt-0.5 tabular-nums">
+                  {liveFps}
                 </div>
               </div>
             )}
+
+            <div>
+              <div className="text-[10px] text-[#71717A]">Audio</div>
+              <div className="font-mono font-semibold text-[#E4E4E7] mt-0.5">48k · 320k</div>
+            </div>
 
             {config.showStorage && (
               <div>
                 <div className="text-[10px] text-[#71717A]">
-                  {isRecording ? 'Size' : 'Est. Rate'}
+                  {isRecording ? 'Written' : 'Est. Rate'}
                 </div>
-                <div className="font-mono font-semibold text-[#E4E4E7] mt-0.5">
+                <div className="font-mono font-semibold text-[#E4E4E7] mt-0.5 tabular-nums">
                   {isRecording ? formatBytes(recordedBytes) : `${mbPerMinute} MB/m`}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Real-Time Live Viewer Count Row (shown while livestreaming or connected to live stream) */}
+          {/* Disk Streaming Health Row (shown during recording) */}
+          {isRecording && diskTelemetry && (
+            <div
+              data-testid="hud-disk-stream"
+              className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-[#A1A1AA]"
+            >
+              <span className="inline-flex items-center gap-1 text-[#34D399]">
+                <HardDrive className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>
+                  {storageModeShort}
+                  {diskTelemetry.segmentIndex > 1 ? ` · P${diskTelemetry.segmentIndex}` : ''}
+                </span>
+              </span>
+              <span className="tabular-nums">{diskTelemetry.writeRateMBps.toFixed(1)} MB/s</span>
+            </div>
+          )}
+
+          {/* Live Viewers Row */}
           {showViewersRow && (
             <div
               data-testid="hud-live-viewers"
-              className="pt-1.5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]"
+              className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]"
             >
               <span className="inline-flex items-center gap-1.5 font-semibold text-[#FB7185]">
                 <Eye className="w-3 h-3" aria-hidden="true" />
@@ -164,17 +217,16 @@ export function PrivateGameHud({
             </div>
           )}
 
-          {/* Bottom Storage & Profile Metadata Line */}
-          {config.showStorage && (
-            <div className="pt-1.5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-[#A1A1AA]">
-              <span>
-                {resolutionShort} · {codecLabel}
-              </span>
-              {availableStorageBytes !== null && (
-                <span>{formatBytes(availableStorageBytes)} free</span>
-              )}
-            </div>
-          )}
+          {/* Bottom Hotkey & Format Footer */}
+          <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-[#71717A]">
+            <span>
+              {hotkeyStart} Rec · {hotkeyPause} Pause
+            </span>
+            <span>
+              {resolutionShort}
+              {availableStorageBytes !== null ? ` · ${formatBytes(availableStorageBytes)}` : ` · ${codecLabel}`}
+            </span>
+          </div>
         </div>
       )}
     </div>

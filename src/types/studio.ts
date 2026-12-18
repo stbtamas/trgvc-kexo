@@ -227,6 +227,9 @@ export interface RecordingItem {
   url: string;
   thumbnailUrl?: string;
   chapters: RecordingChapter[];
+  storageMode?: 'direct-disk' | 'opfs' | 'memory';
+  segmentCount?: number;
+  savedPathHint?: string;
 }
 
 export interface StudioSettings {
@@ -243,6 +246,7 @@ export interface StudioSettings {
   vodAudioTrackExclusion: boolean;
   preRollCountdownSec: 0 | 3 | 5;
   autoSplitMinutes: 0 | 15 | 30 | 60;
+  diskSegmentStrategy: 'unlimited-single' | 'safe-10gb' | 'safe-25gb' | 'safe-50gb' | 'fat32-4gb';
   gameModePriority: boolean;
   audioDuckingEnabled: boolean;
   zeroCopyCapture: boolean;

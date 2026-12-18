@@ -13,6 +13,7 @@ import {
   EyeOff,
   Gamepad2,
   Globe,
+  HardDrive,
   History,
   Image as ImageIcon,
   Lock,
@@ -21,8 +22,10 @@ import {
   MonitorOff,
   Palette,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
+  Radio,
   RectangleHorizontal,
   RectangleVertical,
   Scan,
@@ -34,6 +37,7 @@ import {
   Type,
   Unlock,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { BASE_HEIGHT, BASE_WIDTH } from '../data/defaultStudio';
 import {
@@ -43,8 +47,13 @@ import {
   renderTransitionToCanvas,
   TransitionState,
 } from '../engine/canvasCompositor';
-import { StudioMediaEngine } from '../engine/mediaEngine';
+import { DiskTargetInfo, StudioMediaEngine } from '../engine/mediaEngine';
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
+import {
+  computeCompositorFrameIntervalMs,
+  computePreviewBackingSize,
+} from '../utils/companionBridge';
+import { DiskWriteTelemetry } from '../utils/diskRecording';
 import {
   AudioChannel,
   Scene,
@@ -150,6 +159,16 @@ interface StudioViewProps {
   onStopBroadcast: () => void;
   onOpenManageBroadcast: () => void;
   onOpenSettings: () => void;
+  companionConnected: boolean;
+  isFloatingHudOpen: boolean;
+  modalOpen: boolean;
+  diskTargetInfo: DiskTargetInfo;
+  diskTelemetry: DiskWriteTelemetry | null;
+  onToggleFloatingHud: () => void;
+  onConnectCompanion: () => void;
+  onOpenInstaller: () => void;
+  onPickDiskDirectory: () => void;
+  onLiveFpsChange?: (fps: number) => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -239,6 +258,16 @@ export function StudioView({
   onStopBroadcast,
   onOpenManageBroadcast,
   onOpenSettings,
+  companionConnected,
+  isFloatingHudOpen,
+  modalOpen,
+  diskTargetInfo,
+  diskTelemetry,
+  onToggleFloatingHud,
+  onConnectCompanion,
+  onOpenInstaller,
+  onPickDiskDirectory,
+  onLiveFpsChange,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
@@ -246,6 +275,7 @@ export function StudioView({
   const [newSceneName, setNewSceneName] = useState('');
   const [editingGame, setEditingGame] = useState(false);
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
+  const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
   const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'chat'>('controls');
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -291,6 +321,18 @@ export function StudioView({
   stateRef.current = state;
   const isRecordingRef = useRef(isRecording);
   isRecordingRef.current = isRecording;
+  const isLiveRef = useRef(isLive);
+  isLiveRef.current = isLive;
+  const displayLiveRef = useRef(displayLive);
+  displayLiveRef.current = displayLive;
+  const cameraLiveRef = useRef(cameraLive);
+  cameraLiveRef.current = cameraLive;
+  const lowOverheadPreviewRef = useRef(lowOverheadPreview);
+  lowOverheadPreviewRef.current = lowOverheadPreview;
+  const modalOpenRef = useRef(modalOpen);
+  modalOpenRef.current = modalOpen;
+  const onLiveFpsChangeRef = useRef(onLiveFpsChange);
+  onLiveFpsChangeRef.current = onLiveFpsChange;
   const privacyShieldRef = useRef(privacyShieldActive);
   privacyShieldRef.current = privacyShieldActive;
   const pinnedChatRef = useRef(pinnedChat);
@@ -299,8 +341,12 @@ export function StudioView({
   const resSpec = getResolutionSpec(state.settings.resolution);
   const formatSpec = getFormatSpec(state.settings.format);
   const isVerticalCanvas = resSpec.orientation === 'vertical';
-  const progBackingW = isVerticalCanvas ? 720 : 1280;
-  const progBackingH = isVerticalCanvas ? 1280 : 720;
+  const progBacking = computePreviewBackingSize(
+    isVerticalCanvas,
+    lowOverheadPreview && !isRecording && !isLive
+  );
+  const progBackingW = progBacking.width;
+  const progBackingH = progBacking.height;
   const prevBackingW = isVerticalCanvas ? 360 : 640;
   const prevBackingH = isVerticalCanvas ? 640 : 360;
 
@@ -326,36 +372,59 @@ export function StudioView({
     };
   }, [transitionTrigger, state.transitionKind, state.transitionDurationMs, state.plugins]);
 
-  // Lightweight compositor loop + 1Hz real measured FPS telemetry for Private HUD & Stats Bar
+  // Adaptive zero-lag compositor loop: full 60fps during capture/recording, relaxed idle/modal pacing
   const shouldRunLoop = isVisible || isRecording || replayBufferActive || isLive;
 
   useEffect(() => {
     if (!shouldRunLoop) return;
     let rafId = 0;
     let lastDraw = 0;
-    let fpsFrames = 0;
+    let drawnFrames = 0;
     let fpsWindowStart = performance.now();
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
-      fpsFrames += 1;
-      if (now - fpsWindowStart >= 1000) {
-        const measured = Math.round((fpsFrames * 1000) / (now - fpsWindowStart));
-        setLiveFps(Math.min(stateRef.current.settings.fps, Math.max(1, measured)));
-        fpsFrames = 0;
-        fpsWindowStart = now;
-      }
 
       const cur = stateRef.current;
       const programScene = cur.scenes.find((s) => s.id === cur.activeSceneId) || cur.scenes[0];
       const previewScene = cur.scenes.find((s) => s.id === cur.previewSceneId) || programScene;
       const hasAnimatedMotion =
         sceneHasMotionLayer(programScene) || (cur.studioMode && sceneHasMotionLayer(previewScene));
-      const isActiveMotion =
-        isRecordingRef.current || Boolean(activeTransitionRef.current) || Boolean(dragRef.current);
-      const targetInterval = isActiveMotion ? 33 : hasAnimatedMotion ? 66 : 120;
+      const targetInterval = computeCompositorFrameIntervalMs({
+        targetFps: cur.settings.fps,
+        isRecording: isRecordingRef.current,
+        isLive: isLiveRef.current,
+        displayLive: displayLiveRef.current,
+        cameraLive: cameraLiveRef.current,
+        isDraggingOrTransitioning:
+          Boolean(activeTransitionRef.current) || Boolean(dragRef.current),
+        hasAnimatedMotion,
+        lowOverheadPreview: lowOverheadPreviewRef.current,
+        modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
+      });
+
       if (now - lastDraw < targetInterval) return;
       lastDraw = now;
+      drawnFrames += 1;
+
+      if (now - fpsWindowStart >= 1000) {
+        const isPowerSaveIdle =
+          !isRecordingRef.current &&
+          !isLiveRef.current &&
+          !displayLiveRef.current &&
+          !cameraLiveRef.current &&
+          !hasAnimatedMotion &&
+          !activeTransitionRef.current &&
+          !dragRef.current;
+        const measured = isPowerSaveIdle
+          ? cur.settings.fps
+          : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
+        const clamped = Math.min(cur.settings.fps, Math.max(1, measured));
+        setLiveFps(clamped);
+        onLiveFpsChangeRef.current?.(clamped);
+        drawnFrames = 0;
+        fpsWindowStart = now;
+      }
 
       const micPeak = mediaEngine.getLivePeakLevel('ch-mic') ?? 0.3;
 
@@ -428,7 +497,7 @@ export function StudioView({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isVisible, mediaEngine, programCanvasRef, shouldRunLoop]);
+  }, [addSourceOpen, isVisible, mediaEngine, obsImportOpen, programCanvasRef, shouldRunLoop]);
 
   const editableSceneId = state.studioMode ? state.previewSceneId : state.activeSceneId;
   const editableScene = state.scenes.find((s) => s.id === editableSceneId) || state.scenes[0];
@@ -834,12 +903,105 @@ export function StudioView({
         <span className="font-mono hidden sm:inline">{formatSpec.codecLabel}</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+      <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 max-w-full">
         {statusMessage && (
-          <span className="text-xs text-[#E4E4E7] truncate max-w-[200px]" role="status">
+          <span className="text-xs text-[#E4E4E7] truncate max-w-[180px]" role="status">
             {statusMessage}
           </span>
         )}
+
+        {/* 100GB+ Direct-to-Disk Folder Trigger */}
+        <button
+          type="button"
+          onClick={onPickDiskDirectory}
+          data-testid="pick-disk-folder-btn"
+          title={
+            diskTargetInfo.mode === 'direct-disk'
+              ? `Direct-to-Disk active (${diskTargetInfo.label}) — supports >100 GB & 1 TB+ recordings with 0 MB RAM buffering`
+              : 'Choose a local SSD folder to stream 100 GB+ recordings straight to disk with zero RAM buffering'
+          }
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+            diskTargetInfo.mode === 'direct-disk'
+              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+          }`}
+        >
+          <HardDrive className="w-3 h-3" />
+          <span>{diskTargetInfo.mode === 'direct-disk' ? 'SSD Direct' : '100GB+ Folder'}</span>
+        </button>
+
+        {/* Windows Game Companion / Native In-Game HUD Status */}
+        <button
+          type="button"
+          onClick={() => {
+            if (companionConnected) {
+              onStatusNotice(
+                'Windows Companion active — Auto Game Detect, In-Game HUD & Global F9/F10 Hotkeys running.'
+              );
+            } else {
+              onConnectCompanion();
+            }
+          }}
+          onDoubleClick={onOpenInstaller}
+          data-testid="companion-status-btn"
+          title={
+            companionConnected
+              ? 'Windows Companion connected: Auto Game Detect, always-on-top In-Game HUD, Global F9/F10 hotkeys & sharing bar auto-hide active'
+              : 'Connect Windows Game Companion (installed with KexoSetup-v2.2.0.exe) for Auto Game Detect, In-Game HUD & Global Hotkeys'
+          }
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+            companionConnected
+              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+          }`}
+        >
+          <Radio className={`w-3 h-3 ${companionConnected ? 'animate-pulse text-emerald-400' : ''}`} />
+          <span>{companionConnected ? 'Companion Live' : 'In-Game HUD'}</span>
+        </button>
+
+        {/* Always-on-top Pop-Out Floating HUD (Document PiP / Canvas PiP) */}
+        <button
+          type="button"
+          onClick={onToggleFloatingHud}
+          aria-pressed={isFloatingHudOpen}
+          data-testid="popout-hud-btn"
+          title="Pop out a floating always-on-top Recording Status HUD visible above borderless games"
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+            isFloatingHudOpen
+              ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
+              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+          }`}
+        >
+          <PictureInPicture2 className="w-3 h-3" />
+          <span>{isFloatingHudOpen ? 'HUD Popped Out' : 'Pop Out HUD'}</span>
+        </button>
+
+        {/* Zero-Lag / Eco Preview Toggle */}
+        <button
+          type="button"
+          onClick={() => {
+            setLowOverheadPreview((prev) => {
+              const next = !prev;
+              onStatusNotice(
+                next
+                  ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
+                  : '60fps Preview ON — silky-smooth live preview'
+              );
+              return next;
+            });
+          }}
+          aria-pressed={lowOverheadPreview}
+          data-testid="eco-preview-btn"
+          title="Switch between silky 60fps preview and ultra-low-CPU Eco Preview while gaming"
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+            lowOverheadPreview
+              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+          }`}
+        >
+          <Zap className="w-3 h-3" />
+          <span>{lowOverheadPreview ? 'Eco Preview' : '60fps Preview'}</span>
+        </button>
 
         {/* Monitor Layout Switcher: Auto / Vertical / Wide */}
         <div
@@ -885,7 +1047,7 @@ export function StudioView({
             aria-pressed={privacyShieldActive}
             data-testid="privacy-shield-btn"
             title={`Instant Privacy Shield — blanks output & mutes mic (${state.settings.hotkeys.privacyShield})`}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               privacyShieldActive
                 ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
                 : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
@@ -905,7 +1067,7 @@ export function StudioView({
           onClick={onTogglePrivateHud}
           aria-pressed={state.settings.privateHud.enabled}
           title={`Toggle private non-recorded HUD (${state.settings.hotkeys.toggleHud})`}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
             state.settings.privateHud.enabled
               ? 'bg-white/[0.1] text-[#FAFAFA] border border-white/[0.14]'
               : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
@@ -924,7 +1086,7 @@ export function StudioView({
             type="button"
             onClick={onToggleStudioMode}
             aria-pressed={state.studioMode}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               state.studioMode
                 ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
                 : 'bg-[#111114] text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#18181D] border border-white/[0.07]'
@@ -1041,6 +1203,9 @@ export function StudioView({
                 codecLabel={formatSpec.codecLabel}
                 isLive={isLive}
                 viewerSnapshot={viewerSnapshot}
+                diskTelemetry={diskTelemetry}
+                hotkeyStart={state.settings.hotkeys.startRecord}
+                hotkeyPause={state.settings.hotkeys.pauseResume}
               />
             </div>
           </div>
@@ -1082,6 +1247,9 @@ export function StudioView({
             codecLabel={formatSpec.codecLabel}
             isLive={isLive}
             viewerSnapshot={viewerSnapshot}
+            diskTelemetry={diskTelemetry}
+            hotkeyStart={state.settings.hotkeys.startRecord}
+            hotkeyPause={state.settings.hotkeys.pauseResume}
           />
           {preRollRemainingSec > 0 && (
             <div

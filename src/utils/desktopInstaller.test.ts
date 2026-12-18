@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildModernWpfSetupScript,
+  buildWindowsCompanionScript,
   generateNativeExeBuilderScript,
   generateUnixDesktopInstaller,
   generateWindowsGuiInstaller,
@@ -164,7 +165,7 @@ test('generateWindowsSetupExe emits a genuine 64-bit Windows GUI PE32+ executabl
   assert.ok(utf16Text.includes('TRGVC'));
 });
 
-test('buildModernWpfSetupScript embeds self-cleanup, Kexo icon writer, and sanitized URL', () => {
+test('buildModernWpfSetupScript embeds self-cleanup, Kexo icon writer, Companion script, and sanitized URL', () => {
   const script = buildModernWpfSetupScript({
     appUrl: "https://evil.test/';calc;",
     verticalMonitorDefault: true,
@@ -175,8 +176,23 @@ test('buildModernWpfSetupScript embeds self-cleanup, Kexo icon writer, and sanit
   });
   assert.ok(script.includes("$AppUrl = 'https://kexo.trgvc.club'"));
   assert.ok(script.includes('Write-KexoIconFile'));
+  assert.ok(script.includes('KexoCompanion.ps1'));
+  assert.ok(script.includes('Launch-Kexo.vbs'));
+  assert.ok(script.includes('--disable-infobars'));
   assert.ok(script.includes('Remove-Item -LiteralPath $PSCommandPath'));
   assert.ok(script.includes('$DefaultLaunch = $false'));
+});
+
+test('buildWindowsCompanionScript includes game auto-detection, global hotkeys, capture-excluded HUD, and sharing-bar hider', () => {
+  const companion = buildWindowsCompanionScript('2.0.0');
+  assert.ok(companion.includes('RegisterHotKey'));
+  assert.ok(companion.includes('SetWindowDisplayAffinity'));
+  assert.ok(companion.includes('0x11')); // WDA_EXCLUDEFROMCAPTURE
+  assert.ok(companion.includes('is sharing your screen'));
+  assert.ok(companion.includes('Access-Control-Allow-Private-Network'));
+  assert.ok(companion.includes('http://127.0.0.1:4466/'));
+  assert.ok(companion.includes('cyberpunk2077'));
+  assert.ok(companion.includes('valorant-win64-shipping'));
 });
 
 test('generateWindowsGuiInstaller produces CRLF WPF GUI setup script with versioned filename', () => {

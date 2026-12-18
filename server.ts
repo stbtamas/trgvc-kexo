@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
+import { buildServerUpdateManifest } from './src/utils/appUpdater.ts';
 import {
+  buildWindowsCompanionScript,
   generateWindowsSetupExe,
   KEXO_APP_VERSION,
   KEXO_SETUP_EXE_FILENAME,
@@ -20,6 +22,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const SERVER_BUILD_ID = `kexo-${KEXO_APP_VERSION}-${Date.now().toString(36)}`;
+const SERVER_RELEASED_AT = new Date().toISOString();
 
 let cachedKexoIconPng: Uint8Array | null | undefined;
 
@@ -206,7 +210,27 @@ async function startServer() {
     res.status(200).send(Buffer.from(artifact.bytes));
   };
 
+  // Built-in In-App Auto-Updater Release Feed
+  app.get('/api/updates/latest', (req, res) => {
+    const channel = String(req.query.channel || 'stable').toLowerCase() === 'beta' ? 'beta' : 'stable';
+    const manifest = buildServerUpdateManifest(SERVER_BUILD_ID, channel, SERVER_RELEASED_AT);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(manifest);
+  });
+
+  // Direct Windows Game Companion download for standalone refresh or in-app companion updates
+  app.get('/api/download/KexoCompanion.ps1', (_req, res) => {
+    const script = buildWindowsCompanionScript(KEXO_APP_VERSION);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="KexoCompanion.ps1"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Kexo-Version', KEXO_APP_VERSION);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(script);
+  });
+
   app.get(`/api/download/${KEXO_SETUP_EXE_FILENAME}`, serveWindowsSetupExe);
+  app.get('/api/download/KexoSetup-v:ver.exe', serveWindowsSetupExe);
   app.get('/api/download/KexoSetup.exe', serveWindowsSetupExe);
   app.get('/api/download/setup.exe', serveWindowsSetupExe);
 

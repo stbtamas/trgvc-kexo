@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Bookmark, Check, Download, Film, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bookmark, Check, Download, Film, HardDrive, Pencil, Trash2 } from 'lucide-react';
 import { RecordingItem } from '../types/studio';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
@@ -188,7 +188,30 @@ export function RecordingsView({
                       <span className="font-mono">{item.codecLabel}</span>
                       <span aria-hidden="true" className="text-[#52525B]">·</span>
                       <span className="font-mono">{formatBytes(item.sizeBytes)}</span>
+                      {item.storageMode && item.kind === 'recording' && (
+                        <>
+                          <span aria-hidden="true" className="text-[#52525B]">·</span>
+                          <span className="inline-flex items-center gap-1 font-mono text-[#34D399]">
+                            <HardDrive className="w-3 h-3" aria-hidden="true" />
+                            <span>
+                              {item.storageMode === 'direct-disk'
+                                ? 'Direct Disk'
+                                : item.storageMode === 'opfs'
+                                  ? 'OPFS Disk'
+                                  : 'Memory'}
+                              {item.segmentCount && item.segmentCount > 1
+                                ? ` (${item.segmentCount} parts)`
+                                : ''}
+                            </span>
+                          </span>
+                        </>
+                      )}
                     </div>
+                    {item.savedPathHint && item.storageMode === 'direct-disk' && (
+                      <p className="text-[11px] font-mono text-[#71717A] truncate">
+                        Saved to disk: {item.savedPathHint}
+                      </p>
+                    )}
 
                     {item.chapters.length > 0 && (
                       <div className="pt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[#D4D4D8]">

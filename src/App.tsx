@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { RefreshCw, X } from 'lucide-react';
+import { AutoUpdaterModal } from './components/AutoUpdaterModal';
 import { DesktopInstallerModal } from './components/DesktopInstallerModal';
 import { FriendsView } from './components/FriendsView';
 import { LiveStreamView } from './components/LiveStreamView';
@@ -13,9 +15,14 @@ import { SettingsView } from './components/SettingsView';
 import { StudioView } from './components/StudioView';
 import { TopBar } from './components/TopBar';
 import { INITIAL_STUDIO_STATE } from './data/defaultStudio';
-import { StudioMediaEngine } from './engine/mediaEngine';
+import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
 import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
+import { useAutoUpdater } from './hooks/useAutoUpdater';
+import { useFloatingHud } from './hooks/useFloatingHud';
+import { useWindowsCompanion } from './hooks/useWindowsCompanion';
 import { auth, db, testFirestoreConnection } from './lib/firebase';
+import { CompanionHotkeyAction } from './utils/companionBridge';
+import { DiskWriteTelemetry } from './utils/diskRecording';
 import {
   AppTab,
   AudioChannel,
@@ -177,6 +184,9 @@ export default function App() {
   const [viewerTarget, setViewerTarget] = useState('');
   const [pinnedChat, setPinnedChat] = useState<PinnedChatOverlay | null>(null);
   const [installerOpen, setInstallerOpen] = useState(false);
+  const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [studioLiveFps, setStudioLiveFps] = useState<number>(() => INITIAL_STUDIO_STATE.settings.fps);
+  const [diskTelemetry, setDiskTelemetry] = useState<DiskWriteTelemetry | null>(null);
 
   const {
     snapshot: viewerSnapshot,
@@ -228,6 +238,10 @@ export default function App() {
   recordDurationRef.current = recordDurationSec;
   const recordingStartDateRef = useRef<Date>(new Date());
 
+  const [diskTargetInfo, setDiskTargetInfo] = useState<DiskTargetInfo>(() =>
+    mediaEngineRef.current!.getDiskTargetInfo()
+  );
+
   const formatStatuses = useMemo(
     () => mediaEngineRef.current?.getSupportedFormatStatuses() ?? [],
     []
@@ -238,6 +252,44 @@ export default function App() {
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
     statusTimerRef.current = window.setTimeout(() => setStatusMessage(null), 4000);
   }, []);
+
+  const handlePickDiskDirectory = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    const res = await engine.pickRecordingDirectory();
+    setDiskTargetInfo(engine.getDiskTargetInfo());
+    if (res.ok) {
+      flashStatus(`100GB+ Direct-to-Disk ready → folder "${res.name}" (0 MB RAM buffering)`);
+    } else if (res.error && !res.error.toLowerCase().includes('cancel')) {
+      flashStatus(res.error);
+    }
+  }, [flashStatus]);
+
+  const handlePickDiskFile = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    const fmt = getFormatSpec(state.settings.format);
+    const named = buildRecordingFilename(
+      state.settings.activeGameName.trim() || 'Gameplay',
+      new Date(),
+      fmt.extension
+    );
+    const res = await engine.pickOutputFile(named.filename, fmt.extension);
+    setDiskTargetInfo(engine.getDiskTargetInfo());
+    if (res.ok) {
+      flashStatus(`Direct-to-Disk single file armed → "${res.name}"`);
+    } else if (res.error && !res.error.toLowerCase().includes('cancel')) {
+      flashStatus(res.error);
+    }
+  }, [flashStatus, state.settings.activeGameName, state.settings.format]);
+
+  const handleClearDiskTarget = useCallback(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    engine.clearDiskTarget();
+    setDiskTargetInfo(engine.getDiskTargetInfo());
+    flashStatus('Cleared direct folder — using automatic OPFS zero-RAM disk cache');
+  }, [flashStatus]);
 
   // Query real available browser/disk storage quota for the Private HUD & Storage Calculator
   useEffect(() => {
@@ -402,7 +454,9 @@ export default function App() {
     });
   }, [flashStatus]);
 
-  const startRecordingNow = useCallback(() => {
+  const stopRecordingRef = useRef<() => Promise<void>>(async () => {});
+
+  const startRecordingNow = useCallback(async () => {
     if (isRecording) return;
     const canvas = programCanvasRef.current;
     const engine = mediaEngineRef.current;
@@ -411,9 +465,25 @@ export default function App() {
       setActiveTab('studio');
       return;
     }
-    const res = engine.startRecording(canvas, state.settings, (bytes) => {
-      setRecordedBytes(bytes);
+
+    const res = await engine.startRecording(canvas, state.settings, {
+      onBytesRecorded: (bytes) => {
+        setRecordedBytes(bytes);
+      },
+      onTelemetry: (telemetry) => {
+        setDiskTelemetry(telemetry);
+      },
+      onMemorySafetyLimit: () => {
+        flashStatus('Safe 512 MB RAM chunk saved — starting next part cleanly...');
+        void stopRecordingRef.current().then(() => {
+          window.setTimeout(() => {
+            void startRecordingNow();
+          }, 260);
+        });
+      },
     });
+    setDiskTargetInfo(engine.getDiskTargetInfo());
+
     if (!res.ok) {
       flashStatus(res.error || 'Unable to start recording.');
       return;
@@ -451,14 +521,22 @@ export default function App() {
     }
 
     const fmt = getFormatSpec(state.settings.format);
-    flashStatus(`Recording ${state.settings.activeGameName || 'Gameplay'} (${fmt.codecLabel})`);
+    const modeTag =
+      res.storageMode === 'direct-disk'
+        ? 'Direct-to-Disk 100GB+'
+        : res.storageMode === 'opfs'
+          ? 'OPFS Disk Cache'
+          : 'Memory Safe';
+    flashStatus(
+      `Recording ${state.settings.activeGameName || 'Gameplay'} (${fmt.codecLabel} · ${modeTag})`
+    );
   }, [flashStatus, isRecording, state.macros, state.plugins, state.settings]);
 
   const handleStartRecording = useCallback(() => {
     if (isRecording || preRollRemainingSec > 0) return;
     const delay = state.settings.preRollCountdownSec;
     if (!delay || activeTab !== 'studio') {
-      startRecordingNow();
+      void startRecordingNow();
       return;
     }
     setPreRollRemainingSec(delay);
@@ -472,7 +550,7 @@ export default function App() {
           preRollTimerRef.current = null;
         }
         setPreRollRemainingSec(0);
-        startRecordingNow();
+        void startRecordingNow();
       } else {
         setPreRollRemainingSec(remaining);
       }
@@ -491,17 +569,21 @@ export default function App() {
     setIsPaused(false);
     setRecordDurationSec(0);
     setRecordedBytes(0);
+    setDiskTelemetry(null);
+    setDiskTargetInfo(engine.getDiskTargetInfo());
     activeChaptersRef.current = [];
 
-    if (result && result.blob.size > 0) {
-      const url = URL.createObjectURL(result.blob);
+    if (result && (result.totalBytes > 0 || (result.blob && result.blob.size > 0))) {
+      const sizeBytes = result.totalBytes > 0 ? result.totalBytes : result.blob?.size || 0;
+      const url = result.blob ? URL.createObjectURL(result.blob) : '';
       const fmt = getFormatSpec(state.settings.format);
       const gameName = state.settings.activeGameName.trim() || 'Gameplay';
       const named = buildRecordingFilename(gameName, startDate, fmt.extension);
+      const finalFilename = result.filename || named.filename;
       const item: RecordingItem = {
         id: `rec-${Date.now().toString(36)}`,
         title: named.displayTitle,
-        filename: named.filename,
+        filename: finalFilename,
         gameName,
         createdAt: startDate.toLocaleTimeString([], {
           hour: '2-digit',
@@ -509,7 +591,7 @@ export default function App() {
           second: '2-digit',
         }),
         durationSec: duration,
-        sizeBytes: result.blob.size,
+        sizeBytes,
         resolution: state.settings.resolution,
         fps: state.settings.fps,
         codecLabel: fmt.codecLabel,
@@ -517,9 +599,16 @@ export default function App() {
         kind: 'recording',
         url,
         chapters,
+        storageMode: result.storageMode,
+        segmentCount: result.segmentCount,
+        savedPathHint: result.savedPathHint,
       };
       setRecordings((prev) => [item, ...prev]);
-      flashStatus(`Saved ${named.filename}`);
+      flashStatus(
+        result.savedPathHint
+          ? `Saved to disk: ${result.savedPathHint}`
+          : `Saved ${finalFilename}`
+      );
     } else {
       flashStatus('Recording stopped');
     }
@@ -531,6 +620,7 @@ export default function App() {
     state.settings.fps,
     state.settings.resolution,
   ]);
+  stopRecordingRef.current = handleStopRecording;
 
   // Auto-Split long recordings cleanly to protect marathon gameplay sessions
   useEffect(() => {
@@ -877,24 +967,130 @@ export default function App() {
     ]
   );
 
-  // Global configurable shortcuts for separate Record, Pause, Stop, Private HUD, and Studio controls
+  const handleCompanionHotkey = useCallback(
+    (action: CompanionHotkeyAction) => {
+      if (action === 'toggle_record') {
+        handleToggleRecord();
+      } else if (action === 'start_record') {
+        if (!isRecording) handleStartRecording();
+      } else if (action === 'pause_resume') {
+        if (isRecording) handleTogglePause();
+      } else if (action === 'stop_record') {
+        if (isRecording) void handleStopRecording();
+      } else if (action === 'toggle_hud') {
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            privateHud: {
+              ...prev.settings.privateHud,
+              enabled: !prev.settings.privateHud.enabled,
+            },
+          },
+        }));
+      } else if (action === 'privacy_shield') {
+        handleTogglePrivacyShield();
+      } else if (action === 'save_replay') {
+        if (replayBufferActive) handleSaveReplay();
+      }
+    },
+    [
+      handleSaveReplay,
+      handleStartRecording,
+      handleStopRecording,
+      handleTogglePause,
+      handleTogglePrivacyShield,
+      handleToggleRecord,
+      isRecording,
+      replayBufferActive,
+    ]
+  );
+
+  const handleCompanionGameDetected = useCallback(
+    (gameName: string) => {
+      setState((prev) => {
+        if (prev.settings.activeGameName === gameName) return prev;
+        return {
+          ...prev,
+          settings: { ...prev.settings, activeGameName: gameName },
+        };
+      });
+      flashStatus(`Game detected automatically: ${gameName}`);
+    },
+    [flashStatus]
+  );
+
+  const {
+    companionConnected,
+    companionVersion,
+    connectCompanion,
+  } = useWindowsCompanion({
+    autoDetectGame: state.settings.autoDetectGame,
+    syncState: {
+      isRecording,
+      isPaused,
+      isLive,
+      recordDurationSec,
+      liveFps: studioLiveFps,
+      gameName: state.settings.activeGameName,
+      hudEnabled: state.settings.privateHud.enabled,
+      hudCorner: state.settings.privateHud.corner,
+      privacyShieldActive,
+      hotkeys: {
+        startRecord: state.settings.hotkeys.startRecord,
+        pauseResume: state.settings.hotkeys.pauseResume,
+        stopRecord: state.settings.hotkeys.stopRecord,
+        toggleHud: state.settings.hotkeys.toggleHud,
+      },
+    },
+    onGameDetected: handleCompanionGameDetected,
+    onHotkeyAction: handleCompanionHotkey,
+    onNotice: flashStatus,
+  });
+
+  const { isFloatingHudOpen, toggleFloatingHud } = useFloatingHud({
+    isRecording,
+    isPaused,
+    isLive,
+    recordDurationSec,
+    recordedBytes,
+    liveFps: studioLiveFps,
+    gameName: state.settings.activeGameName,
+    hotkeyStart: state.settings.hotkeys.startRecord,
+    hotkeyPause: state.settings.hotkeys.pauseResume,
+    onToggleRecord: handleToggleRecord,
+    onTogglePause: handleTogglePause,
+  });
+
+  const updater = useAutoUpdater({
+    companionConnected,
+    companionVersion,
+    isRecording,
+    isLive,
+    onNotice: flashStatus,
+  });
+
+  // Global capture-phase shortcuts so F9/F10/Shift+F9 work reliably even when buttons/selects have focus
   useEffect(() => {
     if (!state.settings.hotkeysEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const target = e.target as HTMLElement | null;
-      if (
+      const isTextField =
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+          target.isContentEditable);
+      const isFunctionKey = /^F([1-9]|1[0-2])$/i.test(e.key) || /^F([1-9]|1[0-2])$/i.test(e.code);
+      if (isTextField && !isFunctionKey) {
         return;
       }
       const hk = state.settings.hotkeys;
 
-      // Number keys 1-9 switch scenes instantly (only without modifiers)
+      // Number keys 1-9 switch scenes instantly (only without modifiers & outside inputs)
       if (
+        !isTextField &&
+        target?.tagName !== 'SELECT' &&
         !e.ctrlKey &&
         !e.altKey &&
         !e.metaKey &&
@@ -907,20 +1103,26 @@ export default function App() {
         return;
       }
 
-      if (matchesHotkey(e, hk.startRecord)) {
+      // Check Shift+F9 (Stop) BEFORE F9 (Start/Stop toggle) so modifier combos match accurately
+      if (matchesHotkey(e, hk.stopRecord)) {
         e.preventDefault();
-        if (!isRecording) {
+        e.stopPropagation();
+        if (isRecording) {
+          void handleStopRecording();
+        }
+      } else if (matchesHotkey(e, hk.startRecord)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isRecording) {
+          void handleStopRecording();
+        } else {
           handleStartRecording();
         }
       } else if (matchesHotkey(e, hk.pauseResume)) {
         e.preventDefault();
+        e.stopPropagation();
         if (isRecording) {
           handleTogglePause();
-        }
-      } else if (matchesHotkey(e, hk.stopRecord)) {
-        e.preventDefault();
-        if (isRecording) {
-          handleStopRecording();
         }
       } else if (matchesHotkey(e, hk.toggleHud)) {
         e.preventDefault();
@@ -957,8 +1159,8 @@ export default function App() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     handleSaveReplay,
     handleSelectScene,
@@ -1051,9 +1253,44 @@ export default function App() {
         activePluginsCount={activePluginsCount}
         pendingFriendCount={pendingFriendCount}
         viewerSnapshot={viewerSnapshot}
+        appVersion={updater.currentVersion}
+        hasUpdateAvailable={updater.hasAnyUpdate}
+        checkingUpdates={updater.status === 'checking'}
         onToggleRecord={handleToggleRecord}
         onOpenInstaller={() => setInstallerOpen(true)}
+        onOpenUpdater={() => setUpdaterOpen(true)}
       />
+
+      {updater.showUpdateBanner && !isRecording && !isLive && (
+        <div
+          data-testid="auto-update-banner"
+          className="px-4 py-2 bg-[#14141A] border-b border-emerald-500/30 flex items-center justify-between gap-3 text-xs shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <RefreshCw className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="text-[#FAFAFA] font-medium truncate">{updater.summary}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                updater.hasWebUpdate ? updater.applyWebUpdate() : setUpdaterOpen(true)
+              }
+              className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#09090B] font-semibold transition-colors"
+            >
+              {updater.hasWebUpdate ? 'Update Now' : 'View Update'}
+            </button>
+            <button
+              type="button"
+              onClick={updater.dismissBanner}
+              aria-label="Dismiss update banner"
+              className="p-1 text-[#71717A] hover:text-[#FAFAFA]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className={activeTab === 'studio' ? 'flex-1 flex min-h-0' : 'hidden'}>
         <StudioView
@@ -1217,6 +1454,22 @@ export default function App() {
           onStopBroadcast={handleStopBroadcast}
           onOpenManageBroadcast={() => setActiveTab('live')}
           onOpenSettings={() => setActiveTab('settings')}
+          companionConnected={companionConnected}
+          isFloatingHudOpen={isFloatingHudOpen}
+          modalOpen={installerOpen || updaterOpen}
+          diskTargetInfo={diskTargetInfo}
+          diskTelemetry={diskTelemetry}
+          onToggleFloatingHud={() => {
+            void toggleFloatingHud();
+          }}
+          onConnectCompanion={() => {
+            void connectCompanion();
+          }}
+          onOpenInstaller={() => setInstallerOpen(true)}
+          onPickDiskDirectory={() => {
+            void handlePickDiskDirectory();
+          }}
+          onLiveFpsChange={setStudioLiveFps}
         />
       </div>
 
@@ -1401,6 +1654,14 @@ export default function App() {
           settings={state.settings}
           formatStatuses={formatStatuses}
           availableStorageBytes={availableStorageBytes}
+          diskTargetInfo={diskTargetInfo}
+          onPickDiskDirectory={() => {
+            void handlePickDiskDirectory();
+          }}
+          onPickDiskFile={() => {
+            void handlePickDiskFile();
+          }}
+          onClearDiskTarget={handleClearDiskTarget}
           onUpdateSettings={(patch: Partial<StudioSettings>) =>
             setState((prev) => ({
               ...prev,
@@ -1424,6 +1685,32 @@ export default function App() {
             : true
         }
         onNotice={flashStatus}
+      />
+
+      <AutoUpdaterModal
+        open={updaterOpen}
+        onClose={() => setUpdaterOpen(false)}
+        currentVersion={updater.currentVersion}
+        prefs={updater.prefs}
+        status={updater.status}
+        manifest={updater.manifest}
+        summary={updater.summary}
+        errorMsg={updater.errorMsg}
+        hasWebUpdate={updater.hasWebUpdate}
+        hasCompanionUpdate={updater.hasCompanionUpdate}
+        companionConnected={companionConnected}
+        companionVersion={companionVersion}
+        isRecording={isRecording}
+        isLive={isLive}
+        onCheckNow={(ch) => {
+          void updater.checkForUpdates({ manual: true, channelOverride: ch });
+        }}
+        onApplyWebUpdate={updater.applyWebUpdate}
+        onUpdatePrefs={updater.updatePreferences}
+        onOpenInstaller={() => {
+          setUpdaterOpen(false);
+          setInstallerOpen(true);
+        }}
       />
 
       <OfflineIndicator />

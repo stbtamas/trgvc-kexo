@@ -210,6 +210,22 @@ export const KNOWN_GAMES: string[] = [
   'Rocket League',
   'Forza Horizon 5',
   'Red Dead Redemption 2',
+  'Grand Theft Auto V',
+  'PUBG: Battlegrounds',
+  'Rainbow Six Siege',
+  'Destiny 2',
+  'Rust',
+  'Escape from Tarkov',
+  'Path of Exile 2',
+  'Diablo IV',
+  'World of Warcraft',
+  'Final Fantasy XIV',
+  'Genshin Impact',
+  'Marvel Rivals',
+  'Deadlock',
+  'The Witcher 3',
+  'Palworld',
+  'Valheim',
 ];
 
 const GENERIC_CAPTURE_PATTERNS = [
@@ -383,12 +399,20 @@ export function estimateStorageMetrics(
  */
 export function keyboardEventToBinding(e: {
   key: string;
+  code?: string;
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
   metaKey?: boolean;
 }): string | null {
-  const rawKey = e.key;
+  let rawKey = e.key;
+  // Fallback to physical key code for function keys or non-Latin keyboard layouts
+  if ((!rawKey || rawKey === 'Unidentified' || rawKey === 'Process') && e.code) {
+    if (/^F\d{1,2}$/.test(e.code)) rawKey = e.code;
+    else if (e.code === 'Space') rawKey = ' ';
+    else if (/^Key[A-Z]$/.test(e.code)) rawKey = e.code.slice(3);
+    else if (/^Digit\d$/.test(e.code)) rawKey = e.code.slice(5);
+  }
   if (!rawKey) return null;
   // Ignore bare modifier presses
   if (['Control', 'Shift', 'Alt', 'Meta'].includes(rawKey)) return null;
@@ -400,8 +424,10 @@ export function keyboardEventToBinding(e: {
   if (e.metaKey) parts.push('Meta');
 
   let normalizedKey = rawKey;
-  if (rawKey === ' ') {
+  if (rawKey === ' ' || e.code === 'Space') {
     normalizedKey = 'Space';
+  } else if (e.code && /^F\d{1,2}$/.test(e.code)) {
+    normalizedKey = e.code.toUpperCase();
   } else if (rawKey.length === 1) {
     normalizedKey = rawKey.toUpperCase();
   } else if (/^f\d{1,2}$/i.test(rawKey)) {
@@ -413,7 +439,14 @@ export function keyboardEventToBinding(e: {
 }
 
 export function matchesHotkey(
-  e: { key: string; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; metaKey?: boolean },
+  e: {
+    key: string;
+    code?: string;
+    ctrlKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+    metaKey?: boolean;
+  },
   binding: string
 ): boolean {
   if (!binding) return false;

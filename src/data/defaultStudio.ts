@@ -714,7 +714,8 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   hardwareEncoder: 'auto',
   vodAudioTrackExclusion: true,
   preRollCountdownSec: 0,
-  autoSplitMinutes: 30,
+  autoSplitMinutes: 0,
+  diskSegmentStrategy: 'unlimited-single',
   gameModePriority: true,
   audioDuckingEnabled: true,
   zeroCopyCapture: true,
@@ -725,7 +726,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   snapToGuides: true,
   studioLayout: 'auto',
   autoDetectGame: true,
-  activeGameName: 'Cyberpunk 2077',
+  activeGameName: '',
   privateHud: {
     enabled: true,
     corner: 'top-left',
@@ -740,7 +741,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   hotkeys: {
     startRecord: 'F9',
     pauseResume: 'F10',
-    stopRecord: 'F11',
+    stopRecord: 'Shift+F9',
     toggleHud: 'F8',
     privacyShield: 'F7',
     screenshot: 'S',

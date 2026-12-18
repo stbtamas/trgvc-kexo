@@ -165,7 +165,7 @@ export function DesktopInstallerModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Download ${KEXO_SETUP_EXE_FILENAME}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
     >
       <div className="w-full max-w-xl rounded-2xl kexo-panel border border-white/[0.1] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
@@ -185,8 +185,7 @@ export function DesktopInstallerModal({
                 Download Kexo Setup for Windows
               </h2>
               <p className="text-xs text-[#A1A1AA] mt-0.5">
-                Single-file native Windows executable with modern dark-mode setup wizard, Kexo icon,
-                and clean uninstaller.
+                Single-file setup.exe with Kexo Windows Game Companion (auto game detection, click-through In-Game HUD, global F9/F10 hotkeys &amp; sharing-bar hider).
               </p>
             </div>
           </div>

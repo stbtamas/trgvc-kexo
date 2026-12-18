@@ -1,10 +1,51 @@
 import { AudioChannel, RecordingFormatId, StudioSettings } from '../types/studio';
 import {
+  buildStudioAudioConstraints,
+  STUDIO_AUDIO_BITRATE_BPS,
+  STUDIO_AUDIO_SAMPLE_RATE,
+} from '../utils/companionBridge';
+import {
+  buildSegmentFilename,
+  calculateMarathonCapacity,
+  DiskWriteTelemetry,
+  evaluateDiskWriteHealth,
+  getSegmentStrategy,
+  MEMORY_FALLBACK_MAX_BYTES,
+  RecordingStorageMode,
+} from '../utils/diskRecording';
+import {
+  buildRecordingFilename,
   computeEffectiveBitrateKbps,
   getFormatSpec,
   RECORDING_FORMATS,
 } from '../utils/gameDetection';
 import { dbToGain } from '../utils/studioLogic';
+
+// Minimal TypeScript declarations for File System Access API (Chrome/Edge/Brave/Opera)
+interface FsWritableStream {
+  write(data: Blob | BufferSource | string): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface FsFileHandle {
+  name: string;
+  createWritable(): Promise<FsWritableStream>;
+  getFile(): Promise<File>;
+}
+
+interface FsDirectoryHandle {
+  name: string;
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<FsFileHandle>;
+  removeEntry?(name: string): Promise<void>;
+}
+
+interface WindowWithFsAccess extends Window {
+  showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite'; id?: string }) => Promise<FsDirectoryHandle>;
+  showSaveFilePicker?: (opts?: {
+    suggestedName?: string;
+    types?: { description: string; accept: Record<string, string[]> }[];
+  }) => Promise<FsFileHandle>;
+}
 
 export interface LiveCaptureState {
   displayActive: boolean;
@@ -17,6 +58,7 @@ export interface LiveCaptureState {
 
 interface ChannelAudioNodes {
   source?: MediaStreamAudioSourceNode;
+  highPass: BiquadFilterNode;
   gain: GainNode;
   compressor: DynamicsCompressorNode;
   analyser: AnalyserNode;
@@ -29,10 +71,28 @@ export interface FormatSupportStatus {
   resolvedMime: string;
 }
 
+export interface DiskTargetInfo {
+  mode: RecordingStorageMode;
+  label: string;
+  supportsDirectDiskPicker: boolean;
+  supportsOpfs: boolean;
+}
+
+export interface StopRecordingResult {
+  blob: Blob | null;
+  mimeType: string;
+  totalBytes: number;
+  storageMode: RecordingStorageMode;
+  segmentCount: number;
+  savedPathHint: string;
+  filename: string;
+}
+
 /**
  * Manages real browser MediaStreams (getDisplayMedia, getUserMedia),
- * Web Audio API mixing & live metering, multi-codec MediaRecorder recording
- * with live byte tracking, and a rolling OBS-style Replay Buffer.
+ * broadcast-grade 48 kHz / 320 kbps Web Audio API mixing with master limiter,
+ * zero-RAM 100GB+ Direct-to-Disk / OPFS sequential streaming MediaRecorder,
+ * and a rolling OBS-style Replay Buffer.
  */
 export class StudioMediaEngine {
   private displayStream: MediaStream | null = null;
@@ -43,14 +103,37 @@ export class StudioMediaEngine {
   public cameraVideo: HTMLVideoElement;
 
   private audioCtx: AudioContext | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private mixDest: MediaStreamAudioDestinationNode | null = null;
   private channelNodes = new Map<string, ChannelAudioNodes>();
 
+  // Direct-to-Disk 100GB+ streaming target handles
+  private selectedDirHandle: FsDirectoryHandle | null = null;
+  private selectedFileHandle: FsFileHandle | null = null;
+
+  // Active recording state
   private recorder: MediaRecorder | null = null;
+  private activeStorageMode: RecordingStorageMode = 'memory';
+  private activeDestinationName = 'Browser Storage';
+  private activeBaseFilename = 'Kexo_Recording.webm';
+  private activeFileHandle: FsFileHandle | null = null;
+  private activeWritable: FsWritableStream | null = null;
+  private opfsFileName: string | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
+  private pendingQueueBytes = 0;
   private recordedChunks: Blob[] = [];
   private recordedBytes = 0;
+  private currentSegmentBytes = 0;
+  private segmentIndex = 1;
+  private maxSegmentBytes = 0;
+  private lastRateSampleTs = 0;
+  private lastRateSampleBytes = 0;
+  private currentWriteRateMBps = 0;
   private currentMimeType = 'video/webm';
+  private activeTelemetryCb: ((t: DiskWriteTelemetry) => void) | null = null;
+  private memoryOverflowTriggered = false;
 
+  // Rolling Replay Buffer state
   private replayRecorder: MediaRecorder | null = null;
   private replayChunks: { blob: Blob; timestamp: number }[] = [];
   private replayWindowMs = 30000;
@@ -68,6 +151,106 @@ export class StudioMediaEngine {
     this.cameraVideo.autoplay = true;
   }
 
+  public getDiskTargetInfo(): DiskTargetInfo {
+    const win = typeof window !== 'undefined' ? (window as WindowWithFsAccess) : null;
+    const supportsDirectDiskPicker = Boolean(
+      win && (typeof win.showDirectoryPicker === 'function' || typeof win.showSaveFilePicker === 'function')
+    );
+    const supportsOpfs = Boolean(
+      typeof navigator !== 'undefined' &&
+        navigator.storage &&
+        typeof navigator.storage.getDirectory === 'function'
+    );
+
+    if (this.selectedDirHandle) {
+      return {
+        mode: 'direct-disk',
+        label: `Folder: ${this.selectedDirHandle.name}`,
+        supportsDirectDiskPicker,
+        supportsOpfs,
+      };
+    }
+    if (this.selectedFileHandle) {
+      return {
+        mode: 'direct-disk',
+        label: `File: ${this.selectedFileHandle.name}`,
+        supportsDirectDiskPicker,
+        supportsOpfs,
+      };
+    }
+    if (supportsOpfs) {
+      return {
+        mode: 'opfs',
+        label: 'Auto Disk Cache (OPFS · Zero RAM)',
+        supportsDirectDiskPicker,
+        supportsOpfs,
+      };
+    }
+    return {
+      mode: 'memory',
+      label: 'Memory Buffer (512 MB safe cap)',
+      supportsDirectDiskPicker,
+      supportsOpfs,
+    };
+  }
+
+  public async pickRecordingDirectory(): Promise<{ ok: boolean; name?: string; error?: string }> {
+    const win = typeof window !== 'undefined' ? (window as WindowWithFsAccess) : null;
+    if (!win || typeof win.showDirectoryPicker !== 'function') {
+      return {
+        ok: false,
+        error:
+          'Direct Folder Picker requires Chrome, Edge, or Brave on desktop (OPFS Zero-RAM disk streaming is still active automatically).',
+      };
+    }
+    try {
+      const handle = await win.showDirectoryPicker({ mode: 'readwrite', id: 'kexo-recordings' });
+      this.selectedDirHandle = handle;
+      this.selectedFileHandle = null;
+      return { ok: true, name: handle.name };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Folder selection cancelled.';
+      return { ok: false, error: msg };
+    }
+  }
+
+  public async pickOutputFile(
+    suggestedName: string,
+    extension: string
+  ): Promise<{ ok: boolean; name?: string; error?: string }> {
+    const win = typeof window !== 'undefined' ? (window as WindowWithFsAccess) : null;
+    if (!win || typeof win.showSaveFilePicker !== 'function') {
+      return {
+        ok: false,
+        error: 'Direct File Picker is unavailable in this browser.',
+      };
+    }
+    try {
+      const ext = extension.replace(/^\./, '').toLowerCase() || 'webm';
+      const mime = ext === 'mp4' ? 'video/mp4' : ext === 'mkv' ? 'video/x-matroska' : 'video/webm';
+      const handle = await win.showSaveFilePicker({
+        suggestedName,
+        types: [
+          {
+            description: `Kexo Video Recording (.${ext})`,
+            accept: { [mime]: [`.${ext}`] },
+          },
+        ],
+      });
+      this.selectedFileHandle = handle;
+      this.selectedDirHandle = null;
+      return { ok: true, name: handle.name };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'File selection cancelled.';
+      return { ok: false, error: msg };
+    }
+  }
+
+  public clearDiskTarget() {
+    this.selectedDirHandle = null;
+    this.selectedFileHandle = null;
+  }
+
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.audioCtx) {
@@ -75,8 +258,25 @@ export class StudioMediaEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
-      this.audioCtx = new Ctx();
+      try {
+        this.audioCtx = new Ctx({
+          sampleRate: STUDIO_AUDIO_SAMPLE_RATE,
+          latencyHint: 'interactive',
+        });
+      } catch {
+        this.audioCtx = new Ctx();
+      }
+      // Master brickwall broadcast limiter (-1.5 dBFS) prevents loud gameplay spikes from clipping
+      const limiter = this.audioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 3;
+      limiter.ratio.value = 18;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
+      this.masterLimiter = limiter;
+
       this.mixDest = this.audioCtx.createMediaStreamDestination();
+      limiter.connect(this.mixDest);
     }
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume().catch(() => {});
@@ -86,7 +286,7 @@ export class StudioMediaEngine {
 
   private attachAudioStream(channelId: string, stream: MediaStream, channel?: AudioChannel) {
     const ctx = this.ensureAudioContext();
-    if (!ctx || !this.mixDest) return;
+    if (!ctx || !this.masterLimiter) return;
 
     const existing = this.channelNodes.get(channelId);
     if (existing?.source) {
@@ -102,23 +302,34 @@ export class StudioMediaEngine {
 
     const audioOnly = new MediaStream(audioTracks);
     const source = ctx.createMediaStreamSource(audioOnly);
+
+    // 80 Hz high-pass filter removes desk rumble & PC fan hum when enabled
+    const highPass = ctx.createBiquadFilter();
+    highPass.type = 'highpass';
+    highPass.frequency.value = channel?.filters.highPassFilter ? 80 : 10;
+    highPass.Q.value = 0.707;
+
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = channel?.filters.compressor ? -22 : 0;
-    compressor.ratio.value = channel?.filters.compressor ? 4 : 1;
+    compressor.threshold.value = channel?.filters.compressor ? -20 : 0;
+    compressor.knee.value = 12;
+    compressor.ratio.value = channel?.filters.compressor ? 3.5 : 1;
+    compressor.attack.value = 0.005;
+    compressor.release.value = 0.14;
 
     const gain = ctx.createGain();
-    gain.gain.value = channel ? dbToGain(channel.volumeDb, channel.muted) : 0.7;
+    gain.gain.value = channel ? dbToGain(channel.volumeDb, channel.muted) : 0.85;
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     const dataArray = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
 
-    source.connect(compressor);
+    source.connect(highPass);
+    highPass.connect(compressor);
     compressor.connect(gain);
     gain.connect(analyser);
-    gain.connect(this.mixDest);
+    gain.connect(this.masterLimiter);
 
-    this.channelNodes.set(channelId, { source, gain, compressor, analyser, dataArray });
+    this.channelNodes.set(channelId, { source, highPass, gain, compressor, analyser, dataArray });
   }
 
   public syncAudioChannels(channels: AudioChannel[]) {
@@ -126,12 +337,21 @@ export class StudioMediaEngine {
       const nodes = this.channelNodes.get(ch.id);
       if (!nodes || !this.audioCtx) continue;
       nodes.gain.gain.setTargetAtTime(dbToGain(ch.volumeDb, ch.muted), this.audioCtx.currentTime, 0.02);
-      nodes.compressor.threshold.setTargetAtTime(
-        ch.filters.compressor ? -22 : 0,
+      nodes.highPass.frequency.setTargetAtTime(
+        ch.filters.highPassFilter ? 80 : 10,
         this.audioCtx.currentTime,
         0.02
       );
-      nodes.compressor.ratio.setTargetAtTime(ch.filters.compressor ? 4 : 1, this.audioCtx.currentTime, 0.02);
+      nodes.compressor.threshold.setTargetAtTime(
+        ch.filters.compressor ? -20 : 0,
+        this.audioCtx.currentTime,
+        0.02
+      );
+      nodes.compressor.ratio.setTargetAtTime(
+        ch.filters.compressor ? 3.5 : 1,
+        this.audioCtx.currentTime,
+        0.02
+      );
     }
   }
 
@@ -156,10 +376,19 @@ export class StudioMediaEngine {
     }
     try {
       this.stopDisplayCapture();
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60 }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-        audio: true,
-      });
+      const displayOpts = {
+        video: {
+          frameRate: { ideal: 60, max: 60 },
+          width: { ideal: 2560, max: 3840 },
+          height: { ideal: 1440, max: 2160 },
+        },
+        audio: buildStudioAudioConstraints('desktop'),
+        surfaceSwitching: 'exclude',
+        selfBrowserSurface: 'exclude',
+        preferCurrentTab: false,
+      } as DisplayMediaStreamOptions;
+
+      const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
       this.displayStream = stream;
       this.displayVideo.srcObject = stream;
       await this.displayVideo.play().catch(() => {});
@@ -226,11 +455,7 @@ export class StudioMediaEngine {
     try {
       this.stopMicCapture();
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: micChannel?.filters.noiseSuppression ?? true,
-          autoGainControl: false,
-        },
+        audio: buildStudioAudioConstraints('mic', micChannel?.filters.noiseSuppression ?? true),
         video: false,
       });
       this.micStream = stream;
@@ -298,6 +523,7 @@ export class StudioMediaEngine {
     const spec = getFormatSpec(formatId);
     const candidates = [
       ...spec.mimeCandidates,
+      'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp8',
       'video/webm',
       'video/mp4',
@@ -311,7 +537,6 @@ export class StudioMediaEngine {
   }
 
   private buildCompositeStream(canvas: HTMLCanvasElement, fps: number): MediaStream {
-    // Cap captureStream rate at 60Hz for smooth browser encoding without saturating CPU
     const captureFps = Math.min(60, Math.max(24, fps));
     const videoStream = canvas.captureStream(captureFps);
     const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
@@ -321,29 +546,183 @@ export class StudioMediaEngine {
     return new MediaStream(tracks);
   }
 
-  public startRecording(
+  private emitTelemetry() {
+    if (!this.activeTelemetryCb) return;
+    const now = performance.now();
+    if (now - this.lastRateSampleTs >= 1000) {
+      const deltaBytes = this.recordedBytes - this.lastRateSampleBytes;
+      const deltaSec = Math.max(0.1, (now - this.lastRateSampleTs) / 1000);
+      this.currentWriteRateMBps = Number((deltaBytes / (1024 * 1024) / deltaSec).toFixed(2));
+      this.lastRateSampleTs = now;
+      this.lastRateSampleBytes = this.recordedBytes;
+    }
+
+    const { health, healthNote } = evaluateDiskWriteHealth({
+      storageMode: this.activeStorageMode,
+      pendingQueueBytes: this.pendingQueueBytes,
+      totalBytesWritten: this.recordedBytes,
+      writeRateMBps: this.currentWriteRateMBps,
+    });
+
+    this.activeTelemetryCb({
+      storageMode: this.activeStorageMode,
+      destinationName: this.activeDestinationName,
+      totalBytesWritten: this.recordedBytes,
+      currentSegmentBytes: this.currentSegmentBytes,
+      segmentIndex: this.segmentIndex,
+      pendingQueueBytes: this.pendingQueueBytes,
+      writeRateMBps: this.currentWriteRateMBps,
+      health,
+      healthNote,
+    });
+  }
+
+  private async openDiskWritableForSession(baseFilename: string): Promise<void> {
+    this.activeFileHandle = null;
+    this.activeWritable = null;
+    this.opfsFileName = null;
+
+    // Tier 1a: User-selected local disk folder (supports unlimited >100 GB + multi-segment parts)
+    if (this.selectedDirHandle) {
+      const partName = buildSegmentFilename(baseFilename, this.segmentIndex);
+      const fh = await this.selectedDirHandle.getFileHandle(partName, { create: true });
+      const writable = await fh.createWritable();
+      this.activeFileHandle = fh;
+      this.activeWritable = writable;
+      this.activeStorageMode = 'direct-disk';
+      this.activeDestinationName = `${this.selectedDirHandle.name}/${partName}`;
+      return;
+    }
+
+    // Tier 1b: User-selected single local disk file handle (supports unlimited >100 GB single file)
+    if (this.selectedFileHandle) {
+      const writable = await this.selectedFileHandle.createWritable();
+      this.activeFileHandle = this.selectedFileHandle;
+      this.activeWritable = writable;
+      this.activeStorageMode = 'direct-disk';
+      this.activeDestinationName = this.selectedFileHandle.name;
+      return;
+    }
+
+    // Tier 2: Origin Private File System (OPFS) zero-RAM disk cache
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.storage &&
+      typeof navigator.storage.getDirectory === 'function'
+    ) {
+      try {
+        const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
+        const safeName = `kexo_live_${Date.now().toString(36)}_${baseFilename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        const fh = await root.getFileHandle(safeName, { create: true });
+        if (typeof fh.createWritable === 'function') {
+          const writable = await fh.createWritable();
+          this.activeFileHandle = fh;
+          this.activeWritable = writable;
+          this.opfsFileName = safeName;
+          this.activeStorageMode = 'opfs';
+          this.activeDestinationName = 'OPFS Zero-RAM Disk';
+          return;
+        }
+      } catch {
+        // Fall through cleanly to memory fallback
+      }
+    }
+
+    // Tier 3: Safe Memory Fallback (guarded at 512 MB cap)
+    this.activeStorageMode = 'memory';
+    this.activeDestinationName = 'RAM Buffer (512 MB cap)';
+  }
+
+  private async rotateDirectorySegmentIfNeeded(): Promise<void> {
+    if (
+      this.maxSegmentBytes <= 0 ||
+      this.currentSegmentBytes < this.maxSegmentBytes ||
+      !this.selectedDirHandle ||
+      !this.activeWritable
+    ) {
+      return;
+    }
+    // Close finished segment cleanly on disk & open next sequential part
+    try {
+      await this.activeWritable.close();
+    } catch {
+      // ignore close error
+    }
+    this.segmentIndex += 1;
+    this.currentSegmentBytes = 0;
+    const nextName = buildSegmentFilename(this.activeBaseFilename, this.segmentIndex);
+    const nextHandle = await this.selectedDirHandle.getFileHandle(nextName, { create: true });
+    this.activeFileHandle = nextHandle;
+    this.activeWritable = await nextHandle.createWritable();
+    this.activeDestinationName = `${this.selectedDirHandle.name}/${nextName}`;
+  }
+
+  /**
+   * Starts a 100GB+-capable zero-RAM sequential disk streaming recording.
+   */
+  public async startRecording(
     canvas: HTMLCanvasElement,
     settings: StudioSettings,
-    onBytesRecorded?: (bytes: number) => void
-  ): { ok: boolean; mimeType?: string; error?: string } {
+    callbacks?: {
+      onBytesRecorded?: (bytes: number) => void;
+      onTelemetry?: (telemetry: DiskWriteTelemetry) => void;
+      onMemorySafetyLimit?: () => void;
+    }
+  ): Promise<{
+    ok: boolean;
+    mimeType?: string;
+    storageMode?: RecordingStorageMode;
+    destinationName?: string;
+    filename?: string;
+    error?: string;
+  }> {
     if (typeof MediaRecorder === 'undefined') {
       return { ok: false, error: 'MediaRecorder API is not supported in this browser.' };
     }
     try {
+      const fmt = getFormatSpec(settings.format);
+      const named = buildRecordingFilename(
+        settings.activeGameName.trim() || 'Gameplay',
+        new Date(),
+        fmt.extension
+      );
+
       const stream = this.buildCompositeStream(canvas, settings.fps);
       const mimeType = this.resolveSupportedMimeType(settings.format);
       this.currentMimeType = mimeType || 'video/webm';
+      this.activeBaseFilename = named.filename;
       this.recordedChunks = [];
       this.recordedBytes = 0;
+      this.currentSegmentBytes = 0;
+      this.segmentIndex = 1;
+      this.pendingQueueBytes = 0;
+      this.writeChain = Promise.resolve();
+      this.lastRateSampleTs = performance.now();
+      this.lastRateSampleBytes = 0;
+      this.currentWriteRateMBps = 0;
+      this.memoryOverflowTriggered = false;
+      this.activeTelemetryCb = callbacks?.onTelemetry ?? null;
+
+      const segSpec = getSegmentStrategy(settings.diskSegmentStrategy);
+      this.maxSegmentBytes = segSpec.maxSegmentBytes;
+
+      await this.openDiskWritableForSession(named.filename);
 
       const effBitrateKbps = computeEffectiveBitrateKbps(
         settings.videoBitrateKbps,
         settings.format,
         settings.storagePreset
       );
+      const capacity = calculateMarathonCapacity({
+        baseBitrateKbps: settings.videoBitrateKbps,
+        formatId: settings.format,
+        preset: settings.storagePreset,
+        audioBitrateKbps: STUDIO_AUDIO_BITRATE_BPS / 1000,
+      });
 
       const options: MediaRecorderOptions = {
-        videoBitsPerSecond: Math.min(effBitrateKbps, 45000) * 1000,
+        videoBitsPerSecond: Math.min(effBitrateKbps, 80000) * 1000,
+        audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
       };
       if (mimeType) {
         options.mimeType = mimeType;
@@ -351,17 +730,55 @@ export class StudioMediaEngine {
 
       const recorder = new MediaRecorder(stream, options);
       recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          this.recordedChunks.push(ev.data);
-          this.recordedBytes += ev.data.size;
-          onBytesRecorded?.(this.recordedBytes);
+        const chunk = ev.data;
+        if (!chunk || chunk.size <= 0) return;
+
+        if (this.activeWritable) {
+          this.pendingQueueBytes += chunk.size;
+          this.writeChain = this.writeChain
+            .then(async () => {
+              if (!this.activeWritable) return;
+              await this.activeWritable.write(chunk);
+              this.pendingQueueBytes = Math.max(0, this.pendingQueueBytes - chunk.size);
+              this.recordedBytes += chunk.size;
+              this.currentSegmentBytes += chunk.size;
+              await this.rotateDirectorySegmentIfNeeded();
+              callbacks?.onBytesRecorded?.(this.recordedBytes);
+              this.emitTelemetry();
+            })
+            .catch(() => {
+              this.pendingQueueBytes = Math.max(0, this.pendingQueueBytes - chunk.size);
+            });
+        } else {
+          // Memory fallback with strict 512 MB OOM guard
+          this.recordedChunks.push(chunk);
+          this.recordedBytes += chunk.size;
+          this.currentSegmentBytes += chunk.size;
+          callbacks?.onBytesRecorded?.(this.recordedBytes);
+          this.emitTelemetry();
+          if (
+            this.recordedBytes >= MEMORY_FALLBACK_MAX_BYTES &&
+            !this.memoryOverflowTriggered
+          ) {
+            this.memoryOverflowTriggered = true;
+            callbacks?.onMemorySafetyLimit?.();
+          }
         }
       };
-      recorder.start(500);
+
+      recorder.start(capacity.recommendedTimesliceMs);
       this.recorder = recorder;
-      return { ok: true, mimeType: this.currentMimeType };
+      this.emitTelemetry();
+
+      return {
+        ok: true,
+        mimeType: this.currentMimeType,
+        storageMode: this.activeStorageMode,
+        destinationName: this.activeDestinationName,
+        filename: named.filename,
+      };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to start canvas recorder.';
+      const msg = err instanceof Error ? err.message : 'Unable to start disk-streaming recorder.';
       return { ok: false, error: msg };
     }
   }
@@ -378,25 +795,16 @@ export class StudioMediaEngine {
     }
   }
 
-  public async stopRecording(): Promise<{ blob: Blob; mimeType: string } | null> {
+  public async stopRecording(): Promise<StopRecordingResult | null> {
     const recorder = this.recorder;
     if (!recorder) return null;
 
-    return new Promise((resolve) => {
-      const finalize = () => {
-        const mimeType = this.currentMimeType || 'video/webm';
-        const blob = new Blob(this.recordedChunks, { type: mimeType });
-        this.recordedChunks = [];
-        this.recordedBytes = 0;
-        this.recorder = null;
-        resolve({ blob, mimeType });
-      };
-
+    await new Promise<void>((resolve) => {
       if (recorder.state === 'inactive') {
-        finalize();
+        resolve();
         return;
       }
-      recorder.onstop = finalize;
+      recorder.onstop = () => resolve();
       try {
         recorder.requestData();
       } catch {
@@ -404,6 +812,58 @@ export class StudioMediaEngine {
       }
       recorder.stop();
     });
+
+    // Wait for every queued chunk to finish flushing sequentially to disk
+    try {
+      await this.writeChain;
+    } catch {
+      // ignore flush error
+    }
+
+    const mimeType = this.currentMimeType || 'video/webm';
+    const storageMode = this.activeStorageMode;
+    const segmentCount = this.segmentIndex;
+    const savedPathHint = this.activeDestinationName;
+    const filename = this.activeBaseFilename;
+    const totalBytes = this.recordedBytes;
+
+    let resultBlob: Blob | null = null;
+    if (this.activeWritable) {
+      try {
+        await this.activeWritable.close();
+      } catch {
+        // ignore close error
+      }
+      // For OPFS & Direct-Disk, getFile() returns a disk-backed File reference with ZERO RAM duplication!
+      if (this.activeFileHandle) {
+        try {
+          resultBlob = await this.activeFileHandle.getFile();
+        } catch {
+          resultBlob = null;
+        }
+      }
+    } else if (this.recordedChunks.length > 0) {
+      resultBlob = new Blob(this.recordedChunks, { type: mimeType });
+    }
+
+    this.activeWritable = null;
+    this.activeFileHandle = null;
+    this.recordedChunks = [];
+    this.recordedBytes = 0;
+    this.currentSegmentBytes = 0;
+    this.pendingQueueBytes = 0;
+    this.recorder = null;
+    this.activeTelemetryCb = null;
+
+    return {
+      blob: resultBlob,
+      mimeType,
+      totalBytes: resultBlob ? Math.max(totalBytes, resultBlob.size) : totalBytes,
+      storageMode,
+      segmentCount,
+      savedPathHint,
+      filename,
+    };
   }
 
   public startReplayBuffer(canvas: HTMLCanvasElement, settings: StudioSettings): boolean {
@@ -418,6 +878,7 @@ export class StudioMediaEngine {
 
       const options: MediaRecorderOptions = {
         videoBitsPerSecond: Math.min(settings.videoBitrateKbps, 6000) * 1000,
+        audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
       };
       if (mimeType) options.mimeType = mimeType;
 
@@ -493,6 +954,10 @@ export class StudioMediaEngine {
       } catch {
         // ignore
       }
+    }
+    if (this.activeWritable) {
+      this.activeWritable.close().catch(() => {});
+      this.activeWritable = null;
     }
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});

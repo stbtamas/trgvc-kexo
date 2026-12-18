@@ -353,20 +353,18 @@ function drawSingleSource(
   const maskShape =
     source.kind === 'camera' && advMasks ? String(advMasks.config.maskShape || 'squircle') : undefined;
 
-  // Draw optional Stroke Glow Shadow drop shadow behind floating camera/text sources
+  // Draw optional Stroke Glow Shadow outer accent behind floating camera sources using a
+  // zero-lag translucent ring (avoids CPU-blocking Chromium software ctx.shadowBlur).
   if (strokeGlow && source.kind === 'camera') {
     const glowBlur = Number(strokeGlow.config.glowBlur ?? 18);
     const glowColor = String(strokeGlow.config.glowColor || '#3B82F6');
-    const dropShadow = Boolean(strokeGlow.config.dropShadow);
-    if (glowBlur > 0 || dropShadow) {
+    if (glowBlur > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = glowBlur;
-      ctx.shadowOffsetY = dropShadow ? 10 : 0;
-      ctx.fillStyle = '#0B0D11';
+      ctx.globalAlpha = Math.max(0, Math.min(0.26, opacity * 0.26));
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = Math.min(18, Math.max(4, glowBlur * 0.65));
       drawMaskPath(ctx, x, y, w, h, cornerRadius, maskShape);
-      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
   }
@@ -771,9 +769,25 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
     ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
   }
 
-  ctx.clearRect(0, 0, BASE_WIDTH, BASE_HEIGHT);
-  ctx.fillStyle = '#080A0F';
-  ctx.fillRect(0, 0, BASE_WIDTH, BASE_HEIGHT);
+  const hasFullLiveDisplay =
+    !privacyShieldActive &&
+    mediaEngine.isDisplayLive() &&
+    scene.sources.some(
+      (s) =>
+        s.visible &&
+        s.kind === 'display' &&
+        s.transform.x <= 0 &&
+        s.transform.y <= 0 &&
+        s.transform.width >= BASE_WIDTH &&
+        s.transform.height >= BASE_HEIGHT &&
+        s.transform.opacity >= 1 &&
+        s.transform.cornerRadius === 0
+    );
+
+  if (!hasFullLiveDisplay) {
+    ctx.fillStyle = '#080A0F';
+    ctx.fillRect(0, 0, BASE_WIDTH, BASE_HEIGHT);
+  }
 
   if (privacyShieldActive) {
     // Hard-blank program output so DMs, keys, or desktop windows can never leak to recordings or livestreams

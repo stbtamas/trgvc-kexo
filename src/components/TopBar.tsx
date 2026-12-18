@@ -1,5 +1,6 @@
-import { Circle, Download, Eye, Square } from 'lucide-react';
+import { Circle, Download, Eye, RefreshCw, Square } from 'lucide-react';
 import { AppTab } from '../types/studio';
+import { KEXO_SETUP_EXE_FILENAME } from '../utils/desktopInstaller';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { formatTimecode } from '../utils/studioLogic';
 import { KexoLogoMark, KexoNavIcon } from './KexoIcons';
@@ -15,8 +16,12 @@ interface TopBarProps {
   activePluginsCount: number;
   pendingFriendCount: number;
   viewerSnapshot: LiveViewerSnapshot | null;
+  appVersion: string;
+  hasUpdateAvailable: boolean;
+  checkingUpdates: boolean;
   onToggleRecord: () => void;
   onOpenInstaller: () => void;
+  onOpenUpdater: () => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -40,8 +45,12 @@ export function TopBar({
   activePluginsCount,
   pendingFriendCount,
   viewerSnapshot,
+  appVersion,
+  hasUpdateAvailable,
+  checkingUpdates,
   onToggleRecord,
   onOpenInstaller,
+  onOpenUpdater,
 }: TopBarProps) {
   const showLiveViewers = isLive || Boolean(viewerSnapshot?.isLive);
   const viewerDisplay = viewerSnapshot?.isLive
@@ -130,9 +139,39 @@ export function TopBar({
 
         <button
           type="button"
+          onClick={onOpenUpdater}
+          data-testid="open-updater-btn"
+          title={
+            hasUpdateAvailable
+              ? `Update available — click to open Kexo Auto-Updater (current v${appVersion})`
+              : `Kexo Studio v${appVersion} — Check for updates`
+          }
+          className={`relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
+            hasUpdateAvailable
+              ? 'bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border-[#F59E0B]/40 text-[#FDE68A]'
+              : 'bg-[#16161B] hover:bg-[#222229] border-white/[0.09] text-[#A1A1AA] hover:text-[#FAFAFA]'
+          }`}
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 shrink-0 ${
+              hasUpdateAvailable ? 'text-[#FBBF24]' : 'text-[#71717A]'
+            } ${checkingUpdates ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span className="hidden md:inline">v{appVersion}</span>
+          {hasUpdateAvailable && (
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse shrink-0"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenInstaller}
           data-testid="open-installer-btn"
-          title="Download KexoSetup-v2.0.0.exe"
+          title={`Download ${KEXO_SETUP_EXE_FILENAME}`}
           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5 text-[#34D399] shrink-0" aria-hidden="true" />
