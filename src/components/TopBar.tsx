@@ -1,6 +1,8 @@
-import { Circle, Square } from 'lucide-react';
+import { Circle, Download, Eye, Square } from 'lucide-react';
 import { AppTab } from '../types/studio';
+import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { formatTimecode } from '../utils/studioLogic';
+import { KexoLogoMark, KexoNavIcon } from './KexoIcons';
 
 interface TopBarProps {
   activeTab: AppTab;
@@ -12,7 +14,9 @@ interface TopBarProps {
   recordingsCount: number;
   activePluginsCount: number;
   pendingFriendCount: number;
+  viewerSnapshot: LiveViewerSnapshot | null;
   onToggleRecord: () => void;
+  onOpenInstaller: () => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -35,24 +39,33 @@ export function TopBar({
   recordingsCount,
   activePluginsCount,
   pendingFriendCount,
+  viewerSnapshot,
   onToggleRecord,
+  onOpenInstaller,
 }: TopBarProps) {
+  const showLiveViewers = isLive || Boolean(viewerSnapshot?.isLive);
+  const viewerDisplay = viewerSnapshot?.isLive
+    ? formatViewerCount(viewerSnapshot.viewerCount)
+    : '0';
+
   return (
-    <header className="h-14 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-xl px-4 md:px-6 flex items-center justify-between gap-4 md:gap-6 shrink-0">
-      {/* Zone 1: Crisp single-word Kexo wordmark */}
+    <header className="h-14 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-xl px-2.5 lg:px-5 flex items-center justify-between gap-2 lg:gap-4 shrink-0">
+      {/* Zone 1: Unique Kexo Aperture-K Emblem + Crisp Wordmark */}
       <button
         type="button"
         onClick={() => onSelectTab('studio')}
-        className="text-[19px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded"
+        data-testid="kexo-brand-logo"
+        className="inline-flex items-center gap-1.5 lg:gap-2 text-[17px] lg:text-[18px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
         style={{ fontFamily: 'var(--font-display)' }}
       >
-        Kexo
+        <KexoLogoMark className="w-6 h-6 shrink-0" />
+        <span>Kexo</span>
       </button>
 
-      {/* Zone 2: Clean single-line text navigation links */}
+      {/* Zone 2: Custom geometric menu icons + single-line navigation links */}
       <nav
         aria-label="Primary"
-        className="flex items-center gap-4 md:gap-6 overflow-x-auto no-scrollbar"
+        className="flex items-center gap-2 lg:gap-4 xl:gap-5 overflow-x-auto no-scrollbar"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
@@ -70,20 +83,21 @@ export function TopBar({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={active ? 'page' : undefined}
-              className={`relative h-14 px-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
+              className={`relative h-14 px-0.5 text-[12px] lg:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
                 active ? 'text-[#FAFAFA]' : 'text-[#71717A] hover:text-[#D4D4D8]'
               }`}
             >
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 lg:gap-1.5">
+                <KexoNavIcon tab={item.id} active={active} className="w-3.5 h-3.5 shrink-0" />
                 {item.id === 'live' && isLive && (
                   <span
                     aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-[#E11D48] animate-pulse"
+                    className="w-1.5 h-1.5 rounded-full bg-[#E11D48] animate-pulse -ml-0.5"
                   />
                 )}
                 <span>{item.label}</span>
                 {suffix && (
-                  <span className="font-mono text-[11px] text-[#52525B]">{suffix}</span>
+                  <span className="hidden lg:inline font-mono text-[11px] text-[#52525B]">{suffix}</span>
                 )}
               </span>
               {active && (
@@ -97,13 +111,39 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Zone 3: Single primary recording action */}
-      <div className="flex items-center shrink-0">
+      {/* Zone 3: Live Viewer Counter (when live) + Desktop Setup Download + Primary Recording Action */}
+      <div className="flex items-center gap-2 shrink-0">
+        {showLiveViewers && (
+          <div
+            data-testid="topbar-live-viewers"
+            title={
+              viewerSnapshot?.statusText
+                ? `${viewerSnapshot.statusText} · Peak ${formatViewerCount(viewerSnapshot.peakViewers)}`
+                : 'Live concurrent viewers'
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#E11D48]/15 border border-[#E11D48]/35 text-xs font-mono font-semibold text-[#FDA4AF] whitespace-nowrap shrink-0"
+          >
+            <Eye className="w-3.5 h-3.5 text-[#FB7185] shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{viewerDisplay}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenInstaller}
+          data-testid="open-installer-btn"
+          title="Download Kexo Windows Setup Installer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="hidden xl:inline">Install PC</span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleRecord}
           data-testid="primary-record-btn"
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B] ${
+          className={`inline-flex items-center gap-2 px-3 lg:px-3.5 py-2 rounded-lg text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B] ${
             isRecording
               ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white shadow-[0_0_20px_rgba(225,29,72,0.35)] focus-visible:ring-[#E11D48]'
               : 'bg-[#FAFAFA] hover:bg-white text-[#09090B] shadow-sm focus-visible:ring-white'
@@ -120,8 +160,8 @@ export function TopBar({
           ) : (
             <>
               <Circle className="w-3 h-3 fill-[#E11D48] text-[#E11D48] shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">Record</span>
-              <span className="hidden sm:inline">Start Recording</span>
+              <span className="lg:hidden">Record</span>
+              <span className="hidden lg:inline">Start Recording</span>
             </>
           )}
         </button>

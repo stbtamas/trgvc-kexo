@@ -343,7 +343,7 @@ export class StudioMediaEngine {
       );
 
       const options: MediaRecorderOptions = {
-        videoBitsPerSecond: Math.min(effBitrateKbps, 25000) * 1000,
+        videoBitsPerSecond: Math.min(effBitrateKbps, 45000) * 1000,
       };
       if (mimeType) {
         options.mimeType = mimeType;

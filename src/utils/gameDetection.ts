@@ -32,12 +32,12 @@ export const RESOLUTION_SPECS: ResolutionSpec[] = [
   },
   {
     id: '2560x1440',
-    label: '2560 × 1440 (1440p QHD)',
-    shortLabel: '1440p',
+    label: '2560 × 1440 (2K QHD)',
+    shortLabel: '2K 1440p',
     width: 2560,
     height: 1440,
     orientation: 'landscape',
-    recommendedBitrateKbps: 14000,
+    recommendedBitrateKbps: 20000,
   },
   {
     id: '3840x2160',
@@ -78,12 +78,12 @@ export const RESOLUTION_SPECS: ResolutionSpec[] = [
   },
   {
     id: '1440x2560',
-    label: '1440 × 2560 (1440p Vertical)',
-    shortLabel: '1440p V',
+    label: '1440 × 2560 (2K Vertical)',
+    shortLabel: '2K V',
     width: 1440,
     height: 2560,
     orientation: 'vertical',
-    recommendedBitrateKbps: 14000,
+    recommendedBitrateKbps: 18000,
   },
   {
     id: '2160x3840',

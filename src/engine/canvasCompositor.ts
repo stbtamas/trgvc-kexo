@@ -5,7 +5,9 @@ import {
   STUDIO_WEBCAM_ASSET,
 } from '../data/defaultStudio';
 import { Scene, SceneSource, StudioPlugin, TransitionKind } from '../types/studio';
+import { PinnedChatOverlay } from '../utils/liveChat';
 import { StudioMediaEngine } from './mediaEngine';
+import { drawTrgvcMotionSource } from './trgvcMotionRenderer';
 
 export interface RenderSceneOptions {
   ctx: CanvasRenderingContext2D;
@@ -20,6 +22,7 @@ export interface RenderSceneOptions {
   countdownStartMs?: number;
   audioPeak?: number;
   privacyShieldActive?: boolean;
+  pinnedChat?: PinnedChatOverlay | null;
 }
 
 export interface TransitionState {
@@ -333,7 +336,8 @@ function drawSingleSource(
   mediaEngine: StudioMediaEngine,
   timeMs: number,
   audioPeak: number,
-  plugins: StudioPlugin[] = []
+  plugins: StudioPlugin[] = [],
+  countdownStartMs = 0
 ) {
   if (!source.visible) return;
 
@@ -497,6 +501,11 @@ function drawSingleSource(
         ctx.fillText(subtitle, textX, titleY + Math.max(26, fontSize * 0.85));
       }
       ctx.textAlign = 'left';
+      break;
+    }
+
+    case 'motion': {
+      drawTrgvcMotionSource(ctx, source, timeMs, audioPeak, countdownStartMs);
       break;
     }
   }
@@ -745,6 +754,7 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
     countdownStartMs = 0,
     audioPeak = 0.25,
     privacyShieldActive = false,
+    pinnedChat = null,
   } = options;
 
   const cw = ctx.canvas.width;
@@ -822,10 +832,58 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
   }
 
   for (const source of scene.sources) {
-    drawSingleSource(ctx, source, mediaEngine, timeMs, audioPeak, plugins);
+    drawSingleSource(ctx, source, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
   }
 
   renderPluginPostPass(ctx, plugins, timeMs, countdownStartMs);
+
+  // Optional pinned real-time viewer chat highlight lower-third (baked into recording & livestream!)
+  if (pinnedChat) {
+    ctx.save();
+    const cardW = 760;
+    const cardH = 128;
+    const cardX = 56;
+    const cardY = BASE_HEIGHT - cardH - 56;
+
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 16);
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Accent left bar
+    drawRoundedRectPath(ctx, cardX, cardY, 8, cardH, 4);
+    ctx.fillStyle = pinnedChat.accentColor || '#E11D48';
+    ctx.fill();
+
+    // Header: platform + badge + author
+    ctx.font = '700 22px "Outfit", "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = pinnedChat.accentColor || '#FAFAFA';
+    const tagPrefix = pinnedChat.badge ? `[${pinnedChat.badge}] ` : '';
+    ctx.fillText(`${tagPrefix}${pinnedChat.author}`, cardX + 28, cardY + 42);
+
+    ctx.font = '600 14px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#71717A';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      pinnedChat.platform === 'twitch' ? 'TWITCH LIVE' : 'KEXO LIVE CHAT',
+      cardX + cardW - 24,
+      cardY + 40
+    );
+    ctx.textAlign = 'left';
+
+    // Message text (truncated cleanly to fit card width)
+    ctx.font = '500 24px "Manrope", "DM Sans", sans-serif';
+    ctx.fillStyle = '#FAFAFA';
+    const maxChars = 62;
+    const displayMsg =
+      pinnedChat.text.length > maxChars
+        ? `${pinnedChat.text.slice(0, maxChars - 1)}…`
+        : pinnedChat.text;
+    ctx.fillText(displayMsg, cardX + 28, cardY + 92);
+    ctx.restore();
+  }
 
   // Optional settings safe margins
   if (showSafeMargins) {
@@ -858,10 +916,16 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
     ctx.restore();
   }
 
-  // Selection bounding box & corner resize handles (never shown on final program when recording? Keep subtle if showSelection)
+  // Selection bounding box & corner resize handles (skip on full-bleed motion backdrops for clean edge framing)
   if (showSelection && selectedSourceId) {
     const selected = scene.sources.find((s) => s.id === selectedSourceId && s.visible);
-    if (selected) {
+    const isFullCanvasMotion =
+      selected?.kind === 'motion' &&
+      selected.transform.x === 0 &&
+      selected.transform.y === 0 &&
+      selected.transform.width === BASE_WIDTH &&
+      selected.transform.height === BASE_HEIGHT;
+    if (selected && !isFullCanvasMotion) {
       const { x, y, width: w, height: h } = selected.transform;
       ctx.save();
       ctx.strokeStyle = selected.locked ? '#D97706' : '#3B82F6';
@@ -939,14 +1003,14 @@ export function renderTransitionToCanvas(
     ctx.save();
     ctx.translate(-offset, 0);
     for (const s of transition.fromScene.sources) {
-      drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak, plugins);
+      drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
     }
     ctx.restore();
 
     ctx.save();
     ctx.translate(BASE_WIDTH - offset, 0);
     for (const s of transition.toScene.sources) {
-      drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak);
+      drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
     }
     ctx.restore();
     renderPluginPostPass(ctx, plugins, timeMs, countdownStartMs);
@@ -971,13 +1035,13 @@ export function renderTransitionToCanvas(
             opacity: match.transform.opacity + (toSrc.transform.opacity - match.transform.opacity) * easeOut,
           },
         };
-        drawSingleSource(ctx, lerped, mediaEngine, timeMs, audioPeak);
+        drawSingleSource(ctx, lerped, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
       } else {
         const fadingIn: SceneSource = {
           ...toSrc,
           transform: { ...toSrc.transform, opacity: toSrc.transform.opacity * easeOut },
         };
-        drawSingleSource(ctx, fadingIn, mediaEngine, timeMs, audioPeak);
+        drawSingleSource(ctx, fadingIn, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
       }
     }
     renderPluginPostPass(ctx, plugins, timeMs, countdownStartMs);
@@ -987,12 +1051,12 @@ export function renderTransitionToCanvas(
 
   // Default Fade
   for (const s of transition.fromScene.sources) {
-    drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak);
+    drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
   }
   ctx.save();
   ctx.globalAlpha = easeOut;
   for (const s of transition.toScene.sources) {
-    drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak);
+    drawSingleSource(ctx, s, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
   }
   ctx.restore();
   renderPluginPostPass(ctx, plugins, timeMs, countdownStartMs);

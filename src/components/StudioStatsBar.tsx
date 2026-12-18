@@ -1,0 +1,106 @@
+import { LiveBroadcastStats } from '../engine/whipBroadcaster';
+import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
+import { formatBytes, formatTimecode } from '../utils/studioLogic';
+
+interface StudioStatsBarProps {
+  liveFps: number;
+  targetFps: number;
+  resolutionShort: string;
+  codecLabel: string;
+  mbPerMinute: number;
+  availableStorageBytes: number | null;
+  isLive: boolean;
+  liveDurationSec: number;
+  liveStats: LiveBroadcastStats | null;
+  viewerSnapshot: LiveViewerSnapshot | null;
+  isRecording: boolean;
+  isPaused: boolean;
+  recordDurationSec: number;
+  recordedBytes: number;
+}
+
+export function StudioStatsBar({
+  liveFps,
+  targetFps,
+  resolutionShort,
+  codecLabel,
+  mbPerMinute,
+  availableStorageBytes,
+  isLive,
+  liveDurationSec,
+  liveStats,
+  viewerSnapshot,
+  isRecording,
+  isPaused,
+  recordDurationSec,
+  recordedBytes,
+}: StudioStatsBarProps) {
+  const diskText =
+    availableStorageBytes !== null ? formatBytes(availableStorageBytes) : 'Quota OK';
+  const frameTimeMs = liveFps > 0 ? (1000 / Math.max(liveFps, 1)).toFixed(1) : '16.7';
+  const viewerPart = viewerSnapshot?.isLive
+    ? `${formatViewerCount(viewerSnapshot.viewerCount)} watching`
+    : isLive
+      ? '0 watching'
+      : null;
+
+  return (
+    <footer
+      aria-label="Broadcast Stats"
+      data-testid="vertical-stats-bar"
+      className="rounded-xl kexo-panel border border-white/[0.07] px-3.5 py-2.5 shrink-0"
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A]">FPS</span>
+          <span className="font-mono text-[#FAFAFA] tabular-nums">
+            {liveFps.toFixed(0)} / {targetFps}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A]">Frame Time</span>
+          <span className="font-mono text-[#D4D4D8] tabular-nums">{frameTimeMs} ms</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A]">Disk Free</span>
+          <span className="font-mono text-[#D4D4D8] tabular-nums">{diskText}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A]">Profile</span>
+          <span className="font-mono text-[#D4D4D8] truncate">
+            {resolutionShort} · {codecLabel}
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-2 pt-2 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+        <div className="flex items-center justify-between gap-2 bg-[#09090B]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.05]">
+          <span className="text-[#A1A1AA] font-medium">Stream</span>
+          <span
+            className={`font-mono tabular-nums truncate ${
+              isLive || viewerSnapshot?.isLive ? 'text-[#FB7185]' : 'text-[#71717A]'
+            }`}
+          >
+            {isLive
+              ? `LIVE · ${formatTimecode(liveDurationSec)} · ${viewerPart ?? '0 watching'} · ${liveStats?.bitrateKbps ?? 0} kb/s`
+              : viewerPart
+                ? `${viewerPart} · Peak ${formatViewerCount(viewerSnapshot?.peakViewers ?? 0)}`
+                : 'Inactive · 0 kb/s'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 bg-[#09090B]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.05]">
+          <span className="text-[#A1A1AA] font-medium">Recording</span>
+          <span
+            className={`font-mono tabular-nums ${
+              isRecording ? 'text-[#34D399]' : 'text-[#71717A]'
+            }`}
+          >
+            {isRecording
+              ? `${isPaused ? 'PAUSED' : 'REC'} · ${formatTimecode(recordDurationSec)} · ${formatBytes(recordedBytes)}`
+              : `Inactive · ~${mbPerMinute.toFixed(0)} MB/min`}
+          </span>
+        </div>
+      </div>
+    </footer>
+  );
+}

@@ -14,7 +14,7 @@ export interface RecordingPreset {
   id: string;
   name: string;
   tagline: string;
-  category: 'gameplay' | 'vertical' | 'streaming' | 'archive' | 'custom';
+  category: '2k' | 'gameplay' | 'vertical' | 'streaming' | 'archive' | 'custom';
   isCustom?: boolean;
   settings: Partial<StudioSettings>;
 }
@@ -34,7 +34,14 @@ export type SourceKind =
   | 'browser'
   | 'text'
   | 'image'
-  | 'color';
+  | 'color'
+  | 'motion';
+
+export type TrgvcMotionVariant =
+  | 'starting-soon'
+  | 'brb'
+  | 'stream-ending'
+  | 'just-chatting';
 
 export type TransitionKind = 'cut' | 'fade' | 'slide' | 'move';
 
@@ -95,6 +102,13 @@ export interface SourceFilters {
   borderColor: string;
 }
 
+export interface ImportedObsFilterRecord {
+  name: string;
+  obsId: string;
+  enabled: boolean;
+  mappedTo?: string;
+}
+
 export interface SceneSource {
   id: string;
   name: string;
@@ -103,6 +117,8 @@ export interface SceneSource {
   locked: boolean;
   transform: SourceTransform;
   filters: SourceFilters;
+  obsSourceId?: string;
+  obsFilters?: ImportedObsFilterRecord[];
   /** Kind-specific settings */
   settings: {
     // Display / Camera
@@ -122,6 +138,15 @@ export interface SceneSource {
     // Color Matte
     color?: string;
     gradientTo?: string;
+    // TRGVC Animated Motion Graphic
+    motionVariant?: TrgvcMotionVariant;
+    motionAccent?: string;
+    motionSpeed?: number; // 0.5 - 2.0
+    motionSocial?: string;
+    countdownMinutes?: number; // 1 - 30
+    countdownResetAt?: number; // performance/Date epoch ms
+    showAudioBars?: boolean;
+    showGrid?: boolean;
   };
 }
 
@@ -226,6 +251,7 @@ export interface StudioSettings {
   audioChannels: 'stereo' | 'mono';
   showSafeMargins: boolean;
   snapToGuides: boolean;
+  studioLayout: 'auto' | 'vertical' | 'widescreen';
   autoDetectGame: boolean;
   activeGameName: string;
   privateHud: PrivateHudConfig;

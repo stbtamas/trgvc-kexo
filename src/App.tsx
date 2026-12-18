@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { DesktopInstallerModal } from './components/DesktopInstallerModal';
 import { FriendsView } from './components/FriendsView';
 import { LiveStreamView } from './components/LiveStreamView';
+import { ObsImportCommitPayload } from './components/ObsImportPanel';
 import { PluginsView } from './components/PluginsView';
 import { PresetsView } from './components/PresetsView';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -38,7 +40,10 @@ import {
   RECORDING_FORMATS,
   RESOLUTION_SPECS,
 } from './utils/gameDetection';
+import { useLiveViewers } from './hooks/useLiveViewers';
 import { dispatchObsWebSocketRequest } from './utils/obsCompat';
+import { PinnedChatOverlay, StudioLayoutPref } from './utils/liveChat';
+import { ViewerPlatform } from './utils/liveViewers';
 import {
   createDefaultStreamConfig,
   getStreamPlatformPreset,
@@ -52,12 +57,18 @@ import {
 } from './utils/presetsAndDesktop';
 import {
   addScene,
+  addSceneObject,
   createSource,
   deleteScene,
   reorderSources,
   updateAudioChannel,
   updateSceneById,
 } from './utils/studioLogic';
+import {
+  createTrgvcMotionSource,
+  createTrgvcScene,
+  mergeTrgvcScenesWithSaved,
+} from './utils/trgvcScenes';
 
 const STORAGE_KEY = 'trgvc_capvyr_state_v1';
 
@@ -78,9 +89,20 @@ function loadInitialState(): StudioState {
       ? parsed.settings!.format
       : INITIAL_STUDIO_STATE.settings.format;
 
+    const mergedScenes = mergeTrgvcScenesWithSaved(parsed.scenes);
+    const validActiveId = mergedScenes.some((s) => s.id === parsed.activeSceneId)
+      ? parsed.activeSceneId!
+      : mergedScenes[0].id;
+    const validPreviewId = mergedScenes.some((s) => s.id === parsed.previewSceneId)
+      ? parsed.previewSceneId!
+      : (mergedScenes[1]?.id ?? mergedScenes[0].id);
+
     return {
       ...INITIAL_STUDIO_STATE,
       ...parsed,
+      scenes: mergedScenes,
+      activeSceneId: validActiveId,
+      previewSceneId: validPreviewId,
       settings: {
         ...INITIAL_STUDIO_STATE.settings,
         ...(parsed.settings || {}),
@@ -148,6 +170,41 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [pendingFriendCount, setPendingFriendCount] = useState(0);
+
+  // Integrated Real-Time Chat, Live Viewer Tracking & Desktop Installer state
+  const [youtubeVideoId, setYoutubeVideoId] = useState('');
+  const [viewerPlatform, setViewerPlatform] = useState<ViewerPlatform>('youtube');
+  const [viewerTarget, setViewerTarget] = useState('');
+  const [pinnedChat, setPinnedChat] = useState<PinnedChatOverlay | null>(null);
+  const [installerOpen, setInstallerOpen] = useState(false);
+
+  const {
+    snapshot: viewerSnapshot,
+    loading: viewerLoading,
+    refresh: refreshViewers,
+  } = useLiveViewers({
+    platform: viewerPlatform,
+    target: viewerTarget,
+    enabled: Boolean(viewerTarget),
+  });
+
+  const handleSetViewerTrack = useCallback((platform: ViewerPlatform, target: string) => {
+    setViewerPlatform(platform);
+    setViewerTarget(target);
+    if (platform === 'youtube') {
+      setYoutubeVideoId(target);
+    }
+  }, []);
+
+  const handleChangeYouTubeVideoId = useCallback((videoId: string) => {
+    setYoutubeVideoId(videoId);
+    if (videoId) {
+      setViewerPlatform('youtube');
+      setViewerTarget(videoId);
+    } else if (viewerPlatform === 'youtube') {
+      setViewerTarget('');
+    }
+  }, [viewerPlatform]);
 
   const [transitionTrigger, setTransitionTrigger] = useState<{
     id: number;
@@ -836,8 +893,13 @@ export default function App() {
       }
       const hk = state.settings.hotkeys;
 
-      // Number keys 1-5 switch scenes (only without modifiers)
-      if (!e.ctrlKey && !e.altKey && !e.metaKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+      // Number keys 1-9 switch scenes instantly (only without modifiers)
+      if (
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(e.key)
+      ) {
         const idx = Number(e.key) - 1;
         if (state.scenes[idx]) {
           handleSelectScene(state.scenes[idx].id);
@@ -914,6 +976,61 @@ export default function App() {
     state.studioMode,
   ]);
 
+  const handleImportObsCollection = useCallback(
+    (payload: ObsImportCommitPayload) => {
+      if (payload.scenes.length === 0) return;
+      setState((prev) => {
+        const nextScenes =
+          payload.mode === 'replace' ? payload.scenes : [...prev.scenes, ...payload.scenes];
+
+        const preferredActive =
+          (payload.currentSceneName &&
+            payload.scenes.find((s) => s.name === payload.currentSceneName)) ||
+          payload.scenes[0];
+
+        const nextAudio = prev.audioChannels.map((ch) => {
+          const patch = payload.audioPatches.find((p) => p.channelKind === ch.kind);
+          if (!patch) return ch;
+          return {
+            ...ch,
+            volumeDb: patch.volumeDb,
+            muted: patch.muted,
+            filters: {
+              noiseSuppression: patch.filters.noiseSuppression || ch.filters.noiseSuppression,
+              compressor: patch.filters.compressor || ch.filters.compressor,
+              highPassFilter: patch.filters.highPassFilter || ch.filters.highPassFilter,
+            },
+          };
+        });
+
+        const firstInterestingSource =
+          preferredActive.sources.find((s) => (s.obsFilters?.length || 0) > 0) ||
+          preferredActive.sources[preferredActive.sources.length - 1] ||
+          null;
+
+        return {
+          ...prev,
+          scenes: nextScenes,
+          activeSceneId: preferredActive.id,
+          previewSceneId:
+            payload.mode === 'replace'
+              ? (nextScenes[1]?.id ?? preferredActive.id)
+              : prev.previewSceneId,
+          selectedSourceId: firstInterestingSource?.id ?? null,
+          audioChannels: nextAudio,
+          transitionKind: payload.transitionKind ?? prev.transitionKind,
+          transitionDurationMs: payload.transitionDurationMs ?? prev.transitionDurationMs,
+        };
+      });
+      flashStatus(
+        `Imported "${payload.collectionName}" (${payload.scenes.length} scenes${
+          payload.mode === 'replace' ? ', replaced workspace' : ''
+        })`
+      );
+    },
+    [flashStatus]
+  );
+
   const activePluginsCount = state.plugins.filter((p) => p.installed && p.enabled).length;
 
   return (
@@ -933,7 +1050,9 @@ export default function App() {
         recordingsCount={recordings.length}
         activePluginsCount={activePluginsCount}
         pendingFriendCount={pendingFriendCount}
+        viewerSnapshot={viewerSnapshot}
         onToggleRecord={handleToggleRecord}
+        onOpenInstaller={() => setInstallerOpen(true)}
       />
 
       <div className={activeTab === 'studio' ? 'flex-1 flex min-h-0' : 'hidden'}>
@@ -953,8 +1072,38 @@ export default function App() {
           micLive={micLive}
           transitionTrigger={transitionTrigger}
           statusMessage={statusMessage}
+          authUser={authUser}
+          authReady={authReady}
+          streamConfig={streamConfig}
+          liveDurationSec={liveDurationSec}
+          liveStats={liveStats}
+          viewerPlatform={viewerPlatform}
+          viewerTarget={viewerTarget}
+          viewerSnapshot={viewerSnapshot}
+          viewerLoading={viewerLoading}
+          youtubeVideoId={youtubeVideoId}
+          pinnedChat={pinnedChat}
+          onSetViewerTrack={handleSetViewerTrack}
+          onRefreshViewers={() => {
+            void refreshViewers();
+          }}
+          onChangeYouTubeVideoId={handleChangeYouTubeVideoId}
+          onPinChat={setPinnedChat}
+          onStatusNotice={flashStatus}
+          onChangeStudioLayout={(pref: StudioLayoutPref) => {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, studioLayout: pref },
+            }));
+          }}
           onSelectScene={handleSelectScene}
           onAddScene={(name) => setState((prev) => addScene(prev, name))}
+          onAddTrgvcScene={(variant) => {
+            const scene = createTrgvcScene(variant);
+            setState((prev) => addSceneObject(prev, scene));
+            flashStatus(`Added TRGVC scene "${scene.name}"`);
+          }}
+          onImportObsCollection={handleImportObsCollection}
           onDeleteScene={(sceneId) => setState((prev) => deleteScene(prev, sceneId))}
           onSelectSource={(sourceId) => setState((prev) => ({ ...prev, selectedSourceId: sourceId }))}
           onAddSource={(kind: SourceKind, name: string, extra) => {
@@ -962,7 +1111,13 @@ export default function App() {
               const targetSceneId = prev.studioMode ? prev.previewSceneId : prev.activeSceneId;
               const targetScene = prev.scenes.find((s) => s.id === targetSceneId);
               if (!targetScene) return prev;
-              const src = createSource(kind, name, targetScene.sources.length);
+              const src =
+                kind === 'motion' && extra?.motionVariant
+                  ? {
+                      ...createTrgvcMotionSource(extra.motionVariant),
+                      name: name.trim() || `TRGVC ${extra.motionVariant}`,
+                    }
+                  : createSource(kind, name, targetScene.sources.length);
               if (extra?.text && kind === 'text') src.settings.text = extra.text;
               if (extra?.url && kind === 'browser') src.settings.url = extra.url;
               if (extra?.color && kind === 'color') src.settings.color = extra.color;
@@ -1029,6 +1184,7 @@ export default function App() {
               audioChannels: updateAudioChannel(prev.audioChannels, channelId, patch),
             }))
           }
+          onToggleRecord={handleToggleRecord}
           onStopRecording={handleStopRecording}
           onTogglePause={handleTogglePause}
           onToggleReplayBuffer={handleToggleReplayBuffer}
@@ -1057,6 +1213,10 @@ export default function App() {
           onTogglePrivacyShield={handleTogglePrivacyShield}
           preRollRemainingSec={preRollRemainingSec}
           isLive={isLive}
+          onStartBroadcast={handleStartBroadcast}
+          onStopBroadcast={handleStopBroadcast}
+          onOpenManageBroadcast={() => setActiveTab('live')}
+          onOpenSettings={() => setActiveTab('settings')}
         />
       </div>
 
@@ -1211,15 +1371,7 @@ export default function App() {
               plugins: prev.plugins.filter((p) => p.id !== pluginId),
             }))
           }
-          onImportObsScenes={(importedScenes, collectionName) => {
-            setState((prev) => ({
-              ...prev,
-              scenes: [...prev.scenes, ...importedScenes],
-              activeSceneId: importedScenes[0]?.id || prev.activeSceneId,
-              selectedSourceId: importedScenes[0]?.sources[0]?.id ?? null,
-            }));
-            flashStatus(`Imported OBS Collection "${collectionName}"`);
-          }}
+          onImportObsCollection={handleImportObsCollection}
           onExecuteObsCommand={handleExecuteObsCommand}
           onClearObsLogs={() => setObsLogs([])}
         />
@@ -1262,6 +1414,17 @@ export default function App() {
           }}
         />
       )}
+
+      <DesktopInstallerModal
+        open={installerOpen}
+        onClose={() => setInstallerOpen(false)}
+        defaultVerticalMonitor={
+          typeof window !== 'undefined'
+            ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'
+            : true
+        }
+        onNotice={flashStatus}
+      />
 
       <OfflineIndicator />
     </div>

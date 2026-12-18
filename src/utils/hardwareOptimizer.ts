@@ -10,6 +10,7 @@ import {
 
 export type HardwareTier = 'flagship' | 'performance' | 'balanced' | 'ultralight';
 export type OptimizationGoal =
+  | 'ultra-2k'
   | 'esports-max-fps'
   | 'balanced-60'
   | 'cinematic-4k'
@@ -218,6 +219,38 @@ export function computeOptimizationProfile(
   const encoder = hw.detectedEncoder;
 
   switch (goal) {
+    case 'ultra-2k': {
+      return {
+        goal,
+        title: '2K 60fps Max Quality (1440p Master)',
+        summary:
+          'Dedicated 2560×1440 studio mastering profile: CQP 15 visually lossless detail, Lanczos 36-sample scaling, and hardware GPU offload.',
+        estimatedCpuOverheadPct: hw.tier === 'flagship' ? 2.4 : 3.9,
+        estimatedGpuOverheadPct: hw.tier === 'flagship' ? 4.8 : 7.2,
+        recommendedEncoder: encoder,
+        settingsPatch: {
+          resolution: '2560x1440',
+          fps: 60,
+          format: bestLowStorageFormat,
+          storagePreset: 'archive-quality' as StoragePresetId,
+          rateControl: 'CQP' as RateControlMode,
+          cqLevel: 15,
+          downscaleFilter: 'lanczos' as DownscaleFilter,
+          hardwareEncoder: encoder,
+          videoBitrateKbps: 24000,
+          gameModePriority: true,
+          zeroCopyCapture: true,
+          audioDuckingEnabled: true,
+          autoSplitMinutes: 30,
+          activePresetId: 'preset-2k-master-av1',
+        },
+        tips: [
+          `Locks 2560×1440 CQP 15 through ${hw.encoderLabel} for crisp text, foliage, and zero macroblocking.`,
+          'Pair with the 2K 60fps Max Quality (18 Mbps) preset in Go Live to trigger YouTube VP9/AV1 transcoding.',
+        ],
+      };
+    }
+
     case 'esports-max-fps': {
       const targetFps: 60 | 120 = hw.tier === 'flagship' || hw.tier === 'performance' ? 120 : 60;
       const resolution: ResolutionId = hw.tier === 'ultralight' ? '1280x720' : '1920x1080';

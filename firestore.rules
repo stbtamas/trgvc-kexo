@@ -27,6 +27,10 @@ service cloud.firestore {
       return tag is string && tag.size() >= 4 && tag.size() <= 32 && tag.matches('^[a-zA-Z0-9_]{2,20}#[0-9]{4}$');
     }
 
+    function isValidRoomId(roomId) {
+      return roomId is string && roomId.size() >= 3 && roomId.size() <= 40 && roomId.matches('^[a-z0-9\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -133,6 +137,31 @@ service cloud.firestore {
         && data.status in ['pending', 'accepted', 'declined']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidChatRoom(data, expectedRoomId) {
+      return data.keys().hasAll(['roomId', 'title', 'ownerUid', 'ownerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'title', 'ownerUid', 'ownerName', 'createdAt', 'updatedAt'])
+        && isValidRoomId(data.roomId)
+        && data.roomId == expectedRoomId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 64
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 48
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, expectedRoomId) {
+      return data.keys().hasAll(['roomId', 'authorUid', 'authorName', 'authorColor', 'text', 'role', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'authorUid', 'authorName', 'authorColor', 'text', 'role', 'createdAt'])
+        && isValidRoomId(data.roomId)
+        && data.roomId == expectedRoomId
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorColor is string && data.authorColor.size() == 7 && data.authorColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && data.role in ['host', 'mod', 'viewer']
+        && data.createdAt is timestamp;
     }
 
     // 1. Private User Account (PII Isolated - Owner Only)
@@ -333,6 +362,74 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(inviteId)
         && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // 6. Real-Time Broadcast Chat Rooms (Exact roomId get; owner-scoped list)
+    match /chatRooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomId(roomId);
+
+      allow list: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && isValidChatRoom(incoming(), roomId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && existing().ownerUid == request.auth.uid
+        && isValidChatRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomId(roomId)
+        && existing().ownerUid == request.auth.uid;
+
+      // Master Gate Subcollection: Real-Time Room Messages
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidRoomId(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/chatRooms/$(roomId));
+
+        allow list: if isSignedIn()
+          && isValidRoomId(roomId)
+          && resource.data.roomId == roomId
+          && exists(/databases/$(database)/documents/chatRooms/$(roomId));
+
+        allow create: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/chatRooms/$(roomId))
+          && isValidChatMessage(incoming(), roomId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            incoming().role == 'viewer'
+            || (
+              incoming().role == 'host'
+              && get(/databases/$(database)/documents/chatRooms/$(roomId)).data.ownerUid == request.auth.uid
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidRoomId(roomId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/chatRooms/$(roomId))
+          && (
+            existing().authorUid == request.auth.uid
+            || get(/databases/$(database)/documents/chatRooms/$(roomId)).data.ownerUid == request.auth.uid
+          );
+      }
     }
   }
 }

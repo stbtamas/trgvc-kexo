@@ -17,16 +17,19 @@ import {
   Wifi,
 } from 'lucide-react';
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
-import { StudioSettings } from '../types/studio';
+import { ResolutionId, StudioSettings } from '../types/studio';
 import { getResolutionSpec } from '../utils/gameDetection';
 import {
+  applyStreamQualityProfile,
   buildSafeDesktopRtmpsCommand,
   evaluateStreamSafety,
   getStreamPlatformPreset,
   maskStreamKey,
   STREAM_PLATFORM_PRESETS,
+  STREAM_QUALITY_PROFILES,
   StreamDestinationConfig,
   StreamPlatformId,
+  StreamQualityProfileId,
   validateStreamEndpointUrl,
 } from '../utils/livestreamEngine';
 import { formatTimecode } from '../utils/studioLogic';
@@ -286,6 +289,64 @@ export function LiveStreamView({
           </div>
         </section>
 
+        {/* 1b. One-Click 2K & Broadcast Quality Presets */}
+        <section aria-label="Livestream quality presets" data-testid="live-2k-presets" className="space-y-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+              2K &amp; Broadcast Quality Presets
+            </h2>
+            <p className="text-xs text-[#A1A1AA] mt-0.5">
+              One-click native 2K (2560×1440) livestream tuning for maximum sharpness, clean motion, and zero pixelation.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {STREAM_QUALITY_PROFILES.map((profile) => {
+              const isSelected =
+                config.resolution === profile.resolution &&
+                config.fps === profile.fps &&
+                config.bitrateKbps === profile.bitrateKbps;
+              return (
+                <button
+                  key={profile.id}
+                  type="button"
+                  data-testid={`live-quality-${profile.id}`}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    const next = applyStreamQualityProfile(config, profile.id as StreamQualityProfileId);
+                    onUpdateConfig({
+                      resolution: next.resolution,
+                      fps: next.fps,
+                      bitrateKbps: next.bitrateKbps,
+                    });
+                  }}
+                  className={`text-left rounded-2xl p-4 flex flex-col justify-between gap-2.5 transition-all ${
+                    isSelected
+                      ? 'bg-[#16161B] border border-white/30 shadow-[0_12px_28px_rgba(0,0,0,0.45)]'
+                      : 'kexo-panel hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs font-semibold text-[#FAFAFA] leading-snug">
+                        {profile.name}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] leading-relaxed">{profile.description}</p>
+                  </div>
+                  <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-[#D4D4D8]">
+                      {getResolutionSpec(profile.resolution).shortLabel} · {profile.fps}fps
+                    </span>
+                    <span className="text-[#34D399]">
+                      {(profile.bitrateKbps / 1000).toFixed(0)} Mbps
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* 2. Encrypted Ingest & Memory-Only Stream Key Vault + Safety Checklist */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left 7 Columns: Stream Destination, Vault & Broadcast Settings */}
@@ -415,8 +476,45 @@ export function LiveStreamView({
               </p>
             </div>
 
-            {/* Bitrate, Delay & Safety Switches */}
+            {/* Resolution, FPS, Bitrate & Delay */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div>
+                <label htmlFor="stream-resolution" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Stream Output Resolution
+                </label>
+                <select
+                  id="stream-resolution"
+                  value={config.resolution}
+                  onChange={(e) => onUpdateConfig({ resolution: e.target.value as ResolutionId })}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                >
+                  <option value="2560x1440">2560 × 1440 (2K QHD — Best Quality)</option>
+                  <option value="1440x2560">1440 × 2560 (2K Vertical 9:16)</option>
+                  <option value="1920x1080">1920 × 1080 (1080p Full HD)</option>
+                  <option value="1080x1920">1080 × 1920 (1080p Vertical 9:16)</option>
+                  <option value="3840x2160">3840 × 2160 (4K UHD)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="stream-fps" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Stream Frame Rate
+                </label>
+                <select
+                  id="stream-fps"
+                  value={config.fps}
+                  onChange={(e) =>
+                    onUpdateConfig({ fps: Number(e.target.value) as 30 | 60 })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                >
+                  <option value={60}>60 fps (Ultra-Smooth Gameplay)</option>
+                  <option value={30}>30 fps (Lower Bandwidth)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
                   <label htmlFor="stream-bitrate" className="text-[#A1A1AA]">
@@ -430,7 +528,7 @@ export function LiveStreamView({
                   id="stream-bitrate"
                   type="range"
                   min={2500}
-                  max={Math.max(12000, activePreset.maxBitrateKbps)}
+                  max={Math.max(24000, activePreset.maxBitrateKbps)}
                   step={500}
                   value={config.bitrateKbps}
                   onChange={(e) => onUpdateConfig({ bitrateKbps: Number(e.target.value) })}

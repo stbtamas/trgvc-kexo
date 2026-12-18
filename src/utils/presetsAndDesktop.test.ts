@@ -23,6 +23,19 @@ test('all community presets apply valid resolutions, formats, and rate controls'
     assert.ok(['lanczos', 'bicubic', 'bilinear'].includes(next.downscaleFilter));
   }
 
+  const master2k = COMMUNITY_PRESETS.find((p) => p.id === 'preset-2k-master-av1');
+  assert.ok(master2k);
+  const master2kSettings = applyRecordingPreset(DEFAULT_SETTINGS, master2k);
+  assert.equal(master2kSettings.resolution, '2560x1440');
+  assert.equal(master2kSettings.fps, 60);
+  assert.equal(master2kSettings.cqLevel, 15);
+  assert.equal(master2kSettings.downscaleFilter, 'lanczos');
+
+  const esports2k = COMMUNITY_PRESETS.find((p) => p.id === 'preset-2k-120-esports');
+  assert.ok(esports2k);
+  assert.equal(esports2k.settings.resolution, '2560x1440');
+  assert.equal(esports2k.settings.fps, 120);
+
   const verticalPreset = COMMUNITY_PRESETS.find((p) => p.id === 'preset-vertical-4k');
   assert.ok(verticalPreset);
   const verticalSettings = applyRecordingPreset(DEFAULT_SETTINGS, verticalPreset);

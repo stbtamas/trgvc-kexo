@@ -62,21 +62,21 @@ export interface StreamSafetyCheck {
 export const STREAM_PLATFORM_PRESETS: StreamPlatformPreset[] = [
   {
     id: 'youtube',
-    name: 'YouTube Live',
+    name: 'YouTube Live (2K60)',
     shortName: 'YouTube',
     protocol: 'rtmps',
     defaultIngestUrl: 'rtmps://a.rtmps.youtube.com/live2',
     backupIngestUrl: 'rtmps://b.rtmps.youtube.com/live2?backup=1',
     recommendedResolution: '2560x1440',
     recommendedFps: 60,
-    recommendedBitrateKbps: 16000,
+    recommendedBitrateKbps: 18000,
     maxBitrateKbps: 51000,
     keyframeIntervalSec: 2,
-    audioBitrateKbps: 160,
+    audioBitrateKbps: 192,
     supportsWhipDirectly: false,
     requiresVodExclusion: false,
     setupDocsHint: 'YouTube Studio -> Go Live -> Stream Settings -> Copy Stream Key',
-    tagline: 'Up to 4K60 HDR & 1440p60 high-bitrate VP9/AV1 transcoding with Ultra-Low Latency.',
+    tagline: 'Native 2K (2560×1440) 60fps at 18 Mbps — unlocks YouTube sharpest VP9/AV1 live transcoding.',
   },
   {
     id: 'twitch',
@@ -186,16 +186,16 @@ export const STREAM_PLATFORM_PRESETS: StreamPlatformPreset[] = [
     shortName: 'WHIP Direct',
     protocol: 'whip',
     defaultIngestUrl: 'https://live.example.com/whip',
-    recommendedResolution: '1920x1080',
+    recommendedResolution: '2560x1440',
     recommendedFps: 60,
-    recommendedBitrateKbps: 6000,
-    maxBitrateKbps: 12000,
+    recommendedBitrateKbps: 16000,
+    maxBitrateKbps: 24000,
     keyframeIntervalSec: 2,
-    audioBitrateKbps: 160,
+    audioBitrateKbps: 192,
     supportsWhipDirectly: true,
     requiresVodExclusion: false,
     setupDocsHint: 'Paste any HTTPS WHIP endpoint (Cloudflare Stream, Livepeer, MediaMTX, Twitch WHIP)',
-    tagline: 'Streams straight from Kexo in your browser via encrypted WebRTC DTLS-SRTP with sub-second latency.',
+    tagline: 'Streams up to 2K 60fps straight from Kexo via encrypted WebRTC DTLS-SRTP with sub-second latency.',
   },
   {
     id: 'custom-rtmps',
@@ -203,18 +203,97 @@ export const STREAM_PLATFORM_PRESETS: StreamPlatformPreset[] = [
     shortName: 'Custom RTMPS',
     protocol: 'rtmps',
     defaultIngestUrl: 'rtmps://live.restream.io/live',
-    recommendedResolution: '1920x1080',
+    recommendedResolution: '2560x1440',
     recommendedFps: 60,
-    recommendedBitrateKbps: 8000,
-    maxBitrateKbps: 25000,
+    recommendedBitrateKbps: 18000,
+    maxBitrateKbps: 30000,
     keyframeIntervalSec: 2,
-    audioBitrateKbps: 160,
+    audioBitrateKbps: 192,
     supportsWhipDirectly: false,
     requiresVodExclusion: false,
     setupDocsHint: 'Supports Restream, Castr, OwnCast, or any TLS-encrypted RTMPS server',
-    tagline: 'Connect any custom RTMPS relay or multistream hub with TLS encryption enforced.',
+    tagline: 'Connect any custom 2K60 RTMPS relay or multistream hub with TLS encryption enforced.',
   },
 ];
+
+export type StreamQualityProfileId =
+  | 'live-2k-max'
+  | 'live-2k-ultra'
+  | 'live-2k-balanced'
+  | 'live-2k-vertical'
+  | 'live-1080-cap';
+
+export interface StreamQualityProfile {
+  id: StreamQualityProfileId;
+  name: string;
+  badge: string;
+  resolution: ResolutionId;
+  fps: 30 | 60;
+  bitrateKbps: number;
+  description: string;
+}
+
+export const STREAM_QUALITY_PROFILES: StreamQualityProfile[] = [
+  {
+    id: 'live-2k-max',
+    name: '2K 60fps Max Quality',
+    badge: 'Recommended',
+    resolution: '2560x1440',
+    fps: 60,
+    bitrateKbps: 18000,
+    description: 'Best clarity for YouTube Live & 2K relays (18 Mbps triggers VP9/AV1 sharp transcoding).',
+  },
+  {
+    id: 'live-2k-ultra',
+    name: '2K 60fps Ultra Bitrate',
+    badge: '24 Mbps',
+    resolution: '2560x1440',
+    fps: 60,
+    bitrateKbps: 24000,
+    description: 'Maximum motion sharpness for fast FPS, racing, and dense foliage on high-upload fiber.',
+  },
+  {
+    id: 'live-2k-balanced',
+    name: '2K 60fps Balanced',
+    badge: '14 Mbps',
+    resolution: '2560x1440',
+    fps: 60,
+    bitrateKbps: 14000,
+    description: 'Crisp native 2560×1440 stream tuned for 20+ Mbps upload connections with zero buffer drops.',
+  },
+  {
+    id: 'live-2k-vertical',
+    name: '2K Vertical 9:16 Live',
+    badge: 'Portrait',
+    resolution: '1440x2560',
+    fps: 60,
+    bitrateKbps: 14000,
+    description: 'High-clarity vertical 2K (1440×2560) feed for YouTube Shorts Live & dual-format streams.',
+  },
+  {
+    id: 'live-1080-cap',
+    name: '1080p60 Broadcast Cap',
+    badge: 'Twitch / Kick',
+    resolution: '1920x1080',
+    fps: 60,
+    bitrateKbps: 6000,
+    description: 'Strict 6,000 kbps CBR ceiling for platforms that cap non-partnered ingest at 1080p60.',
+  },
+];
+
+export function applyStreamQualityProfile(
+  config: StreamDestinationConfig,
+  profileId: StreamQualityProfileId
+): StreamDestinationConfig {
+  const profile =
+    STREAM_QUALITY_PROFILES.find((p) => p.id === profileId) || STREAM_QUALITY_PROFILES[0];
+  return {
+    ...config,
+    resolution: profile.resolution,
+    fps: profile.fps,
+    bitrateKbps: profile.bitrateKbps,
+  };
+}
 
 export function getStreamPlatformPreset(id: StreamPlatformId): StreamPlatformPreset {
   return STREAM_PLATFORM_PRESETS.find((p) => p.id === id) || STREAM_PLATFORM_PRESETS[0];

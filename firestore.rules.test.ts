@@ -12,7 +12,7 @@ test('firestore.rules starts with rules_version 2 and default-deny catch-all', (
 
 test('all blueprint collections are explicitly matched and secured in firestore.rules', () => {
   const paths = Object.keys(blueprint.firestore);
-  assert.equal(paths.length, 6);
+  assert.equal(paths.length, 8);
   for (const collectionPath of [
     'match /users/{userId}',
     'match /friends/{friendUid}',
@@ -20,6 +20,8 @@ test('all blueprint collections are explicitly matched and secured in firestore.
     'match /tagDirectory/{tagKey}',
     'match /friendRequests/{requestId}',
     'match /squadInvites/{inviteId}',
+    'match /chatRooms/{roomId}',
+    'match /messages/{messageId}',
   ]) {
     assert.ok(rules.includes(collectionPath), `Missing match block: ${collectionPath}`);
   }
@@ -55,4 +57,8 @@ test('Dirty Dozen security invariants are strictly enforced in rules', () => {
 
   // 8. Path variable poisoning guard
   assert.ok(rules.includes("id.matches('^[a-zA-Z0-9_\\\\-]+$')"));
+
+  // 9. Chat room master gate & host-role anti-spoofing
+  assert.ok(rules.includes('exists(/databases/$(database)/documents/chatRooms/$(roomId))'));
+  assert.ok(rules.includes("incoming().role == 'host'"));
 });

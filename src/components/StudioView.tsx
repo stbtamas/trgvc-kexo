@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
 import {
   ArrowDown,
   ArrowRightLeft,
@@ -6,6 +7,7 @@ import {
   Bookmark,
   Camera,
   CameraOff,
+  Clapperboard,
   Columns2,
   Eye,
   EyeOff,
@@ -14,19 +16,24 @@ import {
   History,
   Image as ImageIcon,
   Lock,
+  MessageSquare,
   Monitor,
   MonitorOff,
   Palette,
   Pause,
   Play,
   Plus,
+  RectangleHorizontal,
+  RectangleVertical,
   Scan,
   Shield,
   ShieldAlert,
+  Sliders,
   Square,
   Trash2,
   Type,
   Unlock,
+  Upload,
 } from 'lucide-react';
 import { BASE_HEIGHT, BASE_WIDTH } from '../data/defaultStudio';
 import {
@@ -37,6 +44,7 @@ import {
   TransitionState,
 } from '../engine/canvasCompositor';
 import { StudioMediaEngine } from '../engine/mediaEngine';
+import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import {
   AudioChannel,
   Scene,
@@ -44,6 +52,7 @@ import {
   SourceKind,
   StudioState,
   TransitionKind,
+  TrgvcMotionVariant,
 } from '../types/studio';
 import {
   estimateStorageMetrics,
@@ -51,11 +60,24 @@ import {
   getResolutionSpec,
   KNOWN_GAMES,
 } from '../utils/gameDetection';
+import {
+  PinnedChatOverlay,
+  resolveStudioLayoutMode,
+  StudioLayoutPref,
+} from '../utils/liveChat';
+import { LiveViewerSnapshot, ViewerPlatform } from '../utils/liveViewers';
+import { StreamDestinationConfig } from '../utils/livestreamEngine';
 import { snapTransform } from '../utils/studioLogic';
+import { sceneHasMotionLayer, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 import { AddSourceModal } from './AddSourceModal';
 import { AudioMixerPanel } from './AudioMixerPanel';
+import { LiveChatDock } from './LiveChatDock';
+import { ObsImportModal } from './ObsImportModal';
+import { ObsImportCommitPayload } from './ObsImportPanel';
 import { PrivateGameHud } from './PrivateGameHud';
 import { SourceInspector } from './SourceInspector';
+import { StudioStatsBar } from './StudioStatsBar';
+import { VerticalLiveControlDeck } from './VerticalLiveControlDeck';
 
 interface StudioViewProps {
   state: StudioState;
@@ -73,11 +95,34 @@ interface StudioViewProps {
   micLive: boolean;
   transitionTrigger: { id: number; fromScene: Scene; toScene: Scene } | null;
   statusMessage: string | null;
+  authUser: User | null;
+  authReady: boolean;
+  streamConfig: StreamDestinationConfig;
+  liveDurationSec: number;
+  liveStats: LiveBroadcastStats | null;
+  viewerPlatform: ViewerPlatform;
+  viewerTarget: string;
+  viewerSnapshot: LiveViewerSnapshot | null;
+  viewerLoading: boolean;
+  youtubeVideoId: string;
+  pinnedChat: PinnedChatOverlay | null;
+  onSetViewerTrack: (platform: ViewerPlatform, target: string) => void;
+  onRefreshViewers: () => void;
+  onChangeYouTubeVideoId: (videoId: string) => void;
+  onPinChat: (overlay: PinnedChatOverlay | null) => void;
+  onStatusNotice: (msg: string) => void;
+  onChangeStudioLayout: (pref: StudioLayoutPref) => void;
   onSelectScene: (sceneId: string) => void;
   onAddScene: (name: string) => void;
+  onAddTrgvcScene: (variant: TrgvcMotionVariant) => void;
+  onImportObsCollection: (payload: ObsImportCommitPayload) => void;
   onDeleteScene: (sceneId: string) => void;
   onSelectSource: (sourceId: string | null) => void;
-  onAddSource: (kind: SourceKind, name: string, extra?: { text?: string; url?: string; color?: string }) => void;
+  onAddSource: (
+    kind: SourceKind,
+    name: string,
+    extra?: { text?: string; url?: string; color?: string; motionVariant?: TrgvcMotionVariant }
+  ) => void;
   onUpdateSource: (sceneId: string, sourceId: string, patch: Partial<SceneSource>) => void;
   onReorderSource: (sceneId: string, sourceId: string, dir: 'up' | 'down') => void;
   onDeleteSource: (sceneId: string, sourceId: string) => void;
@@ -88,6 +133,7 @@ interface StudioViewProps {
   onToggleCameraCapture: () => void;
   onToggleMicCapture: () => void;
   onUpdateAudioChannel: (channelId: string, patch: Partial<AudioChannel>) => void;
+  onToggleRecord: () => void;
   onStopRecording: () => void;
   onTogglePause: () => void;
   onToggleReplayBuffer: () => void;
@@ -100,6 +146,10 @@ interface StudioViewProps {
   onTogglePrivacyShield: () => void;
   preRollRemainingSec: number;
   isLive: boolean;
+  onStartBroadcast: (testMode: boolean) => void;
+  onStopBroadcast: () => void;
+  onOpenManageBroadcast: () => void;
+  onOpenSettings: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -117,6 +167,8 @@ function SourceKindIcon({ kind }: { kind: SourceKind }) {
       return <ImageIcon className={cls} />;
     case 'color':
       return <Palette className={cls} />;
+    case 'motion':
+      return <Clapperboard className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />;
   }
 }
 
@@ -136,8 +188,27 @@ export function StudioView({
   micLive,
   transitionTrigger,
   statusMessage,
+  authUser,
+  authReady,
+  streamConfig,
+  liveDurationSec,
+  liveStats,
+  viewerPlatform,
+  viewerTarget,
+  viewerSnapshot,
+  viewerLoading,
+  youtubeVideoId,
+  pinnedChat,
+  onSetViewerTrack,
+  onRefreshViewers,
+  onChangeYouTubeVideoId,
+  onPinChat,
+  onStatusNotice,
+  onChangeStudioLayout,
   onSelectScene,
   onAddScene,
+  onAddTrgvcScene,
+  onImportObsCollection,
   onDeleteScene,
   onSelectSource,
   onAddSource,
@@ -151,6 +222,7 @@ export function StudioView({
   onToggleCameraCapture,
   onToggleMicCapture,
   onUpdateAudioChannel,
+  onToggleRecord,
   onStopRecording,
   onTogglePause,
   onToggleReplayBuffer,
@@ -163,12 +235,37 @@ export function StudioView({
   onTogglePrivacyShield,
   preRollRemainingSec,
   isLive,
+  onStartBroadcast,
+  onStopBroadcast,
+  onOpenManageBroadcast,
+  onOpenSettings,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [obsImportOpen, setObsImportOpen] = useState(false);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [editingGame, setEditingGame] = useState(false);
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
+  const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'chat'>('controls');
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    h: typeof window !== 'undefined' ? window.innerHeight : 900,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const resolvedLayout = resolveStudioLayoutMode(
+    state.settings.studioLayout || 'auto',
+    viewport.w,
+    viewport.h
+  );
+  const isVerticalWorkspace = resolvedLayout === 'vertical';
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const countdownStartRef = useRef<number>(performance.now());
@@ -196,14 +293,16 @@ export function StudioView({
   isRecordingRef.current = isRecording;
   const privacyShieldRef = useRef(privacyShieldActive);
   privacyShieldRef.current = privacyShieldActive;
+  const pinnedChatRef = useRef(pinnedChat);
+  pinnedChatRef.current = pinnedChat;
 
   const resSpec = getResolutionSpec(state.settings.resolution);
   const formatSpec = getFormatSpec(state.settings.format);
-  const isVertical = resSpec.orientation === 'vertical';
-  const progBackingW = isVertical ? 720 : 1280;
-  const progBackingH = isVertical ? 1280 : 720;
-  const prevBackingW = isVertical ? 360 : 640;
-  const prevBackingH = isVertical ? 640 : 360;
+  const isVerticalCanvas = resSpec.orientation === 'vertical';
+  const progBackingW = isVerticalCanvas ? 720 : 1280;
+  const progBackingH = isVerticalCanvas ? 1280 : 720;
+  const prevBackingW = isVerticalCanvas ? 360 : 640;
+  const prevBackingH = isVerticalCanvas ? 640 : 360;
 
   const storageEstimate = estimateStorageMetrics(
     state.settings.videoBitrateKbps,
@@ -227,7 +326,7 @@ export function StudioView({
     };
   }, [transitionTrigger, state.transitionKind, state.transitionDurationMs, state.plugins]);
 
-  // Lightweight compositor loop + 1Hz real measured FPS telemetry for Private HUD
+  // Lightweight compositor loop + 1Hz real measured FPS telemetry for Private HUD & Stats Bar
   const shouldRunLoop = isVisible || isRecording || replayBufferActive || isLive;
 
   useEffect(() => {
@@ -247,15 +346,17 @@ export function StudioView({
         fpsWindowStart = now;
       }
 
-      const isActiveMotion =
-        isRecordingRef.current || Boolean(activeTransitionRef.current) || Boolean(dragRef.current);
-      const targetInterval = isActiveMotion ? 33 : 120;
-      if (now - lastDraw < targetInterval) return;
-      lastDraw = now;
-
       const cur = stateRef.current;
       const programScene = cur.scenes.find((s) => s.id === cur.activeSceneId) || cur.scenes[0];
       const previewScene = cur.scenes.find((s) => s.id === cur.previewSceneId) || programScene;
+      const hasAnimatedMotion =
+        sceneHasMotionLayer(programScene) || (cur.studioMode && sceneHasMotionLayer(previewScene));
+      const isActiveMotion =
+        isRecordingRef.current || Boolean(activeTransitionRef.current) || Boolean(dragRef.current);
+      const targetInterval = isActiveMotion ? 33 : hasAnimatedMotion ? 66 : 120;
+      if (now - lastDraw < targetInterval) return;
+      lastDraw = now;
+
       const micPeak = mediaEngine.getLivePeakLevel('ch-mic') ?? 0.3;
 
       const progCanvas = programCanvasRef.current;
@@ -298,6 +399,7 @@ export function StudioView({
               countdownStartMs: countdownStartRef.current,
               audioPeak: micPeak,
               privacyShieldActive: privacyShieldRef.current,
+              pinnedChat: pinnedChatRef.current,
             });
           }
         }
@@ -318,6 +420,7 @@ export function StudioView({
             showSafeMargins: cur.settings.showSafeMargins,
             countdownStartMs: countdownStartRef.current,
             audioPeak: micPeak,
+            pinnedChat: pinnedChatRef.current,
           });
         }
       }
@@ -427,413 +530,494 @@ export function StudioView({
 
   const chapterPluginActive = state.plugins.some((p) => p.id === 'obs-source-record' && p.enabled);
 
-  return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-y-auto lg:overflow-hidden bg-[#09090B] lg:p-2.5 lg:gap-2.5">
-      {/* Left Floating Dock: Scenes & Sources */}
-      <aside className="w-full lg:w-[264px] shrink-0 lg:rounded-2xl kexo-panel border-b lg:border flex flex-col min-h-0 overflow-hidden">
-        {/* Scenes Panel */}
-        <section aria-label="Scenes" className="border-b border-white/[0.06] flex flex-col max-h-[42%]">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-            <h2 className="font-display text-xs font-semibold tracking-wide text-[#FAFAFA]">
-              Scenes
-            </h2>
+  // Reusable Scenes Panel
+  const scenesPanel = (
+    <section
+      aria-label="Scenes"
+      className={`border-b border-white/[0.06] flex flex-col ${
+        isVerticalWorkspace ? 'max-h-[30%] min-h-[120px]' : 'max-h-[50%]'
+      }`}
+    >
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06] shrink-0 gap-1">
+        <h2 className="font-display text-xs font-semibold tracking-wide text-[#FAFAFA]">Scenes</h2>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setObsImportOpen(true)}
+            data-testid="studio-open-obs-import-btn"
+            title="Import OBS Studio Scene Collection (.json)"
+            aria-label="Import OBS scene collection"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3 h-3" />
+            <span>OBS</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddingScene((v) => !v)}
+            aria-label="Add new scene"
+            aria-expanded={addingScene}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New</span>
+          </button>
+        </div>
+      </div>
+
+      {addingScene && (
+        <div className="p-2.5 border-b border-white/[0.06] space-y-2.5 bg-[#0D0D10]/70 shrink-0">
+          <form onSubmit={handleCreateSceneSubmit} className="flex gap-1.5">
+            <input
+              type="text"
+              value={newSceneName}
+              onChange={(e) => setNewSceneName(e.target.value)}
+              placeholder="Custom scene name"
+              aria-label="New scene name"
+              autoFocus
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+            />
             <button
-              type="button"
-              onClick={() => setAddingScene((v) => !v)}
-              aria-label="Add new scene"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0"
+              type="submit"
+              className="px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New</span>
+              Add
             </button>
-          </div>
-
-          {addingScene && (
-            <form onSubmit={handleCreateSceneSubmit} className="p-2.5 border-b border-white/[0.06] flex gap-1.5">
-              <input
-                type="text"
-                value={newSceneName}
-                onChange={(e) => setNewSceneName(e.target.value)}
-                placeholder="Scene name"
-                aria-label="New scene name"
-                autoFocus
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] shrink-0"
-              >
-                Add
-              </button>
-            </form>
-          )}
-
-          <ul className="p-2 space-y-0.5 overflow-y-auto" data-testid="scenes-list">
-            {state.scenes.map((scene) => {
-              const isProgram = scene.id === state.activeSceneId;
-              const isPreview = state.studioMode && scene.id === state.previewSceneId;
-              const isSelected = state.studioMode ? isPreview : isProgram;
-              return (
-                <li key={scene.id} className="group flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSelectScene(scene.id)}
-                    aria-current={isSelected ? 'true' : undefined}
-                    className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs font-medium transition-colors ${
-                      isSelected
-                        ? 'bg-white/[0.1] text-[#FAFAFA]'
-                        : 'text-[#A1A1AA] hover:bg-white/[0.04] hover:text-[#FAFAFA]'
-                    }`}
-                  >
-                    <span className="truncate">{scene.name}</span>
-                    <span className="font-mono text-[11px] text-[#71717A] shrink-0">
-                      {isProgram && state.studioMode
-                        ? 'PGM'
-                        : isPreview
-                          ? 'PRV'
-                          : `${scene.sources.length}`}
-                    </span>
-                  </button>
-                  {state.scenes.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteScene(scene.id)}
-                      aria-label={`Delete scene ${scene.name}`}
-                      className="p-1.5 rounded-lg text-[#52525B] hover:text-[#FB7185] hover:bg-white/[0.05] opacity-70 group-hover:opacity-100 transition-opacity shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-
-        {/* Sources Stack Panel */}
-        <section aria-label="Sources" className="flex-1 flex flex-col min-h-0">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-            <h2 className="font-display text-xs font-semibold tracking-wide text-[#FAFAFA]">
-              Sources
-            </h2>
-            <button
-              type="button"
-              onClick={() => setAddSourceOpen(true)}
-              aria-label="Add source"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Source</span>
-            </button>
-          </div>
-
-          <ul className="flex-1 p-2 space-y-0.5 overflow-y-auto" data-testid="sources-list">
-            {editableScene && editableScene.sources.length === 0 ? (
-              <li className="px-3 py-6 text-center text-xs text-[#71717A]">
-                No sources in this scene. Click Add Source to begin compositing.
-              </li>
-            ) : (
-              [...(editableScene?.sources || [])].reverse().map((src, visualIdx, arr) => {
-                const selected = src.id === state.selectedSourceId;
-                return (
-                  <li
-                    key={src.id}
-                    className={`group flex items-center gap-1 rounded-xl px-2.5 py-1.5 transition-colors ${
-                      selected ? 'bg-white/[0.1]' : 'hover:bg-white/[0.04]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectSource(src.id)}
-                      className="flex-1 min-w-0 flex items-center gap-2 text-left py-0.5 focus-visible:outline-none"
-                    >
-                      <SourceKindIcon kind={src.kind} />
-                      <span
-                        className={`text-xs truncate ${
-                          src.visible ? 'text-[#E4E4E7]' : 'text-[#52525B] line-through'
-                        }`}
-                      >
-                        {src.name}
-                      </span>
-                    </button>
-
-                    <div className="flex items-center shrink-0">
-                      <div
-                        className={`flex items-center ${
-                          selected ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          disabled={visualIdx === 0}
-                          onClick={() => onReorderSource(editableScene.id, src.id, 'up')}
-                          aria-label={`Move ${src.name} up`}
-                          className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] disabled:opacity-25 transition-colors"
-                        >
-                          <ArrowUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={visualIdx === arr.length - 1}
-                          onClick={() => onReorderSource(editableScene.id, src.id, 'down')}
-                          aria-label={`Move ${src.name} down`}
-                          className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] disabled:opacity-25 transition-colors"
-                        >
-                          <ArrowDown className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateSource(editableScene.id, src.id, { locked: !src.locked })
-                          }
-                          aria-label={src.locked ? `Unlock ${src.name}` : `Lock ${src.name}`}
-                          aria-pressed={src.locked}
-                          className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors"
-                        >
-                          {src.locked ? (
-                            <Lock className="w-3 h-3 text-[#F59E0B]" />
-                          ) : (
-                            <Unlock className="w-3 h-3 opacity-60" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteSource(editableScene.id, src.id)}
-                          aria-label={`Remove ${src.name}`}
-                          className="p-1 text-[#71717A] hover:text-[#FB7185] transition-colors"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSource(editableScene.id, src.id, { visible: !src.visible })
-                        }
-                        aria-label={src.visible ? `Hide ${src.name}` : `Show ${src.name}`}
-                        aria-pressed={!src.visible}
-                        className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors"
-                      >
-                        {src.visible ? (
-                          <Eye className="w-3.5 h-3.5" />
-                        ) : (
-                          <EyeOff className="w-3.5 h-3.5 text-[#52525B]" />
-                        )}
-                      </button>
-                    </div>
-                  </li>
-                );
-              })
-            )}
-          </ul>
-        </section>
-      </aside>
-
-      {/* Center Stage: Minimal Info Strip + Live Compositor + Floating Glass Control Bar */}
-      <main className="flex-1 min-w-0 flex flex-col bg-[#09090B] relative">
-        {/* Stage Header: Detected Game + Profile Info + Private HUD & Studio Mode toggles */}
-        <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs text-[#A1A1AA]">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Gamepad2 className="w-3.5 h-3.5 text-[#FAFAFA] shrink-0" aria-hidden="true" />
-            {editingGame ? (
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  list="known-games-datalist"
-                  value={state.settings.activeGameName}
-                  onChange={(e) => onChangeGameName(e.target.value)}
-                  onBlur={() => setEditingGame(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === 'Escape') setEditingGame(false);
+          </form>
+          <div className="space-y-1">
+            <p className="text-[11px] font-medium text-[#71717A] px-0.5">TRGVC Animated Templates</p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {TRGVC_SCENE_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.variant}
+                  type="button"
+                  onClick={() => {
+                    onAddTrgvcScene(tpl.variant);
+                    setAddingScene(false);
                   }}
-                  aria-label="Active game title"
-                  autoFocus
-                  className="px-2.5 py-1 rounded-lg bg-[#16161B] border border-white/30 text-xs text-[#FAFAFA] w-44 focus:outline-none"
-                />
-                <datalist id="known-games-datalist">
-                  {KNOWN_GAMES.map((g) => (
-                    <option key={g} value={g} />
-                  ))}
-                </datalist>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setEditingGame(true)}
-                title="Click to change or override detected game name"
-                className="font-semibold text-[#FAFAFA] hover:text-white/80 transition-colors truncate max-w-[200px]"
-              >
-                {state.settings.activeGameName || 'Select Game'}
-              </button>
-            )}
-            <span aria-hidden="true" className="text-[#52525B]">·</span>
-            <span className="font-mono text-[#D4D4D8]">{resSpec.shortLabel}</span>
-            <span aria-hidden="true" className="text-[#52525B]">·</span>
-            <span className="font-mono">{state.settings.fps} fps</span>
-            <span aria-hidden="true" className="text-[#52525B]">·</span>
-            <span className="font-mono">{formatSpec.codecLabel}</span>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {statusMessage && (
-              <span className="text-xs text-[#E4E4E7] truncate max-w-[240px]" role="status">
-                {statusMessage}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={onTogglePrivacyShield}
-              aria-pressed={privacyShieldActive}
-              data-testid="privacy-shield-btn"
-              title={`Instant Privacy Shield — blanks output & mutes mic (${state.settings.hotkeys.privacyShield})`}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                privacyShieldActive
-                  ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
-                  : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-              }`}
-            >
-              {privacyShieldActive ? (
-                <ShieldAlert className="w-3.5 h-3.5" />
-              ) : (
-                <Shield className="w-3.5 h-3.5" />
-              )}
-              <span>{privacyShieldActive ? 'Shield On' : 'Privacy Shield'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onTogglePrivateHud}
-              aria-pressed={state.settings.privateHud.enabled}
-              title={`Toggle private non-recorded HUD (${state.settings.hotkeys.toggleHud})`}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                state.settings.privateHud.enabled
-                  ? 'bg-white/[0.1] text-[#FAFAFA] border border-white/[0.14]'
-                  : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-              }`}
-            >
-              {state.settings.privateHud.enabled ? (
-                <EyeOff className="w-3.5 h-3.5" />
-              ) : (
-                <Eye className="w-3.5 h-3.5" />
-              )}
-              <span>Private HUD</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleStudioMode}
-              aria-pressed={state.studioMode}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                state.studioMode
-                  ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
-                  : 'bg-[#111114] text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#18181D] border border-white/[0.07]'
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>Studio Mode</span>
-            </button>
+                  className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#16161B] hover:bg-white/[0.09] border border-white/[0.06] text-left text-[11px] font-medium text-[#E4E4E7] transition-colors truncate"
+                >
+                  <span
+                    className="w-2 h-2 rounded-sm shrink-0"
+                    style={{ backgroundColor: tpl.defaultAccent }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{tpl.name}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Viewport Container (Supports 16:9 Landscape up to 8K & 9:16 Vertical up to 8K) */}
-        <div className="flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3 flex items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.025)_0%,transparent_70%)]">
-          {state.studioMode ? (
-            <div className="w-full max-w-[1160px] h-full grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-4 items-center">
-              {/* Preview Viewport */}
-              <div className="space-y-1.5 flex flex-col items-center">
-                <div className="w-full flex items-center justify-between text-xs text-[#A1A1AA]">
-                  <span className="font-medium text-[#FAFAFA]">Preview</span>
-                  <span className="truncate">{editableScene?.name}</span>
-                </div>
-                <div
-                  className={`relative rounded-xl overflow-hidden border border-white/[0.2] bg-black shadow-2xl ${
-                    isVertical ? 'aspect-[9/16] h-[420px] max-h-[60vh]' : 'aspect-video w-full'
-                  }`}
-                >
-                  <canvas
-                    ref={previewCanvasRef}
-                    width={prevBackingW}
-                    height={prevBackingH}
-                    data-testid="preview-canvas"
-                    onPointerDown={handleCanvasPointerDown}
-                    onPointerMove={handleCanvasPointerMove}
-                    onPointerUp={handleCanvasPointerUp}
-                    className="w-full h-full block cursor-crosshair touch-none"
-                  />
-                </div>
-              </div>
-
-              {/* Center Transition Controls */}
-              <div className="flex md:flex-col items-center justify-center gap-2 px-1">
+      <ul className="p-1.5 space-y-0.5 overflow-y-auto" data-testid="scenes-list">
+        {state.scenes.map((scene, sceneIdx) => {
+          const isProgram = scene.id === state.activeSceneId;
+          const isPreview = state.studioMode && scene.id === state.previewSceneId;
+          const isSelected = state.studioMode ? isPreview : isProgram;
+          const motionSource = scene.sources.find((s) => s.visible && s.kind === 'motion');
+          const accent = motionSource?.settings.motionAccent;
+          return (
+            <li key={scene.id} className="group flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectScene(scene.id)}
+                aria-current={isSelected ? 'true' : undefined}
+                data-scene-id={scene.id}
+                className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left text-xs font-medium transition-colors ${
+                  isSelected
+                    ? 'bg-white/[0.1] text-[#FAFAFA]'
+                    : 'text-[#A1A1AA] hover:bg-white/[0.04] hover:text-[#FAFAFA]'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {motionSource && (
+                    <Clapperboard
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: accent || '#E11D48' }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">{scene.name}</span>
+                </span>
+                <span className="font-mono text-[11px] text-[#71717A] tabular-nums shrink-0">
+                  {isProgram && state.studioMode
+                    ? 'PGM'
+                    : isPreview
+                      ? 'PRV'
+                      : sceneIdx < 9
+                        ? `${sceneIdx + 1}`
+                        : `${scene.sources.length}`}
+                </span>
+              </button>
+              {state.scenes.length > 1 && (
                 <button
                   type="button"
-                  onClick={onTransitionToProgram}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                  onClick={() => onDeleteScene(scene.id)}
+                  aria-label={`Delete scene ${scene.name}`}
+                  className="p-1 rounded-lg text-[#52525B] hover:text-[#FB7185] hover:bg-white/[0.05] opacity-70 group-hover:opacity-100 transition-opacity shrink-0"
                 >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>Transition</span>
+                  <Trash2 className="w-3 h-3" />
                 </button>
-                <select
-                  aria-label="Scene transition type"
-                  value={state.transitionKind}
-                  onChange={(e) =>
-                    onChangeTransition(e.target.value as TransitionKind, state.transitionDurationMs)
-                  }
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-white/[0.1] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                >
-                  <option value="fade">Fade</option>
-                  <option value="move">Move (Plugin)</option>
-                  <option value="slide">Slide</option>
-                  <option value="cut">Cut</option>
-                </select>
-                <span className="font-mono text-[11px] text-[#71717A]">
-                  {state.transitionDurationMs} ms
-                </span>
-              </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 
-              {/* Program Viewport with Private Non-Recorded HUD Overlay */}
-              <div className="space-y-1.5 flex flex-col items-center">
-                <div className="w-full flex items-center justify-between text-xs text-[#A1A1AA]">
-                  <span className="font-medium text-[#FAFAFA]">Program Output</span>
-                  <span className="truncate">{programScene?.name}</span>
-                </div>
-                <div
-                  className={`relative rounded-xl overflow-hidden border border-white/[0.1] bg-black shadow-2xl ${
-                    isVertical ? 'aspect-[9/16] h-[420px] max-h-[60vh]' : 'aspect-video w-full'
-                  }`}
+  // Reusable Sources Panel
+  const sourcesPanel = (
+    <section
+      aria-label="Sources"
+      className={`flex-1 flex flex-col min-h-0 ${
+        isVerticalWorkspace ? 'min-h-[120px] border-b border-white/[0.06]' : ''
+      }`}
+    >
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06] shrink-0">
+        <h2 className="font-display text-xs font-semibold tracking-wide text-[#FAFAFA]">Sources</h2>
+        <button
+          type="button"
+          onClick={() => setAddSourceOpen(true)}
+          aria-label="Add source"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add Source</span>
+        </button>
+      </div>
+
+      <ul className="flex-1 p-1.5 space-y-0.5 overflow-y-auto" data-testid="sources-list">
+        {editableScene && editableScene.sources.length === 0 ? (
+          <li className="px-3 py-5 text-center text-xs text-[#71717A]">
+            No sources in this scene. Click Add Source to begin compositing.
+          </li>
+        ) : (
+          [...(editableScene?.sources || [])].reverse().map((src, visualIdx, arr) => {
+            const selected = src.id === state.selectedSourceId;
+            return (
+              <li
+                key={src.id}
+                className={`group flex items-center gap-1 rounded-xl px-2 py-1.5 transition-colors ${
+                  selected ? 'bg-white/[0.1]' : 'hover:bg-white/[0.04]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectSource(src.id)}
+                  className="flex-1 min-w-0 flex items-center gap-2 text-left py-0.5 focus-visible:outline-none"
                 >
-                  <canvas
-                    ref={programCanvasRef}
-                    width={progBackingW}
-                    height={progBackingH}
-                    data-testid="program-canvas"
-                    className="w-full h-full block"
-                  />
-                  <PrivateGameHud
-                    config={state.settings.privateHud}
-                    gameName={state.settings.activeGameName}
-                    liveFps={liveFps}
-                    isRecording={isRecording}
-                    isPaused={isPaused}
-                    recordDurationSec={recordDurationSec}
-                    recordedBytes={recordedBytes}
-                    availableStorageBytes={availableStorageBytes}
-                    mbPerMinute={storageEstimate.mbPerMinute}
-                    resolutionShort={resSpec.shortLabel}
-                    codecLabel={formatSpec.codecLabel}
-                    isLive={isLive}
-                  />
+                  <SourceKindIcon kind={src.kind} />
+                  <span
+                    className={`text-xs truncate ${
+                      src.visible ? 'text-[#E4E4E7]' : 'text-[#52525B] line-through'
+                    }`}
+                  >
+                    {src.name}
+                  </span>
+                </button>
+
+                <div className="flex items-center shrink-0">
+                  <div
+                    className={`flex items-center ${
+                      selected ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={visualIdx === 0}
+                      onClick={() => onReorderSource(editableScene.id, src.id, 'up')}
+                      aria-label={`Move ${src.name} up`}
+                      className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] disabled:opacity-25 transition-colors"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={visualIdx === arr.length - 1}
+                      onClick={() => onReorderSource(editableScene.id, src.id, 'down')}
+                      aria-label={`Move ${src.name} down`}
+                      className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] disabled:opacity-25 transition-colors"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSource(editableScene.id, src.id, { locked: !src.locked })
+                      }
+                      aria-label={src.locked ? `Unlock ${src.name}` : `Lock ${src.name}`}
+                      aria-pressed={src.locked}
+                      className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors"
+                    >
+                      {src.locked ? (
+                        <Lock className="w-3 h-3 text-[#F59E0B]" />
+                      ) : (
+                        <Unlock className="w-3 h-3 opacity-60" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSource(editableScene.id, src.id)}
+                      aria-label={`Remove ${src.name}`}
+                      className="p-1 text-[#71717A] hover:text-[#FB7185] transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSource(editableScene.id, src.id, { visible: !src.visible })
+                    }
+                    aria-label={src.visible ? `Hide ${src.name}` : `Show ${src.name}`}
+                    aria-pressed={!src.visible}
+                    className="p-1 text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors"
+                  >
+                    {src.visible ? (
+                      <Eye className="w-3.5 h-3.5" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5 text-[#52525B]" />
+                    )}
+                  </button>
                 </div>
-              </div>
-            </div>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </section>
+  );
+
+  // Reusable Stage Header with Vertical / Widescreen Layout Switcher
+  const stageHeader = (
+    <div className="px-2 md:px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A1A1AA] shrink-0">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <Gamepad2 className="w-3.5 h-3.5 text-[#FAFAFA] shrink-0" aria-hidden="true" />
+        {editingGame ? (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              list="known-games-datalist"
+              value={state.settings.activeGameName}
+              onChange={(e) => onChangeGameName(e.target.value)}
+              onBlur={() => setEditingGame(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') setEditingGame(false);
+              }}
+              aria-label="Active game title"
+              autoFocus
+              className="px-2.5 py-1 rounded-lg bg-[#16161B] border border-white/30 text-xs text-[#FAFAFA] w-44 focus:outline-none"
+            />
+            <datalist id="known-games-datalist">
+              {KNOWN_GAMES.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditingGame(true)}
+            title="Click to change or override detected game name"
+            className="font-semibold text-[#FAFAFA] hover:text-white/80 transition-colors truncate max-w-[180px]"
+          >
+            {state.settings.activeGameName || 'Select Game'}
+          </button>
+        )}
+        <span aria-hidden="true" className="text-[#52525B]">·</span>
+        <span className="font-mono text-[#D4D4D8]">{resSpec.shortLabel}</span>
+        <span aria-hidden="true" className="text-[#52525B]">·</span>
+        <span className="font-mono">{state.settings.fps} fps</span>
+        <span aria-hidden="true" className="text-[#52525B] hidden sm:inline">·</span>
+        <span className="font-mono hidden sm:inline">{formatSpec.codecLabel}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        {statusMessage && (
+          <span className="text-xs text-[#E4E4E7] truncate max-w-[200px]" role="status">
+            {statusMessage}
+          </span>
+        )}
+
+        {/* Monitor Layout Switcher: Auto / Vertical / Wide */}
+        <div
+          role="group"
+          aria-label="Monitor layout mode"
+          data-testid="studio-layout-switcher"
+          className="inline-flex items-center p-0.5 rounded-lg bg-[#111114] border border-white/[0.08]"
+        >
+          {(
+            [
+              { id: 'auto', label: 'Auto', title: 'Auto-detect portrait vs widescreen monitor' },
+              { id: 'vertical', label: 'Vertical', title: 'Vertical monitor OBS-style stacked deck' },
+              { id: 'widescreen', label: 'Wide', title: 'Widescreen 3-column studio deck' },
+            ] as { id: StudioLayoutPref; label: string; title: string }[]
+          ).map((opt) => {
+            const selected = (state.settings.studioLayout || 'auto') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.title}
+                aria-pressed={selected}
+                data-testid={`layout-opt-${opt.id}`}
+                onClick={() => onChangeStudioLayout(opt.id)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  selected
+                    ? 'bg-white/[0.14] text-[#FAFAFA]'
+                    : 'text-[#71717A] hover:text-[#D4D4D8]'
+                }`}
+              >
+                {opt.id === 'vertical' && <RectangleVertical className="w-3 h-3" aria-hidden="true" />}
+                {opt.id === 'widescreen' && <RectangleHorizontal className="w-3 h-3" aria-hidden="true" />}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {!isVerticalWorkspace && (
+          <button
+            type="button"
+            onClick={onTogglePrivacyShield}
+            aria-pressed={privacyShieldActive}
+            data-testid="privacy-shield-btn"
+            title={`Instant Privacy Shield — blanks output & mutes mic (${state.settings.hotkeys.privacyShield})`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              privacyShieldActive
+                ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
+                : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+            }`}
+          >
+            {privacyShieldActive ? (
+              <ShieldAlert className="w-3.5 h-3.5" />
+            ) : (
+              <Shield className="w-3.5 h-3.5" />
+            )}
+            <span>{privacyShieldActive ? 'Shield On' : 'Privacy Shield'}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onTogglePrivateHud}
+          aria-pressed={state.settings.privateHud.enabled}
+          title={`Toggle private non-recorded HUD (${state.settings.hotkeys.toggleHud})`}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            state.settings.privateHud.enabled
+              ? 'bg-white/[0.1] text-[#FAFAFA] border border-white/[0.14]'
+              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
+          }`}
+        >
+          {state.settings.privateHud.enabled ? (
+            <EyeOff className="w-3.5 h-3.5" />
           ) : (
+            <Eye className="w-3.5 h-3.5" />
+          )}
+          <span>Private HUD</span>
+        </button>
+
+        {!isVerticalWorkspace && (
+          <button
+            type="button"
+            onClick={onToggleStudioMode}
+            aria-pressed={state.studioMode}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              state.studioMode
+                ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
+                : 'bg-[#111114] text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#18181D] border border-white/[0.07]'
+            }`}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+            <span>Studio Mode</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  // Reusable Program / Studio Mode Canvas Viewport
+  const canvasViewport = (
+    <div
+      className={`flex items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.025)_0%,transparent_70%)] ${
+        isVerticalWorkspace
+          ? 'w-full px-1 py-1 shrink-0'
+          : 'flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3'
+      }`}
+    >
+      {state.studioMode ? (
+        <div
+          className={`w-full grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center ${
+            isVerticalWorkspace ? 'max-w-full' : 'max-w-[1160px] h-full'
+          }`}
+        >
+          {/* Preview Viewport */}
+          <div className="space-y-1 flex flex-col items-center">
+            <div className="w-full flex items-center justify-between text-xs text-[#A1A1AA]">
+              <span className="font-medium text-[#FAFAFA]">Preview</span>
+              <span className="truncate">{editableScene?.name}</span>
+            </div>
             <div
-              data-orientation={resSpec.orientation}
-              className={`relative rounded-xl overflow-hidden border border-white/[0.1] bg-black shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)] ${
-                isVertical
-                  ? 'aspect-[9/16] h-full max-h-[65vh] w-auto'
-                  : 'w-full max-w-[960px] aspect-video'
+              className={`relative rounded-xl overflow-hidden border border-white/[0.2] bg-black shadow-2xl ${
+                isVerticalCanvas
+                  ? 'aspect-[9/16] h-[300px] max-h-[38vh]'
+                  : 'aspect-video w-full'
+              }`}
+            >
+              <canvas
+                ref={previewCanvasRef}
+                width={prevBackingW}
+                height={prevBackingH}
+                data-testid="preview-canvas"
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+                className="w-full h-full block cursor-crosshair touch-none"
+              />
+            </div>
+          </div>
+
+          {/* Center Transition Controls */}
+          <div className="flex md:flex-col items-center justify-center gap-2 px-1">
+            <button
+              type="button"
+              onClick={onTransitionToProgram}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5" />
+              <span>Transition</span>
+            </button>
+            <select
+              aria-label="Scene transition type"
+              value={state.transitionKind}
+              onChange={(e) =>
+                onChangeTransition(e.target.value as TransitionKind, state.transitionDurationMs)
+              }
+              className="px-2 py-1 rounded-lg bg-[#16161B] border border-white/[0.1] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
+            >
+              <option value="fade">Fade</option>
+              <option value="move">Move (Plugin)</option>
+              <option value="slide">Slide</option>
+              <option value="cut">Cut</option>
+            </select>
+            <span className="font-mono text-[11px] text-[#71717A]">
+              {state.transitionDurationMs} ms
+            </span>
+          </div>
+
+          {/* Program Viewport with Private Non-Recorded HUD Overlay */}
+          <div className="space-y-1 flex flex-col items-center">
+            <div className="w-full flex items-center justify-between text-xs text-[#A1A1AA]">
+              <span className="font-medium text-[#FAFAFA]">Program Output</span>
+              <span className="truncate">{programScene?.name}</span>
+            </div>
+            <div
+              className={`relative rounded-xl overflow-hidden border border-white/[0.1] bg-black shadow-2xl ${
+                isVerticalCanvas
+                  ? 'aspect-[9/16] h-[300px] max-h-[38vh]'
+                  : 'aspect-video w-full'
               }`}
             >
               <canvas
@@ -841,12 +1025,8 @@ export function StudioView({
                 width={progBackingW}
                 height={progBackingH}
                 data-testid="program-canvas"
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerUp}
-                className="w-full h-full block cursor-move touch-none"
+                className="w-full h-full block"
               />
-              {/* Private DOM-only HUD: visible ONLY to user, NEVER recorded to canvas stream */}
               <PrivateGameHud
                 config={state.settings.privateHud}
                 gameName={state.settings.activeGameName}
@@ -860,23 +1040,206 @@ export function StudioView({
                 resolutionShort={resSpec.shortLabel}
                 codecLabel={formatSpec.codecLabel}
                 isLive={isLive}
+                viewerSnapshot={viewerSnapshot}
               />
-              {preRollRemainingSec > 0 && (
-                <div
-                  aria-live="assertive"
-                  className="absolute inset-0 z-30 bg-[#09090B]/70 backdrop-blur-sm flex flex-col items-center justify-center gap-2 pointer-events-none"
-                >
-                  <span className="text-xs font-medium uppercase tracking-widest text-[#A1A1AA]">
-                    Starting Recording
-                  </span>
-                  <span className="font-display text-7xl font-bold text-[#FAFAFA] tabular-nums">
-                    {preRollRemainingSec}
-                  </span>
-                </div>
-              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          data-orientation={resSpec.orientation}
+          className={`relative rounded-xl overflow-hidden border border-white/[0.1] bg-black shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)] ${
+            isVerticalCanvas
+              ? isVerticalWorkspace
+                ? 'aspect-[9/16] h-[32vh] min-h-[240px] max-h-[420px] w-auto'
+                : 'aspect-[9/16] h-full max-h-[65vh] w-auto'
+              : isVerticalWorkspace
+                ? 'aspect-video w-full max-w-[min(100%,calc(36vh*16/9))]'
+                : 'w-full max-w-[960px] aspect-video'
+          }`}
+        >
+          <canvas
+            ref={programCanvasRef}
+            width={progBackingW}
+            height={progBackingH}
+            data-testid="program-canvas"
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            className="w-full h-full block cursor-move touch-none"
+          />
+          <PrivateGameHud
+            config={state.settings.privateHud}
+            gameName={state.settings.activeGameName}
+            liveFps={liveFps}
+            isRecording={isRecording}
+            isPaused={isPaused}
+            recordDurationSec={recordDurationSec}
+            recordedBytes={recordedBytes}
+            availableStorageBytes={availableStorageBytes}
+            mbPerMinute={storageEstimate.mbPerMinute}
+            resolutionShort={resSpec.shortLabel}
+            codecLabel={formatSpec.codecLabel}
+            isLive={isLive}
+            viewerSnapshot={viewerSnapshot}
+          />
+          {preRollRemainingSec > 0 && (
+            <div
+              aria-live="assertive"
+              className="absolute inset-0 z-30 bg-[#09090B]/70 backdrop-blur-sm flex flex-col items-center justify-center gap-2 pointer-events-none"
+            >
+              <span className="text-xs font-medium uppercase tracking-widest text-[#A1A1AA]">
+                Starting Recording
+              </span>
+              <span className="font-display text-7xl font-bold text-[#FAFAFA] tabular-nums">
+                {preRollRemainingSec}
+              </span>
             </div>
           )}
         </div>
+      )}
+    </div>
+  );
+
+  // VERTICAL MONITOR WORKSPACE (Portrait OBS-Style: Top Hero Canvas + 3-Column Command Deck + Bottom Stats Strip)
+  if (isVerticalWorkspace) {
+    return (
+      <div
+        data-studio-layout="vertical"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto md:overflow-hidden bg-[#09090B] p-2.5 gap-2.5"
+      >
+        {/* Top Hero: Stage Header + Full-Width 16:9 Live Program Canvas */}
+        <div className="rounded-2xl kexo-panel border border-white/[0.07] p-2 flex flex-col gap-1.5 shrink-0">
+          {stageHeader}
+          {canvasViewport}
+        </div>
+
+        {/* Middle 3-Column OBS-Style Command Deck */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[minmax(205px,28%)_minmax(225px,33%)_minmax(250px,39%)] gap-2.5 md:overflow-hidden">
+          {/* Col 1: Scenes + Sources + Audio Mixer */}
+          <aside className="rounded-2xl kexo-panel border border-white/[0.07] flex flex-col min-h-[420px] md:min-h-0 overflow-hidden">
+            {scenesPanel}
+            {sourcesPanel}
+            <div className="max-h-[38%] overflow-y-auto shrink-0">
+              <AudioMixerPanel
+                channels={state.audioChannels}
+                mediaEngine={mediaEngine}
+                isVisible={isVisible}
+                micLive={micLive}
+                onToggleMicLive={onToggleMicCapture}
+                onUpdateChannel={onUpdateAudioChannel}
+              />
+            </div>
+          </aside>
+
+          {/* Col 2: Live Control / Source Inspector + Broadcast Controls Stack */}
+          <div className="rounded-2xl kexo-panel border border-white/[0.07] flex flex-col min-h-[420px] md:min-h-0 overflow-hidden">
+            <VerticalLiveControlDeck
+              streamConfig={streamConfig}
+              settings={state.settings}
+              isLive={isLive}
+              liveDurationSec={liveDurationSec}
+              liveStats={liveStats}
+              viewerPlatform={viewerPlatform}
+              viewerTarget={viewerTarget}
+              viewerSnapshot={viewerSnapshot}
+              viewerLoading={viewerLoading}
+              isRecording={isRecording}
+              isPaused={isPaused}
+              recordDurationSec={recordDurationSec}
+              studioMode={state.studioMode}
+              replayBufferActive={replayBufferActive}
+              privacyShieldActive={privacyShieldActive}
+              displayLive={displayLive}
+              cameraLive={cameraLive}
+              selectedSource={selectedSource}
+              onUpdateSelectedSource={(patch) => {
+                if (editableScene && selectedSource) {
+                  onUpdateSource(editableScene.id, selectedSource.id, patch);
+                }
+              }}
+              onSetViewerTrack={onSetViewerTrack}
+              onRefreshViewers={onRefreshViewers}
+              onStartBroadcast={onStartBroadcast}
+              onStopBroadcast={onStopBroadcast}
+              onToggleRecord={onToggleRecord}
+              onTogglePause={onTogglePause}
+              onToggleStudioMode={onToggleStudioMode}
+              onToggleReplayBuffer={onToggleReplayBuffer}
+              onTogglePrivacyShield={onTogglePrivacyShield}
+              onToggleDisplayCapture={onToggleDisplayCapture}
+              onToggleCameraCapture={onToggleCameraCapture}
+              onOpenManageBroadcast={onOpenManageBroadcast}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+
+          {/* Col 3: Full-Height Real-Time Live Chat Dock */}
+          <div className="rounded-2xl kexo-panel border border-white/[0.07] flex flex-col min-h-[420px] md:min-h-0 overflow-hidden">
+            <LiveChatDock
+              user={authUser}
+              authReady={authReady}
+              defaultTab={streamConfig.platformId === 'twitch' ? 'twitch' : 'youtube'}
+              youtubeVideoId={youtubeVideoId}
+              viewerSnapshot={viewerSnapshot}
+              onChangeYouTubeVideoId={onChangeYouTubeVideoId}
+              onTwitchChannelChange={(ch) => onSetViewerTrack('twitch', ch)}
+              pinnedChat={pinnedChat}
+              onPinChat={onPinChat}
+              onStatusNotice={onStatusNotice}
+              compactHeader
+            />
+          </div>
+        </div>
+
+        {/* Bottom Broadcast Stats Strip */}
+        <StudioStatsBar
+          liveFps={liveFps}
+          targetFps={state.settings.fps}
+          resolutionShort={resSpec.shortLabel}
+          codecLabel={formatSpec.codecLabel}
+          mbPerMinute={storageEstimate.mbPerMinute}
+          availableStorageBytes={availableStorageBytes}
+          isLive={isLive}
+          liveDurationSec={liveDurationSec}
+          liveStats={liveStats}
+          viewerSnapshot={viewerSnapshot}
+          isRecording={isRecording}
+          isPaused={isPaused}
+          recordDurationSec={recordDurationSec}
+          recordedBytes={recordedBytes}
+        />
+
+        <AddSourceModal
+          open={addSourceOpen}
+          onClose={() => setAddSourceOpen(false)}
+          onAdd={onAddSource}
+        />
+        <ObsImportModal
+          open={obsImportOpen}
+          onClose={() => setObsImportOpen(false)}
+          onCommitImport={onImportObsCollection}
+        />
+      </div>
+    );
+  }
+
+  // WIDESCREEN DESKTOP WORKSPACE (3-Column Floating Obsidian Studio + Right-Dock Chat Tab)
+  return (
+    <div
+      data-studio-layout="widescreen"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-y-auto lg:overflow-hidden bg-[#09090B] lg:p-2.5 lg:gap-2.5"
+    >
+      {/* Left Floating Dock: Scenes & Sources */}
+      <aside className="w-full lg:w-[264px] shrink-0 lg:rounded-2xl kexo-panel border-b lg:border flex flex-col min-h-0 overflow-hidden">
+        {scenesPanel}
+        {sourcesPanel}
+      </aside>
+
+      {/* Center Stage: Minimal Info Strip + Live Compositor + Floating Glass Control Bar */}
+      <main className="flex-1 min-w-0 flex flex-col bg-[#09090B] relative">
+        {stageHeader}
+        {canvasViewport}
 
         {/* Floating Frosted-Glass Studio Control Dock */}
         <div className="px-3 pb-2.5 pt-1 flex justify-center">
@@ -892,7 +1255,11 @@ export function StudioView({
                     : 'bg-[#18181D] text-[#FAFAFA] border border-white/[0.07] hover:bg-[#222229]'
                 }`}
               >
-                {displayLive ? <MonitorOff className="w-3.5 h-3.5" /> : <Monitor className="w-3.5 h-3.5" />}
+                {displayLive ? (
+                  <MonitorOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5" />
+                )}
                 <span>{displayLive ? 'Stop Capture' : 'Capture Game'}</span>
               </button>
 
@@ -905,7 +1272,11 @@ export function StudioView({
                     : 'bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229]'
                 }`}
               >
-                {cameraLive ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                {cameraLive ? (
+                  <CameraOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
                 <span>{cameraLive ? 'Stop Cam' : 'Camera'}</span>
               </button>
             </div>
@@ -988,30 +1359,91 @@ export function StudioView({
         </div>
       </main>
 
-      {/* Right Floating Dock: Source Inspector + Audio Mixer */}
-      <aside className="w-full lg:w-[288px] shrink-0 lg:rounded-2xl kexo-panel border-t lg:border flex flex-col min-h-0 overflow-y-auto">
-        <SourceInspector
-          source={selectedSource}
-          onUpdateSource={(patch) => {
-            if (editableScene && selectedSource) {
-              onUpdateSource(editableScene.id, selectedSource.id, patch);
-            }
-          }}
-        />
-        <AudioMixerPanel
-          channels={state.audioChannels}
-          mediaEngine={mediaEngine}
-          isVisible={isVisible}
-          micLive={micLive}
-          onToggleMicLive={onToggleMicCapture}
-          onUpdateChannel={onUpdateAudioChannel}
-        />
+      {/* Right Floating Dock: Tabbed Inspector & Mixer | Real-Time Live Chat */}
+      <aside className="w-full lg:w-[300px] shrink-0 lg:rounded-2xl kexo-panel border-t lg:border flex flex-col min-h-0 overflow-hidden">
+        <div className="p-2 border-b border-white/[0.06] shrink-0">
+          <div
+            role="tablist"
+            aria-label="Right studio dock"
+            className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={widescreenRightTab === 'controls'}
+              data-testid="right-dock-tab-controls"
+              onClick={() => setWidescreenRightTab('controls')}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                widescreenRightTab === 'controls'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Mixer &amp; Edit</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={widescreenRightTab === 'chat'}
+              data-testid="right-dock-tab-chat"
+              onClick={() => setWidescreenRightTab('chat')}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                widescreenRightTab === 'chat'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Live Chat</span>
+            </button>
+          </div>
+        </div>
+
+        {widescreenRightTab === 'controls' ? (
+          <div className="flex-1 overflow-y-auto">
+            <SourceInspector
+              source={selectedSource}
+              onUpdateSource={(patch) => {
+                if (editableScene && selectedSource) {
+                  onUpdateSource(editableScene.id, selectedSource.id, patch);
+                }
+              }}
+            />
+            <AudioMixerPanel
+              channels={state.audioChannels}
+              mediaEngine={mediaEngine}
+              isVisible={isVisible}
+              micLive={micLive}
+              onToggleMicLive={onToggleMicCapture}
+              onUpdateChannel={onUpdateAudioChannel}
+            />
+          </div>
+        ) : (
+          <LiveChatDock
+            user={authUser}
+            authReady={authReady}
+            defaultTab={streamConfig.platformId === 'twitch' ? 'twitch' : 'youtube'}
+            youtubeVideoId={youtubeVideoId}
+            viewerSnapshot={viewerSnapshot}
+            onChangeYouTubeVideoId={onChangeYouTubeVideoId}
+            onTwitchChannelChange={(ch) => onSetViewerTrack('twitch', ch)}
+            pinnedChat={pinnedChat}
+            onPinChat={onPinChat}
+            onStatusNotice={onStatusNotice}
+          />
+        )}
       </aside>
 
       <AddSourceModal
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdd={onAddSource}
+      />
+      <ObsImportModal
+        open={obsImportOpen}
+        onClose={() => setObsImportOpen(false)}
+        onCommitImport={onImportObsCollection}
       />
     </div>
   );

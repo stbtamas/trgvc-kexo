@@ -1,31 +1,24 @@
 import React, { useRef, useState } from 'react';
 import {
-  Check,
   Code2,
   Download,
-  FileJson,
   Play,
   Plug,
   Plus,
   Search,
   Trash2,
-  Upload,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { SAMPLE_OBS_SCENE_COLLECTION } from '../data/defaultStudio';
 import {
   ObsLogEntry,
   PluginCategory,
-  Scene,
   StudioPlugin,
   StudioState,
 } from '../types/studio';
-import {
-  exportObsSceneCollection,
-  importObsSceneCollection,
-} from '../utils/obsCompat';
+import { exportObsSceneCollection } from '../utils/obsCompat';
 import { validateCustomPluginManifest } from '../utils/studioLogic';
+import { ObsImportCommitPayload, ObsImportPanel } from './ObsImportPanel';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PluginsViewProps {
@@ -36,7 +29,7 @@ interface PluginsViewProps {
   onUpdatePluginConfig: (pluginId: string, key: string, value: string | number | boolean) => void;
   onAddCustomPlugin: (plugin: StudioPlugin) => void;
   onRemoveCustomPlugin: (pluginId: string) => void;
-  onImportObsScenes: (scenes: Scene[], collectionName: string) => void;
+  onImportObsCollection: (payload: ObsImportCommitPayload) => void;
   onExecuteObsCommand: (requestType: string, requestData: Record<string, unknown>) => void;
   onClearObsLogs: () => void;
 }
@@ -67,7 +60,7 @@ export function PluginsView({
   onUpdatePluginConfig,
   onAddCustomPlugin,
   onRemoveCustomPlugin,
-  onImportObsScenes,
+  onImportObsCollection,
   onExecuteObsCommand,
   onClearObsLogs,
 }: PluginsViewProps) {
@@ -75,10 +68,6 @@ export function PluginsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | PluginCategory>('all');
   const [expandedConfigId, setExpandedConfigId] = useState<string | null>('obs-streamfx-grade');
-
-  // OBS Scene Collection state
-  const [obsJsonInput, setObsJsonInput] = useState('');
-  const [importFeedback, setImportFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // OBS WebSocket v5 Bridge state
   const [wsUrl, setWsUrl] = useState('ws://localhost:4455');
@@ -104,38 +93,13 @@ export function PluginsView({
     return matchesCat && matchesSearch;
   });
 
-  const handleImportCollection = () => {
-    if (!obsJsonInput.trim()) {
-      setImportFeedback({ type: 'err', text: 'Paste an OBS Scene Collection JSON or load the sample first.' });
-      return;
-    }
-    const result = importObsSceneCollection(obsJsonInput);
-    if (result.error) {
-      setImportFeedback({ type: 'err', text: result.error });
-      return;
-    }
-    onImportObsScenes(result.scenes, result.collectionName);
-    setImportFeedback({
-      type: 'ok',
-      text: `Imported "${result.collectionName}" (${result.scenes.length} scenes added to Studio).`,
-    });
-  };
-
-  const handleUploadObsFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setObsJsonInput(reader.result);
-        setImportFeedback(null);
-      }
-    };
-    reader.readAsText(file);
-  };
-
   const handleExportCollection = () => {
-    const json = exportObsSceneCollection(state.scenes, state.settings, 'Kexo Scene Collection');
+    const json = exportObsSceneCollection(
+      state.scenes,
+      state.settings,
+      'Kexo Scene Collection',
+      state.audioChannels
+    );
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -491,71 +455,21 @@ export function PluginsView({
         {subTab === 'collections' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 rounded-2xl kexo-panel p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    Import OBS Studio Scene Collection (.json)
-                  </h2>
-                  <p className="text-xs text-[#A1A1AA] mt-0.5">
-                    Parses standard OBS `scene_order`, `sources`, transforms, and GDI/Browser/Capture definitions.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setObsJsonInput(SAMPLE_OBS_SCENE_COLLECTION);
-                      setImportFeedback(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] border border-white/[0.09] text-xs font-medium text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <FileJson className="w-3.5 h-3.5" />
-                    <span>Load Sample OBS JSON</span>
-                  </button>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] border border-white/[0.09] text-xs font-medium text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#222229] cursor-pointer transition-colors whitespace-nowrap shrink-0">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload .json</span>
-                    <input type="file" accept=".json,application/json" onChange={handleUploadObsFile} className="sr-only" />
-                  </label>
-                </div>
-              </div>
-
-              <textarea
-                value={obsJsonInput}
-                onChange={(e) => setObsJsonInput(e.target.value)}
-                rows={12}
-                aria-label="OBS Scene Collection JSON input"
-                placeholder='Paste exported OBS Studio Scene Collection JSON here (Scene Collection -> Export in OBS)...'
-                className="w-full p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.09] font-mono text-xs text-[#E4E4E7] placeholder-[#52525B] focus:outline-none focus:border-white/30"
-              />
-
-              {importFeedback && (
-                <p
-                  role="status"
-                  className={`text-xs font-medium ${
-                    importFeedback.type === 'ok' ? 'text-[#34D399]' : 'text-[#FB7185]'
-                  }`}
-                >
-                  {importFeedback.text}
+              <div>
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                  Import OBS Studio Scene Collection (.json)
+                </h2>
+                <p className="text-xs text-[#A1A1AA] mt-0.5">
+                  Parses standard OBS <code className="text-[#D4D4D8]">scene_order</code>, <code className="text-[#D4D4D8]">sources</code>, folder groups, transforms, video filters, and audio mixer filters.
                 </p>
-              )}
-
-              <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={handleImportCollection}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Import Scenes into Studio</span>
-                </button>
               </div>
+              <ObsImportPanel onCommitImport={onImportObsCollection} />
             </div>
 
             <div className="rounded-2xl kexo-panel p-6 space-y-4 self-start">
               <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">Export to OBS Studio</h2>
               <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                Export all {state.scenes.length} Kexo scenes, source layers, coordinates, and text overlays as a standard OBS Studio Scene Collection file.
+                Export all {state.scenes.length} Kexo scenes, source layers, coordinates, video filters, and audio mixer filters as a standard OBS Studio Scene Collection file.
               </p>
               <div className="text-xs text-[#D4D4D8] space-y-1.5 border-t border-white/[0.06] pt-3">
                 {state.scenes.map((s) => (

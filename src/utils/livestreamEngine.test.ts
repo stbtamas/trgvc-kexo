@@ -2,19 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_SETTINGS } from '../data/defaultStudio';
 import {
+  applyStreamQualityProfile,
   buildSafeDesktopRtmpsCommand,
   createDefaultStreamConfig,
   evaluateStreamSafety,
   maskStreamKey,
   STREAM_PLATFORM_PRESETS,
+  STREAM_QUALITY_PROFILES,
   validateStreamEndpointUrl,
 } from './livestreamEngine';
 
-test('STREAM_PLATFORM_PRESETS covers YouTube, Twitch, Kick, TikTok, Facebook, X, Trovo, and WHIP', () => {
+test('STREAM_PLATFORM_PRESETS covers YouTube 2K60, Twitch, Kick, TikTok, Facebook, X, Trovo, and WHIP', () => {
   const ids = STREAM_PLATFORM_PRESETS.map((p) => p.id);
   for (const required of ['youtube', 'twitch', 'kick', 'tiktok', 'facebook', 'x-live', 'trovo', 'whip-direct']) {
     assert.ok(ids.includes(required as never), `Missing platform preset: ${required}`);
   }
+  const yt = createDefaultStreamConfig('youtube');
+  assert.equal(yt.resolution, '2560x1440');
+  assert.equal(yt.fps, 60);
+  assert.equal(yt.bitrateKbps, 18000);
+
+  assert.ok(STREAM_QUALITY_PROFILES.some((p) => p.id === 'live-2k-max'));
+  const ultra2k = applyStreamQualityProfile(yt, 'live-2k-ultra');
+  assert.equal(ultra2k.resolution, '2560x1440');
+  assert.equal(ultra2k.bitrateKbps, 24000);
 });
 
 test('maskStreamKey hides sensitive tokens while showing only last 4 chars', () => {

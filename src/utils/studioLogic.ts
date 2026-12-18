@@ -8,6 +8,7 @@ import {
   StudioPlugin,
   StudioState,
 } from '../types/studio';
+import { createTrgvcMotionSource } from './trgvcScenes';
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
@@ -181,6 +182,13 @@ export function createSource(kind: SourceKind, name: string, existingCount: numb
         filters: { ...DEFAULT_FILTERS },
         settings: { color: '#111827', gradientTo: '#1E293B' },
       };
+    case 'motion': {
+      const src = createTrgvcMotionSource('starting-soon', id);
+      return {
+        ...src,
+        name: name.trim() || 'TRGVC Motion Scene',
+      };
+    }
   }
 }
 
@@ -225,6 +233,16 @@ export function addScene(state: StudioState, name: string): StudioState {
     activeSceneId: state.studioMode ? state.activeSceneId : newScene.id,
     previewSceneId: state.studioMode ? newScene.id : state.previewSceneId,
     selectedSourceId: newScene.sources[0].id,
+  };
+}
+
+export function addSceneObject(state: StudioState, newScene: Scene): StudioState {
+  return {
+    ...state,
+    scenes: [...state.scenes, newScene],
+    activeSceneId: state.studioMode ? state.activeSceneId : newScene.id,
+    previewSceneId: state.studioMode ? newScene.id : state.previewSceneId,
+    selectedSourceId: newScene.sources[0]?.id ?? null,
   };
 }
 

@@ -51,6 +51,7 @@ type SubView = 'optimizer' | 'presets' | 'macros';
 
 const CATEGORIES: { id: 'all' | RecordingPreset['category']; label: string }[] = [
   { id: 'all', label: 'All Presets' },
+  { id: '2k', label: '2K Quality' },
   { id: 'gameplay', label: 'Gameplay' },
   { id: 'vertical', label: 'Vertical 9:16' },
   { id: 'streaming', label: 'Streaming' },
@@ -59,6 +60,7 @@ const CATEGORIES: { id: 'all' | RecordingPreset['category']; label: string }[] =
 ];
 
 const OPTIMIZATION_GOALS: OptimizationGoal[] = [
+  'ultra-2k',
   'esports-max-fps',
   'balanced-60',
   'cinematic-4k',

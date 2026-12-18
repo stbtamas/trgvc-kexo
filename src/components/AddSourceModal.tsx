@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
-import { Camera, Globe, Image as ImageIcon, Monitor, Palette, Type, X } from 'lucide-react';
-import { SourceKind } from '../types/studio';
+import { Camera, Clapperboard, Globe, Image as ImageIcon, Monitor, Palette, Type, X } from 'lucide-react';
+import { SourceKind, TrgvcMotionVariant } from '../types/studio';
+import { TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 
 interface AddSourceModalProps {
   open: boolean;
   onClose: () => void;
-  onAdd: (kind: SourceKind, name: string, extra?: { text?: string; url?: string; color?: string }) => void;
+  onAdd: (
+    kind: SourceKind,
+    name: string,
+    extra?: { text?: string; url?: string; color?: string; motionVariant?: TrgvcMotionVariant }
+  ) => void;
 }
 
 const SOURCE_OPTIONS: {
@@ -57,14 +62,22 @@ const SOURCE_OPTIONS: {
     desc: 'Solid or gradient background layer for scene layouts.',
     icon: Palette,
   },
+  {
+    kind: 'motion',
+    label: 'TRGVC Motion Graphic',
+    obsId: 'trgvc_motion_v2',
+    desc: 'Animated Starting Soon, BRB, Stream Ending, or Lobby backdrop.',
+    icon: Clapperboard,
+  },
 ];
 
 export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
-  const [selectedKind, setSelectedKind] = useState<SourceKind>('text');
+  const [selectedKind, setSelectedKind] = useState<SourceKind>('motion');
   const [name, setName] = useState('');
   const [textValue, setTextValue] = useState('');
   const [urlValue, setUrlValue] = useState('https://obs.local/widgets/alerts');
   const [colorValue, setColorValue] = useState('#141418');
+  const [motionVariant, setMotionVariant] = useState<TrgvcMotionVariant>('starting-soon');
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -80,6 +93,7 @@ export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
       text: textValue.trim() || trimmed,
       url: urlValue.trim(),
       color: colorValue,
+      motionVariant,
     });
     setName('');
     setTextValue('');
@@ -202,6 +216,26 @@ export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
                   className="h-8 w-12 rounded-md border border-white/[0.14] bg-transparent cursor-pointer"
                 />
                 <span className="font-mono text-xs text-[#A1A1AA]">{colorValue}</span>
+              </div>
+            )}
+
+            {selectedKind === 'motion' && (
+              <div>
+                <label htmlFor="source-motion-variant" className="block text-xs font-medium text-[#D4D4D8] mb-1.5">
+                  TRGVC Animated Theme
+                </label>
+                <select
+                  id="source-motion-variant"
+                  value={motionVariant}
+                  onChange={(e) => setMotionVariant(e.target.value as TrgvcMotionVariant)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.1] text-sm text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                >
+                  {TRGVC_SCENE_TEMPLATES.map((tpl) => (
+                    <option key={tpl.variant} value={tpl.variant}>
+                      {tpl.name} — {tpl.shortDesc}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           </div>

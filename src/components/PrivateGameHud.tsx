@@ -1,5 +1,6 @@
-import { EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { PrivateHudConfig } from '../types/studio';
+import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface PrivateGameHudProps {
@@ -15,6 +16,7 @@ interface PrivateGameHudProps {
   resolutionShort: string;
   codecLabel: string;
   isLive?: boolean;
+  viewerSnapshot?: LiveViewerSnapshot | null;
 }
 
 const CORNER_CLASSES: Record<PrivateHudConfig['corner'], string> = {
@@ -42,8 +44,16 @@ export function PrivateGameHud({
   resolutionShort,
   codecLabel,
   isLive = false,
+  viewerSnapshot = null,
 }: PrivateGameHudProps) {
   if (!config.enabled) return null;
+
+  const showViewersRow = isLive || Boolean(viewerSnapshot?.isLive);
+  const effectiveViewerCount = viewerSnapshot?.isLive
+    ? viewerSnapshot.viewerCount
+    : isLive
+      ? 0
+      : null;
 
   const stateLabel = isLive
     ? isRecording
@@ -73,6 +83,12 @@ export function PrivateGameHud({
       {config.compact ? (
         <div className="flex items-center gap-3 text-[11px] font-mono text-[#FAFAFA]">
           <span className={`font-semibold ${stateColor}`}>{stateLabel}</span>
+          {showViewersRow && (
+            <span className="inline-flex items-center gap-1 text-[#FB7185]">
+              <Eye className="w-3 h-3" aria-hidden="true" />
+              <span>{formatViewerCount(effectiveViewerCount)}</span>
+            </span>
+          )}
           {config.showTimer && <span>{formatTimecode(recordDurationSec)}</span>}
           {config.showFps && <span className="text-[#34D399]">{liveFps} FPS</span>}
           {config.showStorage && (
@@ -127,6 +143,26 @@ export function PrivateGameHud({
               </div>
             )}
           </div>
+
+          {/* Real-Time Live Viewer Count Row (shown while livestreaming or connected to live stream) */}
+          {showViewersRow && (
+            <div
+              data-testid="hud-live-viewers"
+              className="pt-1.5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#FB7185]">
+                <Eye className="w-3 h-3" aria-hidden="true" />
+                <span className="font-mono tabular-nums">
+                  {formatViewerCount(effectiveViewerCount)} watching
+                </span>
+              </span>
+              {viewerSnapshot && viewerSnapshot.peakViewers > 0 && (
+                <span className="font-mono text-[10px] text-[#A1A1AA] tabular-nums">
+                  Peak {formatViewerCount(viewerSnapshot.peakViewers)}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Bottom Storage & Profile Metadata Line */}
           {config.showStorage && (

@@ -1,4 +1,5 @@
 import { AudioChannel, Scene, SourceFilters, StudioPlugin, StudioSettings, StudioState } from '../types/studio';
+import { getCanonicalTrgvcScenes } from '../utils/trgvcScenes';
 
 export const STUDIO_WEBCAM_ASSET = '/src/assets/images/studio_webcam_demo_1797544900744.jpg';
 export const STUDIO_BACKDROP_ASSET = '/src/assets/images/studio_backdrop_slate_1797544901498.jpg';
@@ -211,60 +212,7 @@ export const DEFAULT_SCENES: Scene[] = [
       },
     ],
   },
-  {
-    id: 'scene-starting-soon',
-    name: 'Starting Soon',
-    sources: [
-      {
-        id: 'src-start-backdrop',
-        name: 'Studio Backdrop',
-        kind: 'image',
-        visible: true,
-        locked: true,
-        transform: {
-          x: 0,
-          y: 0,
-          width: 1920,
-          height: 1080,
-          opacity: 1,
-          cornerRadius: 0,
-          rotation: 0,
-        },
-        filters: {
-          ...DEFAULT_FILTERS,
-          brightness: 88,
-        },
-        settings: {
-          imageUrl: STUDIO_BACKDROP_ASSET,
-        },
-      },
-      {
-        id: 'src-start-title',
-        name: 'Title Slate',
-        kind: 'text',
-        visible: true,
-        locked: false,
-        transform: {
-          x: 360,
-          y: 400,
-          width: 1200,
-          height: 220,
-          opacity: 0.94,
-          cornerRadius: 18,
-          rotation: 0,
-        },
-        filters: { ...DEFAULT_FILTERS },
-        settings: {
-          text: 'Session Starting Shortly',
-          subtitle: 'Live walkthrough & Q&A · Recorded at 1080p 60fps',
-          fontSize: 64,
-          textColor: '#F8FAFC',
-          bgColor: '#0B0D11',
-          align: 'center',
-        },
-      },
-    ],
-  },
+  ...getCanonicalTrgvcScenes(),
 ];
 
 export const DEFAULT_AUDIO_CHANNELS: AudioChannel[] = [
@@ -754,14 +702,14 @@ export const DEFAULT_PLUGINS: StudioPlugin[] = [
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
-  activePresetId: 'custom',
-  resolution: '1920x1080',
+  activePresetId: 'preset-2k-master-av1',
+  resolution: '2560x1440',
   fps: 60,
-  videoBitrateKbps: 8000,
+  videoBitrateKbps: 24000,
   format: 'av1-webm',
-  storagePreset: 'ultra-efficiency',
+  storagePreset: 'archive-quality',
   rateControl: 'CQP',
-  cqLevel: 18,
+  cqLevel: 15,
   downscaleFilter: 'lanczos',
   hardwareEncoder: 'auto',
   vodAudioTrackExclusion: true,
@@ -775,6 +723,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   audioChannels: 'stereo',
   showSafeMargins: false,
   snapToGuides: true,
+  studioLayout: 'auto',
   autoDetectGame: true,
   activeGameName: 'Cyberpunk 2077',
   privateHud: {
@@ -843,6 +792,9 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
   {
     name: 'OBS Creator Kit',
     current_scene: 'OBS Coding Stream',
+    current_program_scene: 'OBS Coding Stream',
+    current_transition: 'Move',
+    transition_duration: 350,
     scene_order: [{ name: 'OBS Coding Stream' }, { name: 'OBS Intermission' }],
     sources: [
       {
@@ -858,11 +810,10 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
               bounds: { x: 1920, y: 1080 },
             },
             {
-              name: 'Facecam Capture',
+              name: 'Webcam Rig',
               visible: true,
               locked: false,
               pos: { x: 1440, y: 690 },
-              bounds: { x: 420, y: 315 },
             },
             {
               name: 'Stream Title Banner',
@@ -870,6 +821,13 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
               locked: false,
               pos: { x: 48, y: 44 },
               bounds: { x: 520, y: 84 },
+            },
+            {
+              name: 'Stream Alerts Browser',
+              visible: true,
+              locked: false,
+              pos: { x: 1360, y: 40 },
+              bounds: { x: 520, y: 120 },
             },
           ],
         },
@@ -897,14 +855,63 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
         },
       },
       {
+        name: 'Webcam Rig',
+        id: 'group',
+        settings: {
+          items: [
+            {
+              name: 'Facecam Capture',
+              visible: true,
+              locked: false,
+              pos: { x: 0, y: 0 },
+              bounds: { x: 420, y: 315 },
+            },
+          ],
+        },
+      },
+      {
         name: 'Main Monitor',
-        id: 'monitor_capture',
+        id: 'game_capture',
         settings: {},
       },
       {
         name: 'Facecam Capture',
         id: 'dshow_input',
         settings: {},
+        filters: [
+          {
+            name: 'Green Screen Chroma Key',
+            id: 'chroma_key_filter',
+            versioned_id: 'chroma_key_filter_v2',
+            enabled: true,
+            settings: {
+              key_color_type: 'green',
+              similarity: 420,
+            },
+          },
+          {
+            name: 'Camera Color Grade',
+            id: 'color_filter',
+            versioned_id: 'color_filter_v2',
+            enabled: true,
+            settings: {
+              brightness: 0.2,
+              contrast: 0.32,
+              saturation: 0.15,
+              opacity: 1,
+            },
+          },
+          {
+            name: 'Rounded Cam Frame',
+            id: 'streamfx-filter-sdf-effects',
+            enabled: true,
+            settings: {
+              corner_radius: 28,
+              border_width: 3,
+              border_color: 4282916321,
+            },
+          },
+        ],
       },
       {
         name: 'Stream Title Banner',
@@ -912,13 +919,36 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
         settings: {
           text: 'OBS Imported Overlay · Live Coding',
           color: 16777215,
+          font: { face: 'Outfit', size: 38 },
+          align: 'left',
         },
+      },
+      {
+        name: 'Stream Alerts Browser',
+        id: 'browser_source',
+        settings: {
+          url: 'https://obs.local/widgets/alerts',
+          width: 520,
+          height: 120,
+        },
+        filters: [
+          {
+            name: 'Frosted Backdrop Blur',
+            id: 'streamfx-filter-blur',
+            enabled: true,
+            settings: {
+              'Filter.Blur.Size': 4,
+            },
+          },
+        ],
       },
       {
         name: 'Intermission Matte',
         id: 'color_source_v3',
         settings: {
           color: 1513239,
+          width: 1920,
+          height: 1080,
         },
       },
       {
@@ -927,7 +957,30 @@ export const SAMPLE_OBS_SCENE_COLLECTION = JSON.stringify(
         settings: {
           text: 'Be Right Back — Coffee Break',
           color: 16777215,
+          align: 'center',
         },
+      },
+      {
+        name: 'Mic/Aux',
+        id: 'wasapi_input_capture',
+        volume: 0.75,
+        muted: false,
+        settings: {},
+        filters: [
+          {
+            name: 'RNNoise Suppression',
+            id: 'noise_suppress_filter',
+            versioned_id: 'noise_suppress_filter_v2',
+            enabled: true,
+            settings: { method: 'rnnoise' },
+          },
+          {
+            name: 'Broadcast Compressor',
+            id: 'compressor_filter',
+            enabled: true,
+            settings: { ratio: 4, threshold: -18 },
+          },
+        ],
       },
     ],
   },
