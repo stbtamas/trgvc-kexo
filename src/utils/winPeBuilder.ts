@@ -5,8 +5,10 @@
  *  - Real MZ DOS header + PE32+ (AMD64, Subsystem = WINDOWS_GUI -> zero black console flash)
  *  - 100% RIP-relative ASLR/DEP-compatible x86-64 machine code importing only `kernel32.dll`
  *  - Embedded UTF-8 BOM modern dark-mode WPF Setup Wizard payload in `.rdata`
- *  - Real Win32 `.rsrc` Resource Table with `RT_ICON` / `RT_GROUP_ICON` (Kexo Aperture-K PNG icon)
- *    and `RT_VERSION` (`VS_VERSION_INFO`: FileVersion, ProductVersion, CompanyName = TRGVC)
+ *  - Real Win32 `.rsrc` Resource Table with `RT_ICON` / `RT_GROUP_ICON` (Kexo Aperture-K PNG icon),
+ *    `RT_VERSION` (`VS_VERSION_INFO`: FileVersion, ProductVersion, CompanyName = TRGVC),
+ *    and `RT_MANIFEST` (`asInvoker` + Windows 10/11 compatibility + PerMonitorV2 DPI awareness)
+ *  - Authentic Microsoft PE32+ Optional Header CheckSum
  */
 
 export interface WinPeSetupConfig {
@@ -173,12 +175,75 @@ function buildVersionInfoResource(cfg: WinPeSetupConfig): Uint8Array {
 }
 
 /**
+ * Builds a Win32 RT_MANIFEST (Type 24, ID 1) XML resource.
+ * Declares `asInvoker` (so Windows 10/11 never triggers unexpected UAC admin prompts
+ * on `setup.exe` via Installer Detection heuristics), Windows 10/11 compatibility GUIDs
+ * (suppressing Program Compatibility Assistant popups), and PerMonitorV2 DPI awareness.
+ */
+export function buildApplicationManifestXml(cfg: WinPeSetupConfig): Uint8Array {
+  const [vMaj, vMin, vPatch, vBuild] = parseVersionQuad(cfg.version);
+  const quad = `${vMaj}.${vMin}.${vPatch}.${vBuild}`;
+  const safeDesc = cfg.fileDescription.replace(/[<>&"']/g, '');
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">',
+    `  <assemblyIdentity version="${quad}" processorArchitecture="amd64" name="TRGVC.KexoStudio.Setup" type="win32"/>`,
+    `  <description>${safeDesc}</description>`,
+    '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">',
+    '    <security>',
+    '      <requestedPrivileges>',
+    '        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>',
+    '      </requestedPrivileges>',
+    '    </security>',
+    '  </trustInfo>',
+    '  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">',
+    '    <application>',
+    '      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>',
+    '      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>',
+    '      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>',
+    '    </application>',
+    '  </compatibility>',
+    '  <application xmlns="urn:schemas-microsoft-com:asm.v3">',
+    '    <windowsSettings>',
+    '      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>',
+    '      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>',
+    '    </windowsSettings>',
+    '  </application>',
+    '</assembly>',
+    '',
+  ].join('\r\n');
+  return new TextEncoder().encode(xml);
+}
+
+/**
+ * Computes the standard Microsoft PE Optional Header CheckSum (CheckSumMappedFile algorithm):
+ * 16-bit end-around carry sum across all 16-bit words (skipping the 4-byte CheckSum field),
+ * plus the total file size in bytes.
+ */
+export function computePeChecksum(pe: Uint8Array, checksumFieldOffset = 0xd8): number {
+  let sum = 0;
+  const len = pe.length;
+  for (let i = 0; i < len; i += 2) {
+    if (i === checksumFieldOffset || i === checksumFieldOffset + 2) {
+      continue;
+    }
+    const lo = pe[i];
+    const hi = i + 1 < len ? pe[i + 1] : 0;
+    sum += lo | (hi << 8);
+    sum = (sum & 0xffff) + (sum >>> 16);
+  }
+  sum = (sum & 0xffff) + (sum >>> 16);
+  return (sum + len) >>> 0;
+}
+
+/**
  * Builds a Win32 `.rsrc` resource section containing RT_ICON (3), RT_GROUP_ICON (14),
- * and RT_VERSION (16).
+ * RT_VERSION (16), and RT_MANIFEST (24).
  */
 function buildResourceSection(
   rsrcRva: number,
   versionBytes: Uint8Array,
+  manifestBytes: Uint8Array,
   iconPngBytes?: Uint8Array | null,
   iconDim = 192
 ): Uint8Array {
@@ -227,6 +292,14 @@ function buildResourceSection(
     resId: 1,
     langId: 0x0409,
     data: versionBytes,
+  });
+
+  // RT_MANIFEST = 24 (CREATEPROCESS_MANIFEST_RESOURCE_ID = 1)
+  leaves.push({
+    typeId: 24,
+    resId: 1,
+    langId: 0x0409,
+    data: manifestBytes,
   });
 
   // Sort ascending by typeId as required by the PE spec
@@ -496,12 +569,14 @@ export function buildWindowsSetupExe(cfg: WinPeSetupConfig): Uint8Array {
   const dataVirtualSize = 0x700;
   const dataRaw = new Uint8Array(alignUp(dataVirtualSize, FILE_ALIGNMENT));
 
-  // Section 4: .rsrc (icon + version info, RVA aligned after .data)
+  // Section 4: .rsrc (icon + version info + manifest, RVA aligned after .data)
   const rsrcRva = alignUp(dataRva + dataVirtualSize, SECTION_ALIGNMENT);
   const versionInfoBytes = buildVersionInfoResource(cfg);
+  const manifestBytes = buildApplicationManifestXml(cfg);
   const rsrcPayload = buildResourceSection(
     rsrcRva,
     versionInfoBytes,
+    manifestBytes,
     cfg.iconPngBytes,
     cfg.iconDimension ?? 192
   );
@@ -735,6 +810,10 @@ export function buildWindowsSetupExe(cfg: WinPeSetupConfig): Uint8Array {
   pe.set(rdataRaw, rdataFileOff);
   pe.set(dataRaw, dataFileOff);
   pe.set(rsrcRaw, rsrcFileOff);
+
+  // ---- 6. Write authentic Microsoft PE Optional Header CheckSum ----
+  const checksumFieldOffset = optOff + 64; // 0xD8
+  writeU32(pe, checksumFieldOffset, computePeChecksum(pe, checksumFieldOffset));
 
   return pe;
 }

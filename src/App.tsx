@@ -22,6 +22,7 @@ import { MobileRemoteDeckView } from './components/MobileRemoteDeckView';
 import { ObsImportCommitPayload } from './components/ObsImportPanel';
 import { PluginsView } from './components/PluginsView';
 import { PresetsView } from './components/PresetsView';
+import { PromoLandingPage } from './components/PromoLandingPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RecordingsView } from './components/RecordingsView';
 import { RemoteDeckModal } from './components/RemoteDeckModal';
@@ -34,6 +35,7 @@ import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
 import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useFloatingHud } from './hooks/useFloatingHud';
+import { useNativeDesktopBridge } from './hooks/useNativeDesktopBridge';
 import { useWindowsCompanion } from './hooks/useWindowsCompanion';
 import {
   auth,
@@ -315,6 +317,22 @@ export default function App() {
   const [guestRoomId, setGuestRoomId] = useState<string>(() => generateGuestRoomId());
   const [guestConnected, setGuestConnected] = useState(false);
   const [guestLabel, setGuestLabel] = useState('Duo Teammate');
+
+  // Show Promo Landing Page on clean root `/`; go directly into Studio on ?studio=1, ?companion=1, or native Electron shell
+  const [showPromo, setShowPromo] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (window.kexoDesktop?.isNativeDesktop) return false;
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.get('studio') === '1' ||
+      params.get('companion') === '1' ||
+      params.get('remote') === '1' ||
+      params.get('guest') === '1'
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   const {
     snapshot: viewerSnapshot,
@@ -2409,6 +2427,21 @@ export default function App() {
     onNotice: flashStatus,
   });
 
+  useNativeDesktopBridge({
+    syncState: {
+      isRecording,
+      isPaused,
+      isLive,
+      recordDurationSec,
+      liveFps: studioLiveFps,
+      gameName: state.settings.activeGameName,
+      hudEnabled: state.settings.privateHud.enabled,
+      hudCorner: state.settings.privateHud.corner,
+      privacyShieldActive,
+    },
+    onHotkeyAction: handleCompanionHotkey,
+  });
+
   const { isFloatingHudOpen, toggleFloatingHud } = useFloatingHud({
     isRecording,
     isPaused,
@@ -2661,6 +2694,32 @@ export default function App() {
     );
   }
 
+  if (showPromo) {
+    return (
+      <>
+        <PromoLandingPage
+          onLaunchStudio={() => {
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', '/?studio=1');
+            }
+            setShowPromo(false);
+          }}
+          onOpenInstallerModal={() => setInstallerOpen(true)}
+        />
+        <DesktopInstallerModal
+          open={installerOpen}
+          onClose={() => setInstallerOpen(false)}
+          defaultVerticalMonitor={
+            typeof window !== 'undefined'
+              ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'
+              : true
+          }
+          onNotice={flashStatus}
+        />
+      </>
+    );
+  }
+
   return (
     <div
       className="h-screen w-full flex flex-col bg-[#09090B] text-[#FAFAFA] overflow-hidden"
@@ -2685,6 +2744,12 @@ export default function App() {
         onToggleRecord={handleToggleRecord}
         onOpenInstaller={() => setInstallerOpen(true)}
         onOpenUpdater={() => setUpdaterOpen(true)}
+        onGoHome={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/');
+          }
+          setShowPromo(true);
+        }}
       />
 
       {updater.showUpdateBanner && !isRecording && !isLive && (

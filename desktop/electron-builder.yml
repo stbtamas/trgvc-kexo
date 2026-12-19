@@ -1,0 +1,79 @@
+appId: club.trgvc.kexo
+productName: Kexo Studio
+copyright: Copyright (c) TRGVC
+asar: true
+compression: maximum
+
+directories:
+  output: release
+  buildResources: ../public
+
+files:
+  - main.cjs
+  - preload.cjs
+  - hud.html
+  - package.json
+  - from: ../dist
+    to: web
+    filter:
+      - "**/*"
+  - from: ../public
+    to: icons
+    filter:
+      - "pwa-512x512.png"
+      - "pwa-192x192.png"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: ../public/pwa-512x512.png
+  artifactName: Kexo-Studio-Setup-${version}.exe
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Kexo Studio
+  deleteAppDataOnUninstall: false
+
+mac:
+  category: public.app-category.video
+  icon: ../public/pwa-512x512.png
+  target:
+    - target: dmg
+      arch:
+        - universal
+    - target: zip
+      arch:
+        - universal
+  artifactName: Kexo-Studio-${version}-macOS-${arch}.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  extendInfo:
+    NSCameraUsageDescription: Kexo Studio uses your camera for facecam and dual-cam overlays.
+    NSMicrophoneUsageDescription: Kexo Studio uses your microphone for voice recording and live streaming.
+    NSScreenCaptureUsageDescription: Kexo Studio captures your display or game window for recording and streaming.
+
+linux:
+  category: AudioVideo
+  icon: ../public/pwa-512x512.png
+  maintainer: TRGVC <support@trgvc.club>
+  desktop:
+    entry:
+      Name: Kexo Studio
+      Comment: Native 2K/8K Gameplay Recorder & Live Broadcast Studio
+      Categories: AudioVideo;Recorder;Video;
+      StartupWMClass: Kexo Studio
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  artifactName: Kexo-Studio-${version}-Linux-${arch}.${ext}

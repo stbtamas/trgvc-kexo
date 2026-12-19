@@ -1,6 +1,5 @@
 import { Circle, Download, Eye, RefreshCw, Square } from 'lucide-react';
 import { AppTab } from '../types/studio';
-import { KEXO_SETUP_EXE_FILENAME } from '../utils/desktopInstaller';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { formatTimecode } from '../utils/studioLogic';
 import { KexoLogoMark, KexoNavIcon } from './KexoIcons';
@@ -22,6 +21,7 @@ interface TopBarProps {
   onToggleRecord: () => void;
   onOpenInstaller: () => void;
   onOpenUpdater: () => void;
+  onGoHome?: () => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -51,6 +51,7 @@ export function TopBar({
   onToggleRecord,
   onOpenInstaller,
   onOpenUpdater,
+  onGoHome,
 }: TopBarProps) {
   const showLiveViewers = isLive || Boolean(viewerSnapshot?.isLive);
   const viewerDisplay = viewerSnapshot?.isLive
@@ -62,8 +63,9 @@ export function TopBar({
       {/* Zone 1: Unique Kexo Aperture-K Emblem + Crisp Wordmark */}
       <button
         type="button"
-        onClick={() => onSelectTab('studio')}
+        onClick={() => (onGoHome ? onGoHome() : onSelectTab('studio'))}
         data-testid="kexo-brand-logo"
+        title={onGoHome ? 'Return to Kexo Studio overview' : 'Kexo Studio'}
         className="inline-flex items-center gap-1.5 lg:gap-2 text-[17px] lg:text-[18px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
         style={{ fontFamily: 'var(--font-display)' }}
       >
@@ -171,11 +173,11 @@ export function TopBar({
           type="button"
           onClick={onOpenInstaller}
           data-testid="open-installer-btn"
-          title={`Download ${KEXO_SETUP_EXE_FILENAME}`}
+          title="Download Native Desktop App — Windows setup.exe, macOS & Linux"
           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#E4E4E7] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5 text-[#34D399] shrink-0" aria-hidden="true" />
-          <span className="hidden xl:inline">Install PC</span>
+          <span className="hidden xl:inline">Desktop App</span>
         </button>
 
         <button

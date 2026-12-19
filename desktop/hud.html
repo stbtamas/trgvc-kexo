@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kexo In-Game HUD</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .hud {
+        width: 100%;
+        height: 100%;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: rgba(9, 9, 11, 0.9);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #a1a1aa;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #71717a;
+      }
+      .rec .status {
+        color: #fda4af;
+      }
+      .rec .dot {
+        background: #e11d48;
+      }
+      .paused .status {
+        color: #fde68a;
+      }
+      .paused .dot {
+        background: #f59e0b;
+      }
+      .timer {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fafafa;
+      }
+      .meta {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        color: #a1a1aa;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="hud" class="hud">
+      <div class="row">
+        <span class="status"><span class="dot"></span><span id="label">READY · F9</span></span>
+        <span id="timer" class="timer">00:00:00</span>
+      </div>
+      <div id="meta" class="meta">60 FPS · Kexo Native HUD</div>
+    </div>
+    <script>
+      function fmt(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const h = String(Math.floor(s / 3600)).padStart(2, '0');
+        const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        const r = String(s % 60).padStart(2, '0');
+        return h + ':' + m + ':' + r;
+      }
+      if (window.kexoDesktop && window.kexoDesktop.onHudState) {
+        window.kexoDesktop.onHudState((st) => {
+          const el = document.getElementById('hud');
+          const label = document.getElementById('label');
+          const timer = document.getElementById('timer');
+          const meta = document.getElementById('meta');
+          el.className = 'hud';
+          if (st.isRecording && st.isPaused) {
+            el.classList.add('paused');
+            label.textContent = 'PAUSED';
+          } else if (st.isRecording) {
+            el.classList.add('rec');
+            label.textContent = 'RECORDING';
+          } else if (st.isLive) {
+            el.classList.add('rec');
+            label.textContent = 'ON AIR';
+          } else {
+            label.textContent = 'READY · F9';
+          }
+          timer.textContent = fmt(st.recordDurationSec);
+          meta.textContent =
+            (st.liveFps || 60) + ' FPS · ' + (st.gameName || 'Kexo Native HUD');
+        });
+      }
+    </script>
+  </body>
+</html>

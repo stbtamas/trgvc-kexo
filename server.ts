@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,8 +7,10 @@ import { createServer as createViteServer } from 'vite';
 import { type AppUpdateManifest, buildServerUpdateManifest, KEXO_RELEASE_HIGHLIGHTS } from './src/utils/appUpdater.ts';
 import {
   buildWindowsCompanionScript,
+  generateUnixDesktopInstaller,
   generateWindowsSetupExe,
   KEXO_APP_VERSION,
+  KEXO_DIRECT_SETUP_FILENAME,
   KEXO_SETUP_EXE_FILENAME,
   sanitizeInstallerAppUrl,
 } from './src/utils/desktopInstaller.ts';
@@ -372,12 +375,13 @@ async function startServer() {
     res.json(payload);
   });
 
-  // Direct single-file Windows x64 GUI PE32+ Setup Executable download
-  const serveWindowsSetupExe: express.RequestHandler = (req, res) => {
+  // Helper to build a verified single-file Windows x64 GUI PE32+ setup executable
+  const buildSetupExeFromRequest = (req: express.Request, forceFilename?: string) => {
     const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
     const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : req.protocol;
-    const host = req.get('host') || `localhost:${PORT}`;
-    const defaultOrigin = `${proto}://${host}`;
+    const rawHost = String(req.get('host') || `localhost:${PORT}`).trim();
+    const safeHost = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(rawHost) ? rawHost : `localhost:${PORT}`;
+    const defaultOrigin = `${proto}://${safeHost}`;
     const rawUrl = typeof req.query.url === 'string' && req.query.url.trim() ? req.query.url : defaultOrigin;
 
     const parseFlag = (val: unknown, fallback: boolean): boolean => {
@@ -386,7 +390,7 @@ async function startServer() {
       return fallback;
     };
 
-    const artifact = generateWindowsSetupExe({
+    return generateWindowsSetupExe({
       appUrl: sanitizeInstallerAppUrl(rawUrl),
       verticalMonitorDefault: parseFlag(req.query.vertical, true),
       createDesktopShortcut: parseFlag(req.query.desktop, true),
@@ -394,16 +398,55 @@ async function startServer() {
       autoLaunchAfterInstall: parseFlag(req.query.launch, true),
       version: KEXO_APP_VERSION,
       iconPngBytes: loadKexoIconPng(),
+      outputFilename: forceFilename,
     });
+  };
+
+  // Direct single-file Windows x64 GUI PE32+ Setup Executable download
+  const makeSetupExeHandler = (downloadFilename: string): express.RequestHandler => (req, res) => {
+    const artifact = buildSetupExeFromRequest(req, downloadFilename);
+    const sha256 = crypto.createHash('sha256').update(artifact.bytes).digest('hex');
 
     res.setHeader('Content-Type', artifact.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${KEXO_SETUP_EXE_FILENAME}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${artifact.filename}"`);
     res.setHeader('Content-Length', String(artifact.bytes.length));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Kexo-Version', artifact.version);
+    res.setHeader('X-Kexo-SHA256', sha256);
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).send(Buffer.from(artifact.bytes));
   };
+
+  const serveDirectSetupExe = makeSetupExeHandler(KEXO_DIRECT_SETUP_FILENAME);
+  const serveVersionedSetupExe = makeSetupExeHandler(KEXO_SETUP_EXE_FILENAME);
+
+  // Live verified metadata + SHA-256 checksum for the ready-to-download 1-file setup.exe
+  app.get('/api/download/setup-info', (req, res) => {
+    const artifact = buildSetupExeFromRequest(req, KEXO_DIRECT_SETUP_FILENAME);
+    const sha256 = crypto.createHash('sha256').update(artifact.bytes).digest('hex');
+    const checksumVal =
+      (artifact.bytes[0xd8] |
+        (artifact.bytes[0xd9] << 8) |
+        (artifact.bytes[0xda] << 16) |
+        (artifact.bytes[0xdb] << 24)) >>>
+      0;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      filename: KEXO_DIRECT_SETUP_FILENAME,
+      versionedFilename: KEXO_SETUP_EXE_FILENAME,
+      version: artifact.version,
+      sizeBytes: artifact.sizeBytes,
+      sha256,
+      peChecksum: `0x${checksumVal.toString(16).toUpperCase().padStart(8, '0')}`,
+      architecture: 'x64 (AMD64 PE32+)',
+      subsystem: 'Windows GUI (Zero Console)',
+      manifestLevel: 'asInvoker (No Admin UAC)',
+      directPath: '/setup.exe',
+      apiPath: '/api/download/setup.exe',
+    });
+  });
 
   // Built-in In-App Auto-Updater Release Feed (supports optional live GitHub Releases)
   app.get('/api/updates/latest', async (req, res) => {
@@ -434,10 +477,34 @@ async function startServer() {
     res.status(200).send(script);
   });
 
-  app.get(`/api/download/${KEXO_SETUP_EXE_FILENAME}`, serveWindowsSetupExe);
-  app.get('/api/download/KexoSetup-v:ver.exe', serveWindowsSetupExe);
-  app.get('/api/download/KexoSetup.exe', serveWindowsSetupExe);
-  app.get('/api/download/setup.exe', serveWindowsSetupExe);
+  // Direct root /setup.exe + API routes for 1-file Windows, macOS & Linux desktop installers
+  app.get('/setup.exe', serveDirectSetupExe);
+  app.get('/api/download/setup.exe', serveDirectSetupExe);
+  app.get(`/api/download/${KEXO_SETUP_EXE_FILENAME}`, serveVersionedSetupExe);
+  app.get('/api/download/KexoSetup-v:ver.exe', serveVersionedSetupExe);
+  app.get('/api/download/KexoSetup.exe', serveVersionedSetupExe);
+
+  const makeUnixInstallerHandler = (platform: 'macos' | 'linux'): express.RequestHandler => (req, res) => {
+    const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+    const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : req.protocol;
+    const rawHost = String(req.get('host') || `localhost:${PORT}`).trim();
+    const safeHost = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(rawHost) ? rawHost : `localhost:${PORT}`;
+    const defaultOrigin = `${proto}://${safeHost}`;
+    const rawUrl = typeof req.query.url === 'string' && req.query.url.trim() ? req.query.url : defaultOrigin;
+    const artifact = generateUnixDesktopInstaller(platform, sanitizeInstallerAppUrl(rawUrl));
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${artifact.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Kexo-Version', KEXO_APP_VERSION);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(artifact.content);
+  };
+
+  app.get('/api/download/macos', makeUnixInstallerHandler('macos'));
+  app.get('/KexoSetup-macOS.command', makeUnixInstallerHandler('macos'));
+  app.get('/api/download/linux', makeUnixInstallerHandler('linux'));
+  app.get('/KexoSetup-Linux.sh', makeUnixInstallerHandler('linux'));
 
   if (!IS_PROD) {
     // HMR is disabled behind the Cloud Run preview proxy; serve a zero-WebSocket

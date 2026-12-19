@@ -2,6 +2,7 @@ import { buildWindowsSetupExe } from './winPeBuilder';
 
 export const KEXO_APP_VERSION = '2.6.0';
 export const KEXO_SETUP_EXE_FILENAME = `KexoSetup-v${KEXO_APP_VERSION}.exe`;
+export const KEXO_DIRECT_SETUP_FILENAME = 'setup.exe';
 
 export interface WindowsInstallerOptions {
   appUrl: string;
@@ -679,10 +680,13 @@ export function generateWindowsSetupExe(
   options: WindowsInstallerOptions & {
     version?: string;
     iconPngBytes?: Uint8Array | null;
+    outputFilename?: string;
   }
 ): BinaryInstallerArtifact {
   const version = (options.version || KEXO_APP_VERSION).replace(/[^0-9A-Za-z._-]/g, '') || KEXO_APP_VERSION;
-  const filename = `KexoSetup-v${version}.exe`;
+  const requestedName = (options.outputFilename || '').replace(/[^0-9A-Za-z._-]/g, '');
+  const filename =
+    requestedName && /\.exe$/i.test(requestedName) ? requestedName : `KexoSetup-v${version}.exe`;
   const iconPngBase64 = options.iconPngBytes ? bytesToBase64(options.iconPngBytes) : '';
   const scriptPayloadUtf8 = buildModernWpfSetupScript({
     ...options,

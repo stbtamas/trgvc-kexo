@@ -10,9 +10,11 @@ import {
   generateWindowsGuiInstaller,
   generateWindowsSetupExe,
   KEXO_APP_VERSION,
+  KEXO_DIRECT_SETUP_FILENAME,
   KEXO_SETUP_EXE_FILENAME,
   sanitizeInstallerAppUrl,
 } from './desktopInstaller';
+import { computePeChecksum } from './winPeBuilder';
 
 function readU16(buf: Uint8Array, off: number): number {
   return buf[off] | (buf[off + 1] << 8);
@@ -125,14 +127,15 @@ test('generateWindowsSetupExe emits a genuine 64-bit Windows GUI PE32+ executabl
   assert.ok(rdataText.includes('WindowStyle="None"'));
   assert.ok(rdataText.includes('https://kexo.trgvc.club'));
 
-  // 6. Verify .rsrc contains RT_ICON (3), RT_GROUP_ICON (14), RT_VERSION (16) and VS_FIXEDFILEINFO signature
+  // 6. Verify .rsrc contains RT_ICON (3), RT_GROUP_ICON (14), RT_VERSION (16), RT_MANIFEST (24) and VS_FIXEDFILEINFO
   const rsrcPtr = readU32(pe, secBase + 3 * 40 + 20);
   const rsrcSize = readU32(pe, secBase + 3 * 40 + 16);
   const rsrcBuf = pe.subarray(rsrcPtr, rsrcPtr + rsrcSize);
-  assert.equal(readU16(rsrcBuf, 14), 3); // 3 resource types: 3, 14, 16
+  assert.equal(readU16(rsrcBuf, 14), 4); // 4 resource types: 3, 14, 16, 24
   assert.equal(readU32(rsrcBuf, 16), 3); // RT_ICON
   assert.equal(readU32(rsrcBuf, 24), 14); // RT_GROUP_ICON
   assert.equal(readU32(rsrcBuf, 32), 16); // RT_VERSION
+  assert.equal(readU32(rsrcBuf, 40), 24); // RT_MANIFEST
 
   // Check PNG signature (89 50 4E 47) & VS_FIXEDFILEINFO (BD 04 EF FE) exist inside .rsrc
   let foundPng = false;
@@ -158,11 +161,36 @@ test('generateWindowsSetupExe emits a genuine 64-bit Windows GUI PE32+ executabl
   assert.ok(foundPng, 'Expected embedded Kexo PNG icon inside .rsrc');
   assert.ok(foundVsFixed, 'Expected VS_FIXEDFILEINFO signature inside .rsrc');
 
+  // Check RT_MANIFEST contains asInvoker & Windows 10/11 supportedOS GUID
+  const rsrcUtf8 = new TextDecoder('utf-8', { fatal: false }).decode(rsrcBuf);
+  assert.ok(rsrcUtf8.includes('level="asInvoker"'));
+  assert.ok(rsrcUtf8.includes('{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}'));
+  assert.ok(rsrcUtf8.includes('PerMonitorV2'));
+
+  // Check authentic Microsoft PE CheckSum in Optional Header (optOff + 64 = 0xD8)
+  const storedChecksum = readU32(pe, optOff + 64);
+  assert.ok(storedChecksum > 0);
+  assert.equal(storedChecksum, computePeChecksum(pe, optOff + 64));
+
   // Check UTF-16LE ProductName & OriginalFilename inside .rsrc
   const utf16Text = Buffer.from(rsrcBuf).toString('utf16le');
   assert.ok(utf16Text.includes('Kexo Studio'));
   assert.ok(utf16Text.includes(KEXO_SETUP_EXE_FILENAME));
   assert.ok(utf16Text.includes('TRGVC'));
+
+  // Check direct 1-file setup.exe filename override
+  const directExe = generateWindowsSetupExe({
+    appUrl: 'https://kexo.trgvc.club',
+    verticalMonitorDefault: false,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    autoLaunchAfterInstall: true,
+    iconPngBytes: iconBytes,
+    outputFilename: KEXO_DIRECT_SETUP_FILENAME,
+  });
+  assert.equal(directExe.filename, 'setup.exe');
+  assert.equal(directExe.bytes[0], 0x4d);
+  assert.equal(directExe.bytes[1], 0x5a);
 });
 
 test('buildModernWpfSetupScript embeds self-cleanup, Kexo icon writer, Companion script, and sanitized URL', () => {
