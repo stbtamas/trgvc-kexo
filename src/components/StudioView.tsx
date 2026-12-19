@@ -7,6 +7,7 @@ import {
   Bookmark,
   Camera,
   CameraOff,
+  Check,
   ChevronDown,
   Clapperboard,
   Columns2,
@@ -90,6 +91,7 @@ import {
 } from '../utils/liveChat';
 import { LiveViewerSnapshot, ViewerPlatform } from '../utils/liveViewers';
 import { StreamDestinationConfig } from '../utils/livestreamEngine';
+import { StudioStageMenuId, toggleMenuSelection } from '../utils/menuConfig';
 import { snapTransform } from '../utils/studioLogic';
 import { sceneHasMotionLayer, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 import { AddSourceModal } from './AddSourceModal';
@@ -359,7 +361,7 @@ export function StudioView({
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
-  const [gameToolsOpen, setGameToolsOpen] = useState(false);
+  const [openStageMenu, setOpenStageMenu] = useState<StudioStageMenuId | null>(null);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [editingGame, setEditingGame] = useState(false);
@@ -367,21 +369,21 @@ export function StudioView({
   const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
   const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'fx' | 'chat'>('controls');
   const [fxSubTab, setFxSubTab] = useState<'sfx' | 'widgets'>('sfx');
-  const gameToolsRef = useRef<HTMLDivElement | null>(null);
+  const stageMenuBarRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   }));
 
   useEffect(() => {
-    if (!gameToolsOpen) return;
+    if (!openStageMenu) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (gameToolsRef.current && !gameToolsRef.current.contains(e.target as Node)) {
-        setGameToolsOpen(false);
+      if (stageMenuBarRef.current && !stageMenuBarRef.current.contains(e.target as Node)) {
+        setOpenStageMenu(null);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setGameToolsOpen(false);
+      if (e.key === 'Escape') setOpenStageMenu(null);
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKey);
@@ -389,7 +391,7 @@ export function StudioView({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [gameToolsOpen]);
+  }, [openStageMenu]);
 
   useEffect(() => {
     const onResize = () => {
@@ -1051,147 +1053,137 @@ export function StudioView({
         <span className="font-mono hidden sm:inline">{formatSpec.codecLabel}</span>
       </div>
 
-      <div className="flex items-center justify-end gap-1.5 min-w-0 max-w-full">
+      <div
+        ref={stageMenuBarRef}
+        className="flex items-center justify-end gap-1.5 min-w-0 max-w-full"
+      >
         {statusMessage && (
-          <span className="text-xs text-[#E4E4E7] truncate max-w-[160px] hidden xl:inline" role="status">
+          <span
+            className="text-xs text-[#E4E4E7] truncate max-w-[180px] hidden xl:inline mr-1"
+            role="status"
+          >
             {statusMessage}
           </span>
         )}
 
-        {/* Consolidated Single-Row Game Tools Dropdown */}
-        <div ref={gameToolsRef} className="relative">
+        {/* Menu 1: Capture (Sources, 100GB+ Storage, Automation & Safety) */}
+        <div className="relative">
           <button
             type="button"
-            onClick={() => setGameToolsOpen((o) => !o)}
-            aria-expanded={gameToolsOpen}
-            data-testid="game-tools-menu-btn"
+            onClick={() => setOpenStageMenu((cur) => toggleMenuSelection(cur, 'capture'))}
+            aria-expanded={openStageMenu === 'capture'}
+            aria-haspopup="menu"
+            data-testid="studio-menu-capture"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
               privacyShieldActive
-                ? 'bg-[#E11D48]/20 text-[#FDA4AF] border-[#E11D48]/45'
-                : diskTargetInfo.mode === 'direct-disk' || companionConnected || isFloatingHudOpen
-                  ? 'bg-emerald-500/12 text-emerald-200 border-emerald-500/35'
+                ? 'bg-[#E11D48]/15 text-[#FDA4AF] border-[#E11D48]/40'
+                : openStageMenu === 'capture'
+                  ? 'bg-white/[0.12] text-[#FAFAFA] border-white/[0.18]'
                   : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
             }`}
           >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Game Tools</span>
-            {(diskTargetInfo.mode === 'direct-disk' ||
-              companionConnected ||
-              privacyShieldActive ||
-              state.settings.autoRecordOnGameLaunch) && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  privacyShieldActive ? 'bg-[#FB7185]' : 'bg-[#34D399]'
-                }`}
-              />
-            )}
-            <ChevronDown className={`w-3 h-3 transition-transform ${gameToolsOpen ? 'rotate-180' : ''}`} />
+            <span>Capture</span>
+            <ChevronDown
+              className={`w-3 h-3 transition-transform duration-150 ${
+                openStageMenu === 'capture' ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
           </button>
 
-          {gameToolsOpen && (
+          {openStageMenu === 'capture' && (
             <div
-              data-testid="game-tools-popover"
-              className="absolute right-0 mt-1.5 w-72 rounded-xl bg-[#111116] border border-white/[0.12] shadow-2xl p-2 space-y-1 z-40"
+              role="menu"
+              data-testid="studio-menu-capture-panel"
+              className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
             >
-              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
-                Storage &amp; Performance
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Inputs &amp; Storage
               </div>
 
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   onPickDiskDirectory();
-                  setGameToolsOpen(false);
+                  setOpenStageMenu(null);
                 }}
                 data-testid="pick-disk-folder-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <HardDrive className="w-3.5 h-3.5 text-[#34D399]" />
+                  <HardDrive className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
                   <span>100GB+ Disk Folder</span>
                 </span>
-                <span className="font-mono text-[10px] text-[#34D399] truncate max-w-[96px]">
+                <span className="font-mono text-[10px] text-[#34D399] truncate max-w-[90px]">
                   {diskTargetInfo.mode === 'direct-disk' ? 'SSD Direct' : 'OPFS Auto'}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setLowOverheadPreview((prev) => {
-                    const next = !prev;
-                    onStatusNotice(
-                      next
-                        ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
-                        : '60fps Preview ON — silky-smooth live preview'
-                    );
-                    return next;
-                  });
-                }}
-                data-testid="eco-preview-btn"
+                role="menuitem"
+                onClick={onToggleDualCanvasVertical}
+                data-testid="toggle-dual-canvas-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <Zap className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Preview Performance</span>
+                  <RectangleVertical className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  <span>Dual-Canvas (16:9 + 9:16)</span>
                 </span>
-                <span className="font-mono text-[10px] text-[#A1A1AA]">
-                  {lowOverheadPreview ? 'Eco Mode' : '60fps'}
+                <span
+                  className={`font-mono text-[10px] ${
+                    state.settings.dualCanvasVerticalEnabled ? 'text-[#34D399]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {state.settings.dualCanvasVerticalEnabled ? 'ON' : 'OFF'}
                 </span>
               </button>
 
-              <div className="my-1 border-t border-white/[0.07]" />
-              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
-                In-Game HUD &amp; Automation
+              {onToggleSecondaryCamera && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onToggleSecondaryCamera();
+                    setOpenStageMenu(null);
+                  }}
+                  data-testid="toggle-secondary-cam-menu-btn"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Camera className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                    <span>2nd / Hand Camera</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      secondaryCameraLive ? 'text-[#34D399]' : 'text-[#71717A]'
+                    }`}
+                  >
+                    {secondaryCameraLive ? 'Live' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              <div className="my-1.5 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Automation &amp; Safety
               </div>
 
               <button
                 type="button"
-                onClick={() => {
-                  if (companionConnected) {
-                    onStatusNotice(
-                      'Windows Companion active — Auto Game Detect, In-Game HUD & Global F9/F10 Hotkeys running.'
-                    );
-                  } else {
-                    onConnectCompanion();
-                  }
-                }}
-                onDoubleClick={onOpenInstaller}
-                data-testid="companion-status-btn"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
-              >
-                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <Radio
-                    className={`w-3.5 h-3.5 ${
-                      companionConnected ? 'text-emerald-400 animate-pulse' : 'text-[#A1A1AA]'
-                    }`}
-                  />
-                  <span>Windows Companion</span>
-                </span>
-                <span
-                  className={`font-mono text-[10px] ${
-                    companionConnected ? 'text-emerald-400' : 'text-[#71717A]'
-                  }`}
-                >
-                  {companionConnected ? 'Connected' : 'Connect'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleAutoRecordOnGame();
-                }}
+                role="menuitem"
+                onClick={onToggleAutoRecordOnGame}
                 data-testid="toggle-autorecord-game-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#FB7185]" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
                   <span>Auto-Record on Game Launch</span>
                 </span>
                 <span
                   className={`font-mono text-[10px] ${
-                    state.settings.autoRecordOnGameLaunch ? 'text-emerald-400' : 'text-[#71717A]'
+                    state.settings.autoRecordOnGameLaunch ? 'text-[#34D399]' : 'text-[#71717A]'
                   }`}
                 >
                   {state.settings.autoRecordOnGameLaunch ? 'ON' : 'OFF'}
@@ -1200,36 +1192,18 @@ export function StudioView({
 
               <button
                 type="button"
-                onClick={onToggleDualCanvasVertical}
-                data-testid="toggle-dual-canvas-btn"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
-              >
-                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <RectangleVertical className="w-3.5 h-3.5 text-[#38BDF8]" />
-                  <span>Dual-Canvas (16:9 + 9:16)</span>
-                </span>
-                <span
-                  className={`font-mono text-[10px] ${
-                    state.settings.dualCanvasVerticalEnabled ? 'text-emerald-400' : 'text-[#71717A]'
-                  }`}
-                >
-                  {state.settings.dualCanvasVerticalEnabled ? 'ON' : 'OFF'}
-                </span>
-              </button>
-
-              <button
-                type="button"
+                role="menuitem"
                 onClick={onToggleAudioSpikeAutoHighlight}
                 data-testid="toggle-audio-spike-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <Bookmark className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <Bookmark className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
                   <span>Audio-Spike Auto-Highlights</span>
                 </span>
                 <span
                   className={`font-mono text-[10px] ${
-                    state.settings.autoHighlightOnAudioSpike ? 'text-emerald-400' : 'text-[#71717A]'
+                    state.settings.autoHighlightOnAudioSpike ? 'text-[#34D399]' : 'text-[#71717A]'
                   }`}
                 >
                   {state.settings.autoHighlightOnAudioSpike ? 'ON' : 'OFF'}
@@ -1238,52 +1212,16 @@ export function StudioView({
 
               <button
                 type="button"
-                onClick={() => {
-                  onToggleFloatingHud();
-                  setGameToolsOpen(false);
-                }}
-                data-testid="popout-hud-btn"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
-              >
-                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <PictureInPicture2 className="w-3.5 h-3.5 text-[#FB7185]" />
-                  <span>Pop Out Floating HUD</span>
-                </span>
-                <span className="font-mono text-[10px] text-[#A1A1AA]">
-                  {isFloatingHudOpen ? 'Open' : 'Launch'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onTogglePrivateHud}
-                data-testid="toggle-private-hud-btn"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
-              >
-                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  {state.settings.privateHud.enabled ? (
-                    <EyeOff className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                  ) : (
-                    <Eye className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                  )}
-                  <span>Private Canvas HUD ({state.settings.hotkeys.toggleHud})</span>
-                </span>
-                <span className="font-mono text-[10px] text-[#A1A1AA]">
-                  {state.settings.privateHud.enabled ? 'Visible' : 'Hidden'}
-                </span>
-              </button>
-
-              <button
-                type="button"
+                role="menuitem"
                 onClick={onTogglePrivacyShield}
                 data-testid="privacy-shield-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
                   {privacyShieldActive ? (
-                    <ShieldAlert className="w-3.5 h-3.5 text-[#FB7185]" />
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
                   ) : (
-                    <Shield className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                    <Shield className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
                   )}
                   <span>Privacy Shield ({state.settings.hotkeys.privacyShield})</span>
                 </span>
@@ -1296,106 +1234,349 @@ export function StudioView({
                 </span>
               </button>
 
-              <div className="my-1 border-t border-white/[0.07]" />
-              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
-                Mobile Remote
-              </div>
-
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
-                  onOpenRemoteDeck();
-                  setGameToolsOpen(false);
+                  if (companionConnected) {
+                    onStatusNotice(
+                      'Windows Companion active — Auto Game Detect, In-Game HUD & Global Hotkeys running.'
+                    );
+                  } else {
+                    onConnectCompanion();
+                  }
                 }}
-                data-testid="open-remote-deck-btn"
+                onDoubleClick={onOpenInstaller}
+                data-testid="companion-status-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
                 <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                  <Smartphone className="w-3.5 h-3.5 text-[#38BDF8]" />
-                  <span>Phone Stream Deck (QR)</span>
+                  <Radio
+                    className={`w-3.5 h-3.5 ${
+                      companionConnected ? 'text-[#34D399]' : 'text-[#A1A1AA]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>Windows Companion</span>
                 </span>
-                <span className="font-mono text-[10px] text-[#38BDF8]">QR Pair</span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    companionConnected ? 'text-[#34D399]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {companionConnected ? 'Connected' : 'Connect'}
+                </span>
               </button>
+            </div>
+          )}
+        </div>
+
+        {/* Menu 2: Broadcast (Co-Stream Guest, Phone Remote, Instant Replay & Live Setup) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenStageMenu((cur) => toggleMenuSelection(cur, 'broadcast'))}
+            aria-expanded={openStageMenu === 'broadcast'}
+            aria-haspopup="menu"
+            data-testid="studio-menu-broadcast"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
+              openStageMenu === 'broadcast'
+                ? 'bg-white/[0.12] text-[#FAFAFA] border-white/[0.18]'
+                : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
+            }`}
+          >
+            <span>Broadcast</span>
+            <ChevronDown
+              className={`w-3 h-3 transition-transform duration-150 ${
+                openStageMenu === 'broadcast' ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {openStageMenu === 'broadcast' && (
+            <div
+              role="menu"
+              data-testid="studio-menu-broadcast-panel"
+              className="absolute left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
+            >
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Co-Stream &amp; Remote
+              </div>
 
               {onOpenGuestRoom && (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     onOpenGuestRoom();
-                    setGameToolsOpen(false);
+                    setOpenStageMenu(null);
                   }}
                   data-testid="open-guest-room-btn"
                   className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
                 >
                   <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
-                    <Users className="w-3.5 h-3.5 text-[#FB7185]" />
+                    <Users className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
                     <span>Co-Stream Guest Cam</span>
                   </span>
                   <span
                     className={`font-mono text-[10px] ${
-                      guestConnected ? 'text-emerald-400' : 'text-[#FB7185]'
+                      guestConnected ? 'text-[#34D399]' : 'text-[#FB7185]'
                     }`}
                   >
                     {guestConnected ? 'LIVE' : 'Invite'}
                   </span>
                 </button>
               )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenRemoteDeck();
+                  setOpenStageMenu(null);
+                }}
+                data-testid="open-remote-deck-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Smartphone className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  <span>Phone Stream Deck</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#38BDF8]">QR Pair</span>
+              </button>
+
+              <div className="my-1.5 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Instant Replay &amp; Live
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="instant-replay-btn"
+                onClick={() => {
+                  if (instantReplayFeed) {
+                    onStopInstantReplay();
+                  } else {
+                    onTriggerInstantReplay();
+                  }
+                  setOpenStageMenu(null);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Play className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
+                  <span>{instantReplayFeed ? 'Stop On-Stream Replay' : 'Play On-Stream Replay'}</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {replayBufferActive ? 'Ready' : 'Enable Buffer'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="instant-replay-slowmo-btn"
+                onClick={onToggleInstantReplaySlowMo}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <History className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
+                  <span>Instant Replay Slow-Mo (0.5x)</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    instantReplaySlowMo ? 'text-[#FBBF24]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {instantReplaySlowMo ? 'ON' : '1.0x'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenManageBroadcast();
+                  setOpenStageMenu(null);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Radio className="w-3.5 h-3.5 text-[#E11D48]" aria-hidden="true" />
+                  <span>Stream Destination Setup</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {isLive ? 'LIVE' : 'Configure'}
+                </span>
+              </button>
             </div>
           )}
         </div>
 
-        {/* Monitor Layout Switcher: Auto / Vertical / Wide */}
-        <div
-          role="group"
-          aria-label="Monitor layout mode"
-          data-testid="studio-layout-switcher"
-          className="inline-flex items-center p-0.5 rounded-lg bg-[#111114] border border-white/[0.08]"
-        >
-          {(
-            [
-              { id: 'auto', label: 'Auto', title: 'Auto-detect portrait vs widescreen monitor' },
-              { id: 'vertical', label: 'Vertical', title: 'Vertical monitor OBS-style stacked deck' },
-              { id: 'widescreen', label: 'Wide', title: 'Widescreen 3-column studio deck' },
-            ] as { id: StudioLayoutPref; label: string; title: string }[]
-          ).map((opt) => {
-            const selected = (state.settings.studioLayout || 'auto') === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                title={opt.title}
-                aria-pressed={selected}
-                data-testid={`layout-opt-${opt.id}`}
-                onClick={() => onChangeStudioLayout(opt.id)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  selected
-                    ? 'bg-white/[0.14] text-[#FAFAFA]'
-                    : 'text-[#71717A] hover:text-[#D4D4D8]'
-                }`}
-              >
-                {opt.id === 'vertical' && <RectangleVertical className="w-3 h-3" aria-hidden="true" />}
-                {opt.id === 'widescreen' && <RectangleHorizontal className="w-3 h-3" aria-hidden="true" />}
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {!isVerticalWorkspace && (
+        {/* Menu 3: View (Monitor Layout, Studio Mode, Preview Eco & HUD) */}
+        <div className="relative">
           <button
             type="button"
-            onClick={onToggleStudioMode}
-            aria-pressed={state.studioMode}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              state.studioMode
-                ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
-                : 'bg-[#111114] text-[#D4D4D8] hover:text-[#FAFAFA] hover:bg-[#18181D] border border-white/[0.07]'
+            onClick={() => setOpenStageMenu((cur) => toggleMenuSelection(cur, 'view'))}
+            aria-expanded={openStageMenu === 'view'}
+            aria-haspopup="menu"
+            data-testid="studio-menu-view"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
+              openStageMenu === 'view'
+                ? 'bg-white/[0.12] text-[#FAFAFA] border-white/[0.18]'
+                : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
             }`}
           >
-            <Columns2 className="w-3.5 h-3.5" />
-            <span>Studio Mode</span>
+            <span>View</span>
+            <ChevronDown
+              className={`w-3 h-3 transition-transform duration-150 ${
+                openStageMenu === 'view' ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
           </button>
-        )}
+
+          {openStageMenu === 'view' && (
+            <div
+              role="menu"
+              data-testid="studio-menu-view-panel"
+              className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
+            >
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Workspace Layout
+              </div>
+
+              {(
+                [
+                  { id: 'auto', label: 'Auto-Detect Monitor', icon: Monitor },
+                  { id: 'widescreen', label: 'Widescreen Studio', icon: RectangleHorizontal },
+                  { id: 'vertical', label: 'Vertical Side Monitor', icon: RectangleVertical },
+                ] as { id: StudioLayoutPref; label: string; icon: typeof Monitor }[]
+              ).map(({ id, label, icon: Icon }) => {
+                const selected = (state.settings.studioLayout || 'auto') === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    data-testid={`layout-opt-${id}`}
+                    onClick={() => {
+                      onChangeStudioLayout(id);
+                      setOpenStageMenu(null);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-left transition-colors ${
+                      selected
+                        ? 'bg-white/[0.09] text-[#FAFAFA] font-medium'
+                        : 'text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Icon className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                      <span>{label}</span>
+                    </span>
+                    {selected && <Check className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+
+              <div className="my-1.5 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Stage &amp; HUD
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="toggle-studio-mode-btn"
+                onClick={() => {
+                  onToggleStudioMode();
+                  setOpenStageMenu(null);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Columns2 className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                  <span>Studio Mode (Preview + Program)</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    state.studioMode ? 'text-[#34D399]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {state.studioMode ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setLowOverheadPreview((prev) => {
+                    const next = !prev;
+                    onStatusNotice(
+                      next
+                        ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
+                        : '60fps Preview ON — smooth live preview'
+                    );
+                    return next;
+                  });
+                }}
+                data-testid="eco-preview-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Zap className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
+                  <span>Preview Performance</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {lowOverheadPreview ? 'Eco' : '60fps'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={onTogglePrivateHud}
+                data-testid="toggle-private-hud-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  {state.settings.privateHud.enabled ? (
+                    <EyeOff className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                  )}
+                  <span>Private Canvas HUD ({state.settings.hotkeys.toggleHud})</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {state.settings.privateHud.enabled ? 'Visible' : 'Hidden'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onToggleFloatingHud();
+                  setOpenStageMenu(null);
+                }}
+                data-testid="popout-hud-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <PictureInPicture2 className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
+                  <span>Pop Out Floating HUD</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {isFloatingHudOpen ? 'Open' : 'Launch'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1809,43 +1990,13 @@ export function StudioView({
               </button>
 
               {replayBufferActive && (
-                <>
-                  <button
-                    type="button"
-                    onClick={onSaveReplay}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>Save Clip</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="instant-replay-btn"
-                    onClick={instantReplayFeed ? onStopInstantReplay : onTriggerInstantReplay}
-                    title="Play rolling replay live inside an on-stream Picture-in-Picture frame"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      instantReplayFeed
-                        ? 'bg-[#E11D48] text-white'
-                        : 'bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/40 text-[#FDA4AF]'
-                    }`}
-                  >
-                    <Play className="w-3 h-3" />
-                    <span>{instantReplayFeed ? 'Stop Replay' : 'On-Stream Replay'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="instant-replay-slowmo-btn"
-                    onClick={onToggleInstantReplaySlowMo}
-                    aria-pressed={instantReplaySlowMo}
-                    title="Toggle 0.5x Slow-Motion for On-Stream Instant Replay"
-                    className={`px-2 py-1.5 rounded-xl text-[11px] font-mono font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                      instantReplaySlowMo
-                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
-                        : 'bg-[#18181D] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
-                    }`}
-                  >
-                    0.5x
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={onSaveReplay}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Save Clip</span>
+                </button>
               )}
 
               <button

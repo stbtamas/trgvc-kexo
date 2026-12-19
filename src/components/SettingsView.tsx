@@ -58,6 +58,7 @@ import {
   generateTauriConfigJson,
   NATIVE_PLATFORM_SPECS,
 } from '../utils/presetsAndDesktop';
+import { SETTINGS_CATEGORIES, SettingsCategoryId } from '../utils/menuConfig';
 import { formatBytes } from '../utils/studioLogic';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -99,6 +100,7 @@ export function SettingsView({
   onUpdateSettings,
   onResetStudio,
 }: SettingsViewProps) {
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('storage');
   const [capturingKey, setCapturingKey] = useState<keyof StudioSettings['hotkeys'] | null>(null);
   const currentRes = getResolutionSpec(settings.resolution);
   const [orientationTab, setOrientationTab] = useState<'landscape' | 'vertical'>(
@@ -196,28 +198,89 @@ export function SettingsView({
     });
   };
 
+  const activeCategoryMeta =
+    SETTINGS_CATEGORIES.find((c) => c.id === activeCategory) || SETTINGS_CATEGORIES[0];
+
   return (
     <main className="flex-1 overflow-y-auto bg-[#09090B]">
-      <div className="max-w-5xl mx-auto px-5 md:px-8 py-8 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.06] pb-6">
-          <div>
-            <h1 className="font-display text-2xl font-bold text-[#FAFAFA] tracking-tight">
-              Studio Settings
-            </h1>
-            <p className="mt-1 text-sm text-[#A1A1AA]">
-              Configure up to 8K landscape &amp; vertical output, low-storage next-gen codecs, private game HUD, and shortcuts.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onResetStudio}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-white/[0.09] bg-[#141418] hover:bg-[#1C1C22] text-xs font-medium text-[#D4D4D8] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Studio Defaults</span>
-          </button>
-        </div>
+      <div className="max-w-6xl mx-auto px-5 md:px-8 py-8">
+        <div className="flex flex-col lg:grid lg:grid-cols-[240px_1fr] gap-8 items-start">
+          {/* Clean Settings Category Sidebar */}
+          <aside className="w-full lg:sticky lg:top-6 space-y-6">
+            <div>
+              <h1 className="font-display text-xl font-bold text-[#FAFAFA] tracking-tight">
+                Settings
+              </h1>
+              <p className="mt-1 text-xs text-[#71717A] leading-relaxed">
+                Organized by workflow so every control is one click away.
+              </p>
+            </div>
 
+            <nav
+              aria-label="Settings categories"
+              data-testid="settings-category-nav"
+              className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar pb-1 lg:pb-0"
+            >
+              {SETTINGS_CATEGORIES.map((cat) => {
+                const selected = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    data-testid={`settings-cat-${cat.id}`}
+                    aria-current={selected ? 'page' : undefined}
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`px-3 py-2.5 rounded-xl text-left transition-colors whitespace-nowrap lg:whitespace-normal shrink-0 ${
+                      selected
+                        ? 'bg-white/[0.1] text-[#FAFAFA]'
+                        : 'text-[#A1A1AA] hover:bg-white/[0.04] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    <span className="block text-xs font-semibold leading-tight">
+                      <span className="lg:hidden">{cat.shortLabel}</span>
+                      <span className="hidden lg:inline">{cat.label}</span>
+                    </span>
+                    <span className="hidden lg:block text-[11px] text-[#71717A] mt-0.5 leading-snug">
+                      {cat.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="hidden lg:block pt-4 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={onResetStudio}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.08] bg-[#111114] hover:bg-[#18181D] text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset Studio Defaults</span>
+              </button>
+            </div>
+          </aside>
+
+          {/* Active Category Content */}
+          <div className="w-full min-w-0 space-y-6">
+            <div className="flex items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#FAFAFA] tracking-tight">
+                  {activeCategoryMeta.label}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#A1A1AA]">{activeCategoryMeta.description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={onResetStudio}
+                className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.09] bg-[#141418] text-xs font-medium text-[#D4D4D8] whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            {activeCategory === 'storage' && (
+              <>
         {/* 0. 100GB+ Direct-to-Disk Streaming Engine & Filesize Optimizer */}
         <section
           data-testid="disk-storage-optimizer-panel"
@@ -423,7 +486,11 @@ export function SettingsView({
             </div>
           </div>
         </section>
+              </>
+            )}
 
+            {activeCategory === 'video' && (
+              <>
         {/* 1. Resolution (up to 8K + Vertical), Frame Rate, & 2027 Codecs */}
         <section className="rounded-2xl kexo-panel p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -825,7 +892,11 @@ export function SettingsView({
             </div>
           </div>
         </section>
+              </>
+            )}
 
+            {activeCategory === 'hud-hotkeys' && (
+              <>
         {/* 3. Private Non-Recorded In-Game HUD Overlay */}
         <section className="rounded-2xl kexo-panel p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -996,7 +1067,11 @@ export function SettingsView({
             })}
           </div>
         </section>
+              </>
+            )}
 
+            {activeCategory === 'audio' && (
+              <>
         {/* 5. Audio & Canvas Preferences */}
         <section className="rounded-2xl kexo-panel p-6 space-y-4">
           <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">Audio &amp; Canvas Workspace</h2>
@@ -1223,7 +1298,11 @@ export function SettingsView({
             </div>
           </div>
         </section>
+              </>
+            )}
 
+            {activeCategory === 'sync-desktop' && (
+              <>
         {/* 6. Cross-Platform Desktop App (Windows · macOS · Linux + Installable PWA) */}
         <section
           aria-label="Cross-platform desktop app"
@@ -1507,6 +1586,10 @@ export function SettingsView({
             </p>
           )}
         </section>
+              </>
+            )}
+          </div>
+        </div>
       </div>
     </main>
   );

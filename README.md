@@ -2,13 +2,13 @@
   <img src="./public/icon.svg" alt="Kexo Studio Aperture-K Logo" width="84" height="84" />
   <h1>Kexo Studio</h1>
   <p>
-    <strong>TRGVC Broadcast Suite · 2K/8K Gameplay Recorder, Multi-Platform Live Studio &amp; OBS Scene Importer</strong>
+    <strong>TRGVC Broadcast Suite · Native 8K Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.0.0-E11D48?style=flat-square" alt="Version v2.0.0" />
-    <img src="https://img.shields.io/badge/Windows-KexoSetup--v2.0.0.exe-10B981?style=flat-square" alt="Windows Installer" />
+    <img src="https://img.shields.io/badge/Version-v2.6.0-E11D48?style=flat-square" alt="Version v2.6.0" />
+    <img src="https://img.shields.io/badge/Windows-setup.exe_(1--File)-10B981?style=flat-square" alt="Windows 1-File setup.exe" />
+    <img src="https://img.shields.io/badge/Native_Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
     <img src="https://img.shields.io/badge/OBS_Compat-JSON_Scene_Import-A78BFA?style=flat-square" alt="OBS JSON Scene Import" />
-    <img src="https://img.shields.io/badge/Stack-React_19_+_TypeScript_+_Express-38BDF8?style=flat-square" alt="React 19 TypeScript Express" />
   </p>
 </div>
 
@@ -16,51 +16,47 @@
 
 ## Overview
 
-**Kexo Studio** is a modern, obsidian-styled gameplay recorder and live broadcast studio built for creators in the **TRGVC** ecosystem. Designed from the ground up to shine on both standard widescreen displays and **vertical (`1080×1920`) secondary monitors**, Kexo combines high-bitrate **2K 1440p60 / 8K** recording presets, animated TRGVC broadcast scenes, real-time multi-platform live chat, live concurrent viewer counts, full **OBS Studio `.json` scene collection import/export**, and a single-file native Windows installer (`KexoSetup-v2.0.0.exe`).
+**Kexo Studio** is a distraction-free, obsidian-styled gameplay recorder and live broadcast studio built for creators in the **TRGVC** ecosystem. Every tool is organized into clean, predictable menus so your canvas stays front and center — whether you are recording **100GB+ marathon 2K/8K sessions** straight to disk, running a **vertical (`1080×1920`) side monitor**, co-streaming with a teammate over WebRTC, or running Kexo as a **native Windows, macOS, or Linux desktop app**.
+
+---
+
+## Clean Menu Architecture
+
+Kexo Studio keeps the workspace calm by grouping every tool into three clean menu layers:
+
+- **Top Navigation Bar** — Focused strictly on `Studio`, `Go Live`, `Recordings`, an organized `More ▾` menu (`Presets & Hardware`, `Plugins & OBS Bridge`, `Squad & Friends`, `Settings & Cloud Sync`, `Desktop App`, `Check for Updates`, `Kexo Overview Page`), and one primary **Start Recording** action.
+- **Studio Stage Menu Bar** — Three purpose-built menus above the live canvas:
+  - **Capture ▾** — 100GB+ Direct-to-Disk folder, Dual-Canvas (16:9 + 9:16), 2nd / Hand Camera, Auto-Record on Game Launch, Audio-Spike Auto-Highlights, Privacy Shield (`F7`), and Windows Companion.
+  - **Broadcast ▾** — Co-Stream Guest Cam (WebRTC QR invite), Phone Stream Deck Remote (QR), On-Stream Instant Replay + `0.5x` Slow-Mo, and Stream Destination Setup.
+  - **View ▾** — Auto-Detect / Widescreen / Vertical Side Monitor layouts, Studio Mode (Preview + Program), 60fps / Eco Preview toggle, Private Canvas HUD (`F8`), and Pop-Out Floating HUD.
+- **Categorized Settings Sidebar** — Five clean sections (`Storage & Marathon`, `Video & Capture`, `Audio & Canvas`, `HUD & Hotkeys`, `Sync & Desktop`) instead of a single long scroll page.
 
 ---
 
 ## Key Features
 
-### 🎥 2K / 8K Gameplay Recording & Hardware Optimization
-- **2K 1440p60 Best-Quality Presets** alongside 1080p60, 4K60, and 8K archival profiles (`AV1`, `H.265/HEVC`, `VP9`, `Opus`).
-- **Auto Hardware Profiler** that tunes canvas resolution, frame pacing, and encoder bitrate based on detected hardware cores and memory.
-- **Replay Buffer & Private Game HUD** (on-screen performance telemetry excluded from the recorded output).
-- **Audio Mixer** with real-time dB sliders, mute/monitor toggles, noise suppression, compressor, and gain filters.
+### 100GB+ Direct-to-Disk & Dual-Canvas Recording
+- **Zero-RAM Sequential Disk Streaming** writes chunks straight to your NVMe/SSD folder with live throughput telemetry, automatic low-disk pause protection, and OPFS crash recovery.
+- **Dual-Canvas (16:9 + 9:16)** saves a clean vertical Short/TikTok video simultaneously alongside your widescreen recording.
+- **2K 1440p60, 4K60 & 8K** capture presets with `AV1`, `H.265/HEVC`, `VP9`, `H.264`, and isolated microphone stem capture.
 
-### 📡 Safe Multi-Platform Livestreaming & Live Viewer Count
-- Built-in safe presets for **YouTube (2K60)**, **Twitch**, **Kick**, **TikTok Live**, **Facebook Gaming**, **X**, **Trovo**, and **WHIP (WebRTC)**.
-- Strict **RTMPS / SRT / HTTPS transport validation**, masked stream keys (only last 4 characters visible), and safe desktop FFmpeg relay commands that never embed raw secrets.
-- **Live Concurrent Viewer Counter** polling real-time broadcast telemetry (`/api/live-viewers`) with session peak tracking directly in the Top Bar and Live Control Deck.
+### Co-Stream Guest Cam & Pro Camera Pipeline
+- **Built-In WebRTC Co-Stream Guest Cam** — Share a QR code or link with a teammate so their camera and voice appear directly on your canvas with zero guest signup.
+- **Facecam Frames, Dual Hand-Cam & Real-Time Chroma Key** — Circle, Squircle, Hex, and Neon Ring borders, a second controller/keyboard camera layer, and real-time CbCr green-screen removal.
 
-### ✨ Animated TRGVC Broadcast Scenes
-- Built-in animated 60fps canvas scenes matching the TRGVC obsidian & crimson aesthetic:
-  - **Starting Soon** (with live configurable countdown timer)
-  - **Be Right Back (BRB)**
-  - **Stream Ending**
-  - **TRGVC Lobby**
-- Interactive drag, resize, corner-snapping, z-order layering, and real-time video filters (Chroma Key, Brightness, Contrast, Saturation, Gaussian Blur, Corner Radius).
+### Waveform Editor, Auto-Cut Dead Air & YouTube Packager
+- **Interactive Audio Waveform Timeline** for frame-accurate clip trimming, montage stitching, and thumbnail generation.
+- **Auto-Cut Dead Air** automatically detects and strips silent gaps during export.
+- **1-Click YouTube Packager** builds ready-to-paste upload descriptions with `0:00` chapters, socials, and tags.
 
-### 💬 Vertical Monitor Studio & Integrated Real-Time Chat
-- Automatic **Vertical Monitor (`1080×1920`)** OBS-inspired stacked layout (can also be toggled between `Auto`, `Vertical`, and `Wide`).
-- Integrated **Live Chat Dock** supporting YouTube Live Chat embeds, real-time Twitch IRCv3 WebSocket streams, and synced **Kexo / TRGVC Room Chat**.
+### Live Broadcast, Phone Stream Deck & Widgets
+- Safe multi-platform streaming presets (**YouTube 2K60**, **Twitch**, **Kick**, **TikTok Live**, **X**, **WHIP**) with masked stream keys and live concurrent viewer counts (`/api/live-viewers`).
+- **Phone Stream Deck Remote** — Scan a QR code from any phone or tablet to switch scenes, trigger soundboard pads, toggle timers, and control recording.
+- **Live Widgets, Captions & OBS Migration** — Countdown timers, sponsor tickers, follower goals, audience polls, K/D counters, live `.SRT` captions, and full OBS Studio `.json` scene collection import/export.
 
-### 🔄 OBS Studio `.json` Scene Collection Importer & Exporter
-- Import standard OBS Studio Scene Collection `.json` files directly from **Scenes → OBS** or **Settings**.
-- Reconstructs **scenes, nested groups, source transforms, audio mixer volumes, and video filters** (Chroma Key, Color Correction, Sharpness/Blur, Crop/Pad, Border/Radius) with strict URL sanitization and cycle protection.
-- Built-in **OBS WebSocket v5** local dispatcher compatibility and export back to OBS `.json`.
-
-### 💻 Single-File Windows Installer (`KexoSetup-v2.0.0.exe`)
-- Click **Install PC** in the top bar—or request `/api/download/KexoSetup-v2.0.0.exe`—to download a **genuine, single-file 64-bit Windows GUI PE32+ executable**.
-- Launches a modern, borderless dark-mode **Kexo Setup v2.0.0** wizard with zero black console flash and no Admin UAC prompt:
-  - Installs cleanly into `%LOCALAPPDATA%\Kexo`
-  - Embeds the Kexo Aperture-K icon (`kexo.ico`) for Desktop & Start Menu shortcuts
-  - Optional `1080×1920` vertical monitor window sizing
-  - Registers a clean Windows Apps & Features uninstaller
-- Also includes macOS (`.command`), Linux (`.sh`), PWA 1-click browser install, and a Tauri v2 NSIS builder script.
-
-### 👥 Friends & Squad Sync
-- Real-time friend requests, presence status, and cloud studio profile sync backed by **Firebase Authentication** and **Cloud Firestore** with hardened security rules.
+### Native Desktop Apps (Windows, macOS & Linux)
+- **Ready-to-Download 1-File Windows `setup.exe`** — Genuine 64-bit Windows GUI PE32+ executable (`GET /setup.exe`) with embedded Aperture-K icon, `asInvoker` manifest (no Admin UAC prompt), valid PE checksum, live SHA-256 verification (`/api/download/setup-info`), Start Menu uninstaller, and the Kexo Windows Game Companion.
+- **Standalone Offline Electron App (`desktop/`)** — Native desktop packaging for **Windows (`.exe` NSIS + portable)**, **macOS (Universal `.dmg`)**, and **Linux (`.AppImage` & `.deb`)** with native System Tray, OS-wide global shortcuts, and automated 3-OS GitHub Actions builds (`.github/workflows/build-native-apps.yml`).
 
 ---
 
@@ -68,59 +64,52 @@
 
 ### Prerequisites
 - **Node.js 20+** (Node 22 recommended)
-- **npm** (or **bun**)
+- **npm**
 
-### 1. Install Dependencies
+### 1. Install & Run Web + API Server
 ```bash
 npm install
-```
-
-### 2. Configure Environment (Optional)
-Copy `.env.example` to `.env` if you want to customize runtime variables:
-```bash
-cp .env.example .env
-```
-
-### 3. Start Development Server
-```bash
+cp .env.example .env   # optional
 npm run dev
 ```
-The full-stack Express + Vite server starts on **`http://localhost:3000`**.
+The full-stack Express + Vite server starts on **`http://localhost:3000`** (promo homepage on `/`, studio workspace on `/?studio=1`).
 
-### 4. Build, Lint & Run Unit Tests
+### 2. Build Standalone Native Desktop Apps
 ```bash
-# Type-check with TypeScript
+# Windows (.exe NSIS installer + portable)
+npm --prefix desktop install && npm --prefix desktop run build:win
+
+# macOS (Universal Apple Silicon + Intel .dmg)
+npm --prefix desktop install && npm --prefix desktop run build:mac
+
+# Linux (.AppImage + .deb)
+npm --prefix desktop install && npm --prefix desktop run build:linux
+```
+
+### 3. Type-Check, Unit Tests & Production Build
+```bash
+# TypeScript check
 npm run lint
 
-# Run all unit tests (PE32+ builder, OBS importer, presets, live chat, viewer counts, Firestore rules)
-npx tsx --test src/utils/*.test.ts firestore.rules.test.ts
+# Run all unit tests
+npx tsx --test src/utils/*.test.ts
 
-# Production build
+# Production build & start
 npm run build
-
-# Start production server
 NODE_ENV=production npm start
 ```
 
 ---
 
-## Direct Windows Installer Endpoint
+## Direct Download & Telemetry Endpoints
 
-When the server is running, `KexoSetup-v2.0.0.exe` can be downloaded directly via HTTP:
-
-```text
-GET /api/download/KexoSetup-v2.0.0.exe
-```
-
-Optional query parameters:
-| Parameter | Default | Description |
-| :--- | :---: | :--- |
-| `vertical` | `1` | Pre-select vertical monitor (`1080×1920`) launch geometry (`1` or `0`) |
-| `desktop` | `1` | Pre-select Desktop shortcut creation (`1` or `0`) |
-| `startMenu` | `1` | Pre-select Start Menu shortcut & uninstaller (`1` or `0`) |
-| `launch` | `1` | Launch Kexo immediately after setup completes (`1` or `0`) |
-
-Aliases `/api/download/KexoSetup.exe` and `/api/download/setup.exe` also serve `KexoSetup-v2.0.0.exe`.
+| Endpoint | Description |
+| :--- | :--- |
+| `GET /setup.exe` | Direct download of the single-file 64-bit Windows installer (`setup.exe`) |
+| `GET /api/download/setup-info` | Returns exact byte size, PE32+ checksum, and live SHA-256 hash for `setup.exe` |
+| `GET /api/download/KexoSetup-v2.6.0.exe` | Versioned alias with optional `?vertical=1&desktop=1&startMenu=1&launch=1` |
+| `GET /api/live-viewers` | Real-time YouTube / Twitch / Kick concurrent viewer counter |
+| `GET /api/updates/check` | Auto-updater manifest and GitHub Releases version check |
 
 ---
 
@@ -128,52 +117,49 @@ Aliases `/api/download/KexoSetup.exe` and `/api/download/setup.exe` also serve `
 
 ```text
 .
-├── index.html                        # SEO, OpenGraph, Twitter Cards & Schema.org JSON-LD entry
-├── server.ts                         # Express server (Vite middleware, /api/live-viewers, /api/download/KexoSetup-v2.0.0.exe)
-├── public/
-│   ├── favicon.svg                   # Aperture-K SVG favicon
-│   ├── icon.svg                      # Aperture-K brand emblem
-│   ├── pwa-192x192.png               # PWA & embedded Windows PE32+ RT_ICON asset
-│   ├── pwa-512x512.png               # High-res PWA & social preview icon
-│   └── apple-touch-icon.png          # iOS/macOS home screen icon
+├── index.html                           # SEO, OpenGraph, Schema.org JSON-LD & pre-hydrated promo page
+├── README.md                            # Documentation & quick start
+├── CHANGELOG.md                         # Release history (v2.0.0 → v2.6.0)
+├── server.ts                            # Express server (Vite middleware, /setup.exe, telemetry & updates)
+├── desktop/                             # Native Electron desktop shell (Windows, macOS, Linux)
+│   ├── package.json                     # electron-builder targets (NSIS, DMG, AppImage, DEB)
+│   ├── main.cjs                         # Native window, System Tray, global shortcuts & IPC
+│   └── preload.cjs                      # Secure contextBridge API (window.kexoDesktop)
+├── .github/workflows/
+│   └── build-native-apps.yml            # 3-OS automated native release workflow
 ├── src/
-│   ├── App.tsx                       # Main studio shell, navigation & Firebase sync
+│   ├── App.tsx                          # Promo/Studio router, recording engine & Firebase sync
 │   ├── components/
-│   │   ├── KexoIcons.tsx             # Custom Aperture-K logo & duotone studio navigation icons
-│   │   ├── TopBar.tsx                # Single-line studio navigation, live viewers & Install PC button
-│   │   ├── StudioView.tsx            # Real-time 60fps canvas compositor, scenes, sources & docks
-│   │   ├── LiveStreamView.tsx        # Multi-platform stream setup, 2K60 presets & safety checks
-│   │   ├── LiveChatDock.tsx          # YouTube, Twitch IRCv3 & Kexo live chat dock
-│   │   ├── DesktopInstallerModal.tsx # KexoSetup-v2.0.0.exe download & customization dialog
-│   │   ├── ObsImportModal.tsx        # OBS Studio JSON scene collection importer UI
-│   │   ├── SourceInspector.tsx       # Source transforms & real-time video filter controls
-│   │   ├── PresetsView.tsx           # 2K/8K recording presets & hardware optimizer
-│   │   ├── FriendsView.tsx           # Squad & friends system
-│   │   ├── PluginsView.tsx           # OBS community plugins & WebSocket v5 manager
-│   │   ├── RecordingsView.tsx        # Local recordings vault & playback
-│   │   └── SettingsView.tsx          # Studio configuration & OBS export
+│   │   ├── PromoLandingPage.tsx         # Editorial product showcase & 3-OS download hub
+│   │   ├── TopBar.tsx                   # Clean 3-zone header with organized "More" menu
+│   │   ├── StudioView.tsx               # 60fps canvas compositor with Capture/Broadcast/View menus
+│   │   ├── SettingsView.tsx             # 5-category sidebar settings workspace
+│   │   ├── LiveStreamView.tsx           # Multi-platform stream setup & safety checks
+│   │   ├── RecordingsView.tsx           # Vault, waveform dead-air trimmer & YouTube packager
+│   │   ├── DesktopInstallerModal.tsx    # Windows setup.exe, macOS & Linux installer dialog
+│   │   ├── GuestRoomModal.tsx           # WebRTC Co-Stream Guest Cam invite & pairing
+│   │   └── RemoteDeckModal.tsx          # Phone Stream Deck QR pairing
 │   └── utils/
-│       ├── winPeBuilder.ts           # Pure TypeScript 64-bit Windows GUI PE32+ executable builder
-│       ├── desktopInstaller.ts       # Borderless obsidian WPF setup wizard & cross-platform scripts
-│       ├── obsCompat.ts              # OBS Studio JSON parser, filter mapper & exporter
-│       ├── trgvcScenes.ts            # Animated TRGVC motion scene renderers
-│       ├── liveStreaming.ts          # Platform presets, stream key masking & URL safety
-│       ├── liveViewers.ts            # YouTube / Twitch / Kick viewer telemetry parsers
-│       └── liveChat.ts               # YouTube embed & Twitch IRCv3 message parser
-├── firestore.rules                   # Hardened Firestore RBAC & user isolation rules
-└── firestore.rules.test.ts           # Security rules verification tests
+│       ├── menuConfig.ts                # Pure navigation, stage menu & settings category definitions
+│       ├── winPeBuilder.ts              # 64-bit Windows GUI PE32+ builder with RT_MANIFEST & checksum
+│       ├── desktopInstaller.ts          # Cross-platform installer generators & KEXO_APP_VERSION
+│       ├── studioV26Features.ts         # Waveform, Auto-Cut Dead Air, Chroma Key & YouTube packager
+│       ├── studioProFeatures.ts         # Remote deck, live captions (.SRT), widgets & cloud backup
+│       ├── diskRecording.ts             # 100GB+ direct-to-disk sequential writer & presets
+│       └── obsCompat.ts                 # OBS Studio JSON importer, filter mapper & exporter
+└── firestore.rules                      # Hardened Firestore RBAC & user isolation rules
 ```
 
 ---
 
 ## Security & Privacy
 
-- **Zero exposed secrets**: Stream keys are masked in the UI and never embedded in generated CLI commands; server-side telemetry routes enforce strict SSRF allowlists.
-- **Sanitized installers & OBS imports**: Target URLs and imported OBS browser sources reject unsafe schemes (`javascript:`, `file:`, shell injection tokens).
-- **Scoped Firestore Rules**: User profiles, presets, friend requests, and chat rooms enforce authenticated ownership and strict schema validation.
+- **Zero exposed secrets**: Stream keys are held strictly in memory, masked in the UI, and never embedded in generated CLI commands.
+- **Verified native installers**: Windows `setup.exe` embeds an `asInvoker` execution manifest (no admin elevation prompt), valid PE32+ checksum, and verifiable SHA-256 hash.
+- **Scoped Firestore Rules**: User profiles, cloud studio backups, friend requests, and chat rooms enforce authenticated ownership and strict schema validation.
 
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.0.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.6.0
 </div>
