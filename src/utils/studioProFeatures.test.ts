@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { INITIAL_STUDIO_STATE } from '../data/defaultStudio';
+import {
+  applyCloudBackupToState,
+  buildCloudBackupPayload,
+  buildRemoteDeckUrl,
+  buildSrtDocument,
+  computeGoalProgress,
+  computeKdRatio,
+  computePollBreakdown,
+  formatSrtTimestamp,
+  parseRemoteRouteParams,
+  validateLocalBackupJson,
+  wrapCaptionLines,
+} from './studioProFeatures';
+
+test('formatSrtTimestamp and buildSrtDocument produce valid SubRip captions', () => {
+  assert.equal(formatSrtTimestamp(0), '00:00:00,000');
+  assert.equal(formatSrtTimestamp(65.432), '00:01:05,432');
+  assert.equal(formatSrtTimestamp(3661.5), '01:01:01,500');
+
+  const srt = buildSrtDocument([
+    { index: 1, startSec: 1.2, endSec: 3.4, text: 'Watch this clutch!' },
+    { index: 2, startSec: 4.0, endSec: 4.1, text: '   ' },
+    { index: 3, startSec: 5.0, endSec: 5.2, text: 'GG everyone' },
+  ]);
+  assert.ok(srt.includes('1\n00:00:01,200 --> 00:00:03,400\nWatch this clutch!'));
+  // Minimum 0.6s cue duration enforced
+  assert.ok(srt.includes('2\n00:00:05,000 --> 00:00:05,600\nGG everyone'));
+});
+
+test('wrapCaptionLines preserves the latest spoken lines cleanly', () => {
+  const lines = wrapCaptionLines(
+    'This is a live spoken gameplay callout right before the final round clutch on site A',
+    30,
+    2
+  );
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].length <= 30);
+  assert.ok(lines[1].length <= 30);
+  assert.ok(lines[1].includes('site A'));
+});
+
+test('Stream Widget math calculates Goal %, Poll leader %, and K/D ratio cleanly', () => {
+  const goal = computeGoalProgress(84, 100);
+  assert.equal(goal.pct, 84);
+  assert.equal(goal.ratio, 0.84);
+  assert.equal(goal.label, '84 / 100 (84%)');
+
+  const poll = computePollBreakdown([
+    { id: 'a', label: 'Ascent', votes: 15 },
+    { id: 'b', label: 'Bind', votes: 5 },
+  ]);
+  assert.equal(poll[0].pct, 75);
+  assert.equal(poll[0].isLeader, true);
+  assert.equal(poll[1].pct, 25);
+  assert.equal(poll[1].isLeader, false);
+
+  assert.equal(computeKdRatio(24, 8), '3.00');
+  assert.equal(computeKdRatio(5, 0), '5.00');
+});
+
+test('Remote Stream Deck URL builder and route parser round-trip safely', () => {
+  const url = buildRemoteDeckUrl('https://kexo.trgvc.club/', 'kexo_abc123', 'user_99');
+  assert.equal(url, 'https://kexo.trgvc.club/?remote=1&session=kexo_abc123&uid=user_99');
+
+  const parsed = parseRemoteRouteParams('?remote=1&session=kexo_abc123&uid=user_99');
+  assert.equal(parsed.isRemote, true);
+  assert.equal(parsed.sessionId, 'kexo_abc123');
+  assert.equal(parsed.uid, 'user_99');
+
+  const invalidUid = parseRemoteRouteParams('?remote=1&session=bad!id&uid=bad%20uid');
+  assert.equal(invalidUid.isRemote, true);
+  assert.equal(invalidUid.sessionId, 'badid');
+  assert.equal(invalidUid.uid, null);
+});
+
+test('Cloud Studio Backup builds native-Map payload and restores cleanly without JSON strings', () => {
+  const customState = {
+    ...INITIAL_STUDIO_STATE,
+    settings: {
+      ...INITIAL_STUDIO_STATE.settings,
+      resolution: '1920x1080' as const,
+      fps: 120 as const,
+      dualCanvasVerticalEnabled: true,
+    },
+    widgets: {
+      ...INITIAL_STUDIO_STATE.widgets,
+      counter: {
+        ...INITIAL_STUDIO_STATE.widgets.counter,
+        wins: 7,
+        kills: 42,
+        deaths: 10,
+      },
+    },
+  };
+
+  const payload = buildCloudBackupPayload(customState, 'user_abc', 'Tournament PC', '2.5.0');
+  assert.equal(payload.ownerUid, 'user_abc');
+  assert.equal(payload.profileName, 'Tournament PC');
+  assert.equal(payload.settings.fps, 120);
+  assert.equal(payload.widgets.wins, 7);
+  assert.ok(Array.isArray(payload.sceneNames) && payload.sceneNames.length > 0);
+
+  const restored = applyCloudBackupToState(INITIAL_STUDIO_STATE, payload);
+  assert.equal(restored.settings.resolution, '1920x1080');
+  assert.equal(restored.settings.fps, 120);
+  assert.equal(restored.settings.dualCanvasVerticalEnabled, true);
+  assert.equal(restored.widgets.counter.wins, 7);
+  assert.equal(restored.widgets.counter.kills, 42);
+});
+
+test('validateLocalBackupJson rejects invalid JSON and accepts valid Studio backup', () => {
+  assert.equal(validateLocalBackupJson('{not json').ok, false);
+  assert.equal(validateLocalBackupJson('{"scenes":[]}').ok, false);
+  const ok = validateLocalBackupJson(JSON.stringify(INITIAL_STUDIO_STATE));
+  assert.equal(ok.ok, true);
+});

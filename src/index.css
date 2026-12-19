@@ -71,6 +71,9 @@ input[type="range"].studio-slider {
   appearance: none;
   background: transparent;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
 }
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {

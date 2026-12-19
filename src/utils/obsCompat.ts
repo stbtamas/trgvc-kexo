@@ -214,6 +214,8 @@ function mapKindToObsSourceId(kind: SourceKind): string {
       return 'monitor_capture';
     case 'camera':
       return 'dshow_input';
+    case 'guest':
+      return 'browser_source';
     case 'browser':
       return 'browser_source';
     case 'text':

@@ -164,6 +164,162 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSquadClip(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'authorTag', 'title', 'gameName',
+          'durationSec', 'aspect', 'resolution', 'posterDataUrl', 'shareUrl',
+          'likesCount', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'authorTag', 'title', 'gameName',
+          'durationSec', 'aspect', 'resolution', 'posterDataUrl', 'shareUrl',
+          'likesCount', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40
+        && data.authorTag is string && data.authorTag.size() >= 1 && data.authorTag.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.gameName is string && data.gameName.size() >= 1 && data.gameName.size() <= 60
+        && data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 86400
+        && data.aspect in ['16:9', '9:16']
+        && data.resolution is string && data.resolution.size() >= 1 && data.resolution.size() <= 24
+        && data.posterDataUrl is string && data.posterDataUrl.size() <= 65000
+        && data.shareUrl is string && data.shareUrl.size() <= 300
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000
+        && data.visibility == 'squad'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupSettings(s) {
+      return s is map
+        && s.keys().hasAll([
+          'resolution', 'fps', 'format', 'rateControl', 'studioLayout',
+          'dualCanvasVerticalEnabled', 'autoHighlightOnAudioSpike',
+          'audioDuckingEnabled', 'audioDuckingAmountDb', 'hotkeysEnabled', 'activeGameName'
+        ])
+        && s.keys().hasOnly([
+          'resolution', 'fps', 'format', 'rateControl', 'studioLayout',
+          'dualCanvasVerticalEnabled', 'autoHighlightOnAudioSpike',
+          'audioDuckingEnabled', 'audioDuckingAmountDb', 'hotkeysEnabled', 'activeGameName'
+        ])
+        && s.resolution is string && s.resolution.size() >= 1 && s.resolution.size() <= 32
+        && s.fps is int && s.fps >= 15 && s.fps <= 240
+        && s.format is string && s.format.size() >= 1 && s.format.size() <= 32
+        && s.rateControl is string && s.rateControl.size() >= 1 && s.rateControl.size() <= 16
+        && s.studioLayout is string && s.studioLayout.size() >= 1 && s.studioLayout.size() <= 24
+        && s.dualCanvasVerticalEnabled is bool
+        && s.autoHighlightOnAudioSpike is bool
+        && s.audioDuckingEnabled is bool
+        && s.audioDuckingAmountDb is int && s.audioDuckingAmountDb >= -24 && s.audioDuckingAmountDb <= 0
+        && s.hotkeysEnabled is bool
+        && s.activeGameName is string && s.activeGameName.size() <= 60;
+    }
+
+    function isValidBackupHotkeys(h) {
+      return h is map
+        && h.keys().hasAll([
+          'startRecord', 'pauseResume', 'stopRecord', 'toggleHud',
+          'privacyShield', 'screenshot', 'saveReplay', 'toggleMuteMic', 'transition'
+        ])
+        && h.keys().hasOnly([
+          'startRecord', 'pauseResume', 'stopRecord', 'toggleHud',
+          'privacyShield', 'screenshot', 'saveReplay', 'toggleMuteMic', 'transition'
+        ])
+        && h.startRecord is string && h.startRecord.size() <= 32
+        && h.pauseResume is string && h.pauseResume.size() <= 32
+        && h.stopRecord is string && h.stopRecord.size() <= 32
+        && h.toggleHud is string && h.toggleHud.size() <= 32
+        && h.privacyShield is string && h.privacyShield.size() <= 32
+        && h.screenshot is string && h.screenshot.size() <= 32
+        && h.saveReplay is string && h.saveReplay.size() <= 32
+        && h.toggleMuteMic is string && h.toggleMuteMic.size() <= 32
+        && h.transition is string && h.transition.size() <= 32;
+    }
+
+    function isValidBackupAudioLevels(a) {
+      return a is map
+        && a.keys().hasAll(['micDb', 'desktopDb', 'mediaDb'])
+        && a.keys().hasOnly(['micDb', 'desktopDb', 'mediaDb'])
+        && (a.micDb is int || a.micDb is float) && a.micDb >= -60 && a.micDb <= 6
+        && (a.desktopDb is int || a.desktopDb is float) && a.desktopDb >= -60 && a.desktopDb <= 6
+        && (a.mediaDb is int || a.mediaDb is float) && a.mediaDb >= -60 && a.mediaDb <= 6;
+    }
+
+    function isValidBackupWidgets(w) {
+      return w is map
+        && w.keys().hasAll(['goalLabel', 'goalCurrent', 'goalTarget', 'wins', 'kills', 'deaths'])
+        && w.keys().hasOnly(['goalLabel', 'goalCurrent', 'goalTarget', 'wins', 'kills', 'deaths'])
+        && w.goalLabel is string && w.goalLabel.size() <= 48
+        && w.goalCurrent is int && w.goalCurrent >= 0
+        && w.goalTarget is int && w.goalTarget >= 1
+        && w.wins is int && w.wins >= 0
+        && w.kills is int && w.kills >= 0
+        && w.deaths is int && w.deaths >= 0;
+    }
+
+    function isValidStudioBackup(data, expectedOwnerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'profileName', 'appVersion', 'sceneCount', 'sceneNames',
+          'settings', 'hotkeys', 'audioLevels', 'widgets',
+          'captionsEnabled', 'captionsStyle', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'profileName', 'appVersion', 'sceneCount', 'sceneNames',
+          'settings', 'hotkeys', 'audioLevels', 'widgets',
+          'captionsEnabled', 'captionsStyle', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == expectedOwnerUid
+        && data.profileName is string && data.profileName.size() >= 1 && data.profileName.size() <= 48
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 24
+        && data.sceneCount is int && data.sceneCount >= 1 && data.sceneCount <= 32
+        && data.sceneNames is list && data.sceneNames.size() >= 1 && data.sceneNames.size() <= 24
+        && data.sceneNames[0] is string && data.sceneNames[0].size() >= 1 && data.sceneNames[0].size() <= 48
+        && isValidBackupSettings(data.settings)
+        && isValidBackupHotkeys(data.hotkeys)
+        && isValidBackupAudioLevels(data.audioLevels)
+        && isValidBackupWidgets(data.widgets)
+        && data.captionsEnabled is bool
+        && data.captionsStyle in ['cinematic', 'shorts-pop', 'minimal-pill']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRemoteDeckSession(data, expectedOwnerUid, expectedSessionId) {
+      return data.keys().hasAll([
+          'ownerUid', 'sessionId', 'lastCommand', 'lastCommandArg', 'commandNonce',
+          'isRecording', 'isPaused', 'micMuted', 'privacyShield', 'activeSceneName',
+          'wins', 'kills', 'deaths', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'sessionId', 'lastCommand', 'lastCommandArg', 'commandNonce',
+          'isRecording', 'isPaused', 'micMuted', 'privacyShield', 'activeSceneName',
+          'wins', 'kills', 'deaths', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == expectedOwnerUid
+        && isValidId(data.sessionId)
+        && data.sessionId == expectedSessionId
+        && data.lastCommand in [
+          'idle', 'toggle_record', 'toggle_pause', 'save_replay', 'instant_replay',
+          'toggle_mic_mute', 'toggle_privacy', 'screenshot', 'switch_scene',
+          'play_sfx', 'trigger_alert', 'inc_win', 'inc_kill', 'inc_death'
+        ]
+        && data.lastCommandArg is string && data.lastCommandArg.size() <= 64
+        && data.commandNonce is int && data.commandNonce >= 0
+        && data.isRecording is bool
+        && data.isPaused is bool
+        && data.micMuted is bool
+        && data.privacyShield is bool
+        && data.activeSceneName is string && data.activeSceneName.size() <= 64
+        && data.wins is int && data.wins >= 0
+        && data.kills is int && data.kills >= 0
+        && data.deaths is int && data.deaths >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 1. Private User Account (PII Isolated - Owner Only)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -224,6 +380,89 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(friendUid)
           && (request.auth.uid == userId || request.auth.uid == friendUid)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Master Gate Subcollection: Multi-PC Cloud Studio Backups (Owner Only)
+      match /studioBackups/{profileId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidStudioBackup(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidStudioBackup(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'profileName', 'appVersion', 'sceneCount', 'sceneNames',
+            'settings', 'hotkeys', 'audioLevels', 'widgets',
+            'captionsEnabled', 'captionsStyle', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Master Gate Subcollection: Phone/Tablet Stream Deck Remote Sessions (Owner Only)
+      match /remoteDecks/{sessionId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidRemoteDeckSession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidRemoteDeckSession(incoming(), userId, sessionId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().sessionId == existing().sessionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastCommand', 'lastCommandArg', 'commandNonce',
+            'isRecording', 'isPaused', 'micMuted', 'privacyShield',
+            'activeSceneName', 'wins', 'kills', 'deaths', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
       }
     }
@@ -430,6 +669,47 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/chatRooms/$(roomId)).data.ownerUid == request.auth.uid
           );
       }
+    }
+
+    // 7. Cloud Squad Clip Vault (Scoped Squad Visibility, +1 Hype Counter, Owner-Only Delete)
+    match /squadClips/{clipId} {
+      allow get: if isSignedIn()
+        && isValidId(clipId)
+        && (existing().visibility == 'squad' || existing().authorUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.visibility == 'squad' || resource.data.authorUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(clipId)
+        && isValidSquadClip(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().visibility == 'squad'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(clipId)
+        && isValidSquadClip(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().authorUid == request.auth.uid
+            && incoming().likesCount == existing().likesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'gameName', 'shareUrl', 'updatedAt'])
+          )
+          || (
+            incoming().likesCount == existing().likesCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(clipId)
+        && existing().authorUid == request.auth.uid;
     }
   }
 }

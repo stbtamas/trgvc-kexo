@@ -48,6 +48,11 @@ interface LiveStreamViewProps {
   onStopBroadcast: () => void;
   onTogglePrivacyShield: () => void;
   onSyncStudioToStream: () => void;
+  onUpdateStreamMeta?: (patch: {
+    streamTitle?: string;
+    streamCategory?: string;
+    streamTags?: string;
+  }) => void;
 }
 
 export function LiveStreamView({
@@ -63,10 +68,12 @@ export function LiveStreamView({
   onStopBroadcast,
   onTogglePrivacyShield,
   onSyncStudioToStream,
+  onUpdateStreamMeta,
 }: LiveStreamViewProps) {
   const [revealKey, setRevealKey] = useState(false);
   const [showRelayCmd, setShowRelayCmd] = useState(false);
   const [copiedRelay, setCopiedRelay] = useState(false);
+  const [copiedMeta, setCopiedMeta] = useState(false);
 
   // Auto-relock stream key visibility after 5 seconds for safety
   useEffect(() => {
@@ -228,6 +235,88 @@ export function LiveStreamView({
             </div>
           </section>
         )}
+
+        {/* Stream Title, Category & Tags Metadata Manager */}
+        <section
+          aria-label="Stream metadata manager"
+          data-testid="stream-metadata-panel"
+          className="rounded-2xl kexo-panel p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                Stream Title, Category &amp; Tags
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">
+                Keep your stream info ready in one place — also auto-fills your YouTube Upload Description Pack.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="copy-stream-meta-btn"
+              onClick={() => {
+                const pack = [
+                  `Title: ${settings.streamTitle || 'Live Gameplay'}`,
+                  `Category: ${settings.streamCategory || settings.activeGameName || 'Gaming'}`,
+                  `Tags: ${settings.streamTags || 'Gaming, Live, KexoStudio'}`,
+                ].join('\n');
+                void navigator.clipboard
+                  ?.writeText(pack)
+                  .then(() => {
+                    setCopiedMeta(true);
+                    window.setTimeout(() => setCopiedMeta(false), 1800);
+                  })
+                  .catch(() => {});
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-semibold text-[#FAFAFA] shrink-0"
+            >
+              {copiedMeta ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedMeta ? 'Copied Info' : 'Copy Stream Info'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-2">
+              <label htmlFor="live-stream-title" className="block text-[11px] font-medium text-[#A1A1AA] mb-1">
+                Stream / Broadcast Title
+              </label>
+              <input
+                id="live-stream-title"
+                type="text"
+                value={settings.streamTitle ?? ''}
+                onChange={(e) => onUpdateStreamMeta?.({ streamTitle: e.target.value })}
+                placeholder="e.g. Late Night Ranked Grind · 2K 60fps"
+                className="w-full px-3 py-2 rounded-xl bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-white/25"
+              />
+            </div>
+            <div>
+              <label htmlFor="live-stream-category" className="block text-[11px] font-medium text-[#A1A1AA] mb-1">
+                Game / Category
+              </label>
+              <input
+                id="live-stream-category"
+                type="text"
+                value={settings.streamCategory ?? ''}
+                onChange={(e) => onUpdateStreamMeta?.({ streamCategory: e.target.value })}
+                placeholder="e.g. Valorant, Just Chatting"
+                className="w-full px-3 py-2 rounded-xl bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-white/25"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label htmlFor="live-stream-tags" className="block text-[11px] font-medium text-[#A1A1AA] mb-1">
+                Comma-Separated Tags
+              </label>
+              <input
+                id="live-stream-tags"
+                type="text"
+                value={settings.streamTags ?? ''}
+                onChange={(e) => onUpdateStreamMeta?.({ streamTags: e.target.value })}
+                placeholder="Gaming, Ranked, Highlights, 2K60"
+                className="w-full px-3 py-2 rounded-xl bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#E4E4E7] placeholder:text-[#52525B] focus:outline-none focus:border-white/25"
+              />
+            </div>
+          </div>
+        </section>
 
         {/* 1. Major Platform Presets Grid */}
         <section aria-label="Streaming platform presets" className="space-y-3">

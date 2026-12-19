@@ -36,6 +36,7 @@ interface UseAutoUpdaterOptions {
   companionVersion: string | null;
   isRecording: boolean;
   isLive: boolean;
+  githubReleaseRepo?: string;
   onNotice?: (message: string) => void;
 }
 
@@ -44,6 +45,7 @@ export function useAutoUpdater({
   companionVersion,
   isRecording,
   isLive,
+  githubReleaseRepo,
   onNotice,
 }: UseAutoUpdaterOptions) {
   const [prefs, setPrefs] = useState<UpdaterPreferences>(loadUpdaterPrefs);
@@ -62,6 +64,7 @@ export function useAutoUpdater({
     companionVersion,
     isRecording,
     isLive,
+    githubReleaseRepo,
     prefs,
     swWaiting,
     onNotice,
@@ -71,6 +74,7 @@ export function useAutoUpdater({
     companionVersion,
     isRecording,
     isLive,
+    githubReleaseRepo,
     prefs,
     swWaiting,
     onNotice,
@@ -164,9 +168,15 @@ export function useAutoUpdater({
       }
 
       try {
-        const res = await fetch(`/api/updates/latest?channel=${encodeURIComponent(targetChannel)}`, {
-          cache: 'no-store',
-        });
+        const repoParam = stateRef.current.githubReleaseRepo?.trim()
+          ? `&repo=${encodeURIComponent(stateRef.current.githubReleaseRepo.trim())}`
+          : '';
+        const res = await fetch(
+          `/api/updates/latest?channel=${encodeURIComponent(targetChannel)}${repoParam}`,
+          {
+            cache: 'no-store',
+          }
+        );
         if (!res.ok) {
           throw new Error(`Update server returned HTTP ${res.status}`);
         }

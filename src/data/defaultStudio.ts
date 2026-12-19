@@ -1,4 +1,6 @@
 import { AudioChannel, Scene, SourceFilters, StudioPlugin, StudioSettings, StudioState } from '../types/studio';
+import { DEFAULT_SOUNDBOARD_PADS } from '../utils/broadcastFx';
+import { DEFAULT_LIVE_CAPTIONS, DEFAULT_STREAM_WIDGETS } from '../utils/studioProFeatures';
 import { getCanonicalTrgvcScenes } from '../utils/trgvcScenes';
 
 export const STUDIO_WEBCAM_ASSET = '/src/assets/images/studio_webcam_demo_1797544900744.jpg';
@@ -11,12 +13,18 @@ export const DEFAULT_FILTERS: SourceFilters = {
   chromaKeyEnabled: false,
   chromaKeyColor: '#00b140',
   chromaKeySimilarity: 35,
+  chromaKeySmoothness: 18,
   brightness: 100,
   contrast: 100,
   saturation: 100,
   blur: 0,
   borderWidth: 0,
   borderColor: '#3B82F6',
+  virtualBgMode: 'off',
+  virtualBgBlurPx: 12,
+  virtualBgFeather: 28,
+  virtualBgColor: '#111827',
+  autoFaceCenter: false,
 };
 
 export const DEFAULT_SCENES: Scene[] = [
@@ -718,6 +726,19 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   diskSegmentStrategy: 'unlimited-single',
   gameModePriority: true,
   audioDuckingEnabled: true,
+  audioDuckingAmountDb: -9,
+  splitAudioTracksEnabled: false,
+  autoHighlightOnAudioSpike: true,
+  audioSpikeThreshold: 0.74,
+  dualCanvasVerticalEnabled: false,
+  dualCanvasFraming: 'split-cam',
+  lowDiskWarningGb: 15,
+  autoPauseOnLowDisk: true,
+  autoRecordOnGameLaunch: false,
+  autoRecordStopOnGameExit: true,
+  autoSwitchGameplayScene: true,
+  autoRecordReplayBuffer: false,
+  githubReleaseRepo: '',
   zeroCopyCapture: true,
   replayBufferSeconds: 30,
   audioSampleRate: 48000,
@@ -727,6 +748,9 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   studioLayout: 'auto',
   autoDetectGame: true,
   activeGameName: '',
+  streamTitle: 'Late Night Ranked Grind · 2K 60fps',
+  streamCategory: 'Valorant',
+  streamTags: 'Gaming, Ranked, Highlights, KexoStudio',
   privateHud: {
     enabled: true,
     corner: 'top-left',
@@ -786,6 +810,9 @@ export const INITIAL_STUDIO_STATE: StudioState = {
       action: 'mark-chapter',
     },
   ],
+  soundboardPads: DEFAULT_SOUNDBOARD_PADS,
+  captions: DEFAULT_LIVE_CAPTIONS,
+  widgets: DEFAULT_STREAM_WIDGETS,
   settings: DEFAULT_SETTINGS,
 };
 

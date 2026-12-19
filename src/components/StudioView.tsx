@@ -7,6 +7,7 @@ import {
   Bookmark,
   Camera,
   CameraOff,
+  ChevronDown,
   Clapperboard,
   Columns2,
   Eye,
@@ -20,6 +21,7 @@ import {
   MessageSquare,
   Monitor,
   MonitorOff,
+  Music2,
   Palette,
   Pause,
   PictureInPicture2,
@@ -32,17 +34,21 @@ import {
   Shield,
   ShieldAlert,
   Sliders,
+  Smartphone,
+  Sparkles,
   Square,
   Trash2,
   Type,
   Unlock,
   Upload,
+  Users,
   Zap,
 } from 'lucide-react';
 import { BASE_HEIGHT, BASE_WIDTH } from '../data/defaultStudio';
 import {
   DragHandle,
   hitTestCanvas,
+  LiveInstantReplayFeed,
   renderSceneToCanvas,
   renderTransitionToCanvas,
   TransitionState,
@@ -54,15 +60,23 @@ import {
   computePreviewBackingSize,
 } from '../utils/companionBridge';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
+import { DiskSpaceHealth } from '../utils/marathonSafety';
 import {
   AudioChannel,
+  CameraSlot,
+  LiveCaptionsConfig,
   Scene,
   SceneSource,
+  SoundboardPad,
   SourceKind,
+  StreamAlertEvent,
+  StreamAlertKind,
+  StreamWidgetsConfig,
   StudioState,
   TransitionKind,
   TrgvcMotionVariant,
 } from '../types/studio';
+import { shouldTriggerAudioSpikeHighlight } from '../utils/broadcastFx';
 import {
   estimateStorageMetrics,
   getFormatSpec,
@@ -84,9 +98,11 @@ import { LiveChatDock } from './LiveChatDock';
 import { ObsImportModal } from './ObsImportModal';
 import { ObsImportCommitPayload } from './ObsImportPanel';
 import { PrivateGameHud } from './PrivateGameHud';
+import { SoundAlertsDock } from './SoundAlertsDock';
 import { SourceInspector } from './SourceInspector';
 import { StudioStatsBar } from './StudioStatsBar';
 import { VerticalLiveControlDeck } from './VerticalLiveControlDeck';
+import { WidgetsCaptionsDock } from './WidgetsCaptionsDock';
 
 interface StudioViewProps {
   state: StudioState;
@@ -130,7 +146,13 @@ interface StudioViewProps {
   onAddSource: (
     kind: SourceKind,
     name: string,
-    extra?: { text?: string; url?: string; color?: string; motionVariant?: TrgvcMotionVariant }
+    extra?: {
+      text?: string;
+      url?: string;
+      color?: string;
+      motionVariant?: TrgvcMotionVariant;
+      cameraSlot?: CameraSlot;
+    }
   ) => void;
   onUpdateSource: (sceneId: string, sourceId: string, patch: Partial<SceneSource>) => void;
   onReorderSource: (sceneId: string, sourceId: string, dir: 'up' | 'down') => void;
@@ -164,11 +186,46 @@ interface StudioViewProps {
   modalOpen: boolean;
   diskTargetInfo: DiskTargetInfo;
   diskTelemetry: DiskWriteTelemetry | null;
+  diskSpaceHealth: DiskSpaceHealth | null;
   onToggleFloatingHud: () => void;
   onConnectCompanion: () => void;
   onOpenInstaller: () => void;
   onPickDiskDirectory: () => void;
+  onToggleAutoRecordOnGame: () => void;
+  onToggleDualCanvasVertical: () => void;
+  onToggleAudioSpikeAutoHighlight: () => void;
+  activeAlert: StreamAlertEvent | null;
+  instantReplayFeed: LiveInstantReplayFeed | null;
+  instantReplaySlowMo: boolean;
+  onToggleInstantReplaySlowMo: () => void;
+  onTriggerInstantReplay: () => void;
+  onStopInstantReplay: () => void;
+  onTriggerSoundPad: (pad: SoundboardPad) => void;
+  onUpdateSoundPadVolume: (padId: string, volume: number) => void;
+  onAddCustomSoundPad: (label: string, audioDataUrl: string) => void;
+  onDeleteCustomSoundPad: (padId: string) => void;
+  onTriggerStreamAlert: (payload: {
+    kind: StreamAlertKind;
+    headline: string;
+    subtext: string;
+    accent: string;
+    playSound: boolean;
+  }) => void;
+  onAudioSpikeDetected: (micPeak: number) => void;
   onLiveFpsChange?: (fps: number) => void;
+  liveCaptionText: string;
+  speechListening: boolean;
+  speechSupported: boolean;
+  recordedCuesCount: number;
+  onUpdateCaptions: (patch: Partial<LiveCaptionsConfig>) => void;
+  onSendManualCaption: (text: string) => void;
+  onClearCaption: () => void;
+  onUpdateWidgets: (next: StreamWidgetsConfig) => void;
+  onOpenRemoteDeck: () => void;
+  secondaryCameraLive?: boolean;
+  onToggleSecondaryCamera?: () => void;
+  guestConnected?: boolean;
+  onOpenGuestRoom?: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -178,6 +235,8 @@ function SourceKindIcon({ kind }: { kind: SourceKind }) {
       return <Monitor className={cls} />;
     case 'camera':
       return <Camera className={cls} />;
+    case 'guest':
+      return <Users className="w-3.5 h-3.5 text-[#FB7185] shrink-0" />;
     case 'browser':
       return <Globe className={cls} />;
     case 'text':
@@ -263,24 +322,74 @@ export function StudioView({
   modalOpen,
   diskTargetInfo,
   diskTelemetry,
+  diskSpaceHealth,
   onToggleFloatingHud,
   onConnectCompanion,
   onOpenInstaller,
   onPickDiskDirectory,
+  onToggleAutoRecordOnGame,
+  onToggleDualCanvasVertical,
+  onToggleAudioSpikeAutoHighlight,
+  activeAlert,
+  instantReplayFeed,
+  instantReplaySlowMo,
+  onToggleInstantReplaySlowMo,
+  onTriggerInstantReplay,
+  onStopInstantReplay,
+  onTriggerSoundPad,
+  onUpdateSoundPadVolume,
+  onAddCustomSoundPad,
+  onDeleteCustomSoundPad,
+  onTriggerStreamAlert,
+  onAudioSpikeDetected,
   onLiveFpsChange,
+  liveCaptionText,
+  speechListening,
+  speechSupported,
+  recordedCuesCount,
+  onUpdateCaptions,
+  onSendManualCaption,
+  onClearCaption,
+  onUpdateWidgets,
+  onOpenRemoteDeck,
+  secondaryCameraLive = false,
+  onToggleSecondaryCamera,
+  guestConnected = false,
+  onOpenGuestRoom,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
+  const [gameToolsOpen, setGameToolsOpen] = useState(false);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [editingGame, setEditingGame] = useState(false);
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
   const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
-  const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'chat'>('controls');
+  const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'fx' | 'chat'>('controls');
+  const [fxSubTab, setFxSubTab] = useState<'sfx' | 'widgets'>('sfx');
+  const gameToolsRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   }));
+
+  useEffect(() => {
+    if (!gameToolsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (gameToolsRef.current && !gameToolsRef.current.contains(e.target as Node)) {
+        setGameToolsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGameToolsOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [gameToolsOpen]);
 
   useEffect(() => {
     const onResize = () => {
@@ -337,6 +446,17 @@ export function StudioView({
   privacyShieldRef.current = privacyShieldActive;
   const pinnedChatRef = useRef(pinnedChat);
   pinnedChatRef.current = pinnedChat;
+  const activeAlertRef = useRef(activeAlert);
+  activeAlertRef.current = activeAlert;
+  const instantReplayRef = useRef(instantReplayFeed);
+  instantReplayRef.current = instantReplayFeed;
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const lastAudioSpikeMsRef = useRef(0);
+  const onAudioSpikeRef = useRef(onAudioSpikeDetected);
+  onAudioSpikeRef.current = onAudioSpikeDetected;
+  const liveCaptionTextRef = useRef(liveCaptionText);
+  liveCaptionTextRef.current = liveCaptionText;
 
   const resSpec = getResolutionSpec(state.settings.resolution);
   const formatSpec = getFormatSpec(state.settings.format);
@@ -397,7 +517,10 @@ export function StudioView({
         displayLive: displayLiveRef.current,
         cameraLive: cameraLiveRef.current,
         isDraggingOrTransitioning:
-          Boolean(activeTransitionRef.current) || Boolean(dragRef.current),
+          Boolean(activeTransitionRef.current) ||
+          Boolean(dragRef.current) ||
+          Boolean(activeAlertRef.current) ||
+          Boolean(instantReplayRef.current),
         hasAnimatedMotion,
         lowOverheadPreview: lowOverheadPreviewRef.current,
         modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
@@ -426,7 +549,24 @@ export function StudioView({
         fpsWindowStart = now;
       }
 
-      const micPeak = mediaEngine.getLivePeakLevel('ch-mic') ?? 0.3;
+      const liveMicPeak = mediaEngine.getLivePeakLevel('ch-mic');
+      const micPeak = liveMicPeak ?? 0.3;
+
+      if (
+        liveMicPeak !== null &&
+        shouldTriggerAudioSpikeHighlight({
+          enabled: cur.settings.autoHighlightOnAudioSpike,
+          isRecording: isRecordingRef.current,
+          isPaused: isPausedRef.current,
+          micPeak: liveMicPeak,
+          threshold: cur.settings.audioSpikeThreshold ?? 0.74,
+          nowMs: Date.now(),
+          lastTriggeredMs: lastAudioSpikeMsRef.current,
+        })
+      ) {
+        lastAudioSpikeMsRef.current = Date.now();
+        onAudioSpikeRef.current(liveMicPeak);
+      }
 
       const progCanvas = programCanvasRef.current;
       if (progCanvas && programScene) {
@@ -469,6 +609,11 @@ export function StudioView({
               audioPeak: micPeak,
               privacyShieldActive: privacyShieldRef.current,
               pinnedChat: pinnedChatRef.current,
+              activeAlert: activeAlertRef.current,
+              instantReplay: instantReplayRef.current,
+              widgets: cur.widgets,
+              captionsConfig: cur.captions,
+              liveCaptionText: liveCaptionTextRef.current,
             });
           }
         }
@@ -490,6 +635,9 @@ export function StudioView({
             countdownStartMs: countdownStartRef.current,
             audioPeak: micPeak,
             pinnedChat: pinnedChatRef.current,
+            widgets: cur.widgets,
+            captionsConfig: cur.captions,
+            liveCaptionText: liveCaptionTextRef.current,
           });
         }
       }
@@ -903,105 +1051,298 @@ export function StudioView({
         <span className="font-mono hidden sm:inline">{formatSpec.codecLabel}</span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 max-w-full">
+      <div className="flex items-center justify-end gap-1.5 min-w-0 max-w-full">
         {statusMessage && (
-          <span className="text-xs text-[#E4E4E7] truncate max-w-[180px]" role="status">
+          <span className="text-xs text-[#E4E4E7] truncate max-w-[160px] hidden xl:inline" role="status">
             {statusMessage}
           </span>
         )}
 
-        {/* 100GB+ Direct-to-Disk Folder Trigger */}
-        <button
-          type="button"
-          onClick={onPickDiskDirectory}
-          data-testid="pick-disk-folder-btn"
-          title={
-            diskTargetInfo.mode === 'direct-disk'
-              ? `Direct-to-Disk active (${diskTargetInfo.label}) — supports >100 GB & 1 TB+ recordings with 0 MB RAM buffering`
-              : 'Choose a local SSD folder to stream 100 GB+ recordings straight to disk with zero RAM buffering'
-          }
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-            diskTargetInfo.mode === 'direct-disk'
-              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-          }`}
-        >
-          <HardDrive className="w-3 h-3" />
-          <span>{diskTargetInfo.mode === 'direct-disk' ? 'SSD Direct' : '100GB+ Folder'}</span>
-        </button>
+        {/* Consolidated Single-Row Game Tools Dropdown */}
+        <div ref={gameToolsRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setGameToolsOpen((o) => !o)}
+            aria-expanded={gameToolsOpen}
+            data-testid="game-tools-menu-btn"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
+              privacyShieldActive
+                ? 'bg-[#E11D48]/20 text-[#FDA4AF] border-[#E11D48]/45'
+                : diskTargetInfo.mode === 'direct-disk' || companionConnected || isFloatingHudOpen
+                  ? 'bg-emerald-500/12 text-emerald-200 border-emerald-500/35'
+                  : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Game Tools</span>
+            {(diskTargetInfo.mode === 'direct-disk' ||
+              companionConnected ||
+              privacyShieldActive ||
+              state.settings.autoRecordOnGameLaunch) && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  privacyShieldActive ? 'bg-[#FB7185]' : 'bg-[#34D399]'
+                }`}
+              />
+            )}
+            <ChevronDown className={`w-3 h-3 transition-transform ${gameToolsOpen ? 'rotate-180' : ''}`} />
+          </button>
 
-        {/* Windows Game Companion / Native In-Game HUD Status */}
-        <button
-          type="button"
-          onClick={() => {
-            if (companionConnected) {
-              onStatusNotice(
-                'Windows Companion active — Auto Game Detect, In-Game HUD & Global F9/F10 Hotkeys running.'
-              );
-            } else {
-              onConnectCompanion();
-            }
-          }}
-          onDoubleClick={onOpenInstaller}
-          data-testid="companion-status-btn"
-          title={
-            companionConnected
-              ? 'Windows Companion connected: Auto Game Detect, always-on-top In-Game HUD, Global F9/F10 hotkeys & sharing bar auto-hide active'
-              : 'Connect Windows Game Companion (installed with KexoSetup-v2.2.0.exe) for Auto Game Detect, In-Game HUD & Global Hotkeys'
-          }
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-            companionConnected
-              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-          }`}
-        >
-          <Radio className={`w-3 h-3 ${companionConnected ? 'animate-pulse text-emerald-400' : ''}`} />
-          <span>{companionConnected ? 'Companion Live' : 'In-Game HUD'}</span>
-        </button>
+          {gameToolsOpen && (
+            <div
+              data-testid="game-tools-popover"
+              className="absolute right-0 mt-1.5 w-72 rounded-xl bg-[#111116] border border-white/[0.12] shadow-2xl p-2 space-y-1 z-40"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
+                Storage &amp; Performance
+              </div>
 
-        {/* Always-on-top Pop-Out Floating HUD (Document PiP / Canvas PiP) */}
-        <button
-          type="button"
-          onClick={onToggleFloatingHud}
-          aria-pressed={isFloatingHudOpen}
-          data-testid="popout-hud-btn"
-          title="Pop out a floating always-on-top Recording Status HUD visible above borderless games"
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-            isFloatingHudOpen
-              ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
-              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-          }`}
-        >
-          <PictureInPicture2 className="w-3 h-3" />
-          <span>{isFloatingHudOpen ? 'HUD Popped Out' : 'Pop Out HUD'}</span>
-        </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onPickDiskDirectory();
+                  setGameToolsOpen(false);
+                }}
+                data-testid="pick-disk-folder-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <HardDrive className="w-3.5 h-3.5 text-[#34D399]" />
+                  <span>100GB+ Disk Folder</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#34D399] truncate max-w-[96px]">
+                  {diskTargetInfo.mode === 'direct-disk' ? 'SSD Direct' : 'OPFS Auto'}
+                </span>
+              </button>
 
-        {/* Zero-Lag / Eco Preview Toggle */}
-        <button
-          type="button"
-          onClick={() => {
-            setLowOverheadPreview((prev) => {
-              const next = !prev;
-              onStatusNotice(
-                next
-                  ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
-                  : '60fps Preview ON — silky-smooth live preview'
-              );
-              return next;
-            });
-          }}
-          aria-pressed={lowOverheadPreview}
-          data-testid="eco-preview-btn"
-          title="Switch between silky 60fps preview and ultra-low-CPU Eco Preview while gaming"
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-            lowOverheadPreview
-              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
-              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-          }`}
-        >
-          <Zap className="w-3 h-3" />
-          <span>{lowOverheadPreview ? 'Eco Preview' : '60fps Preview'}</span>
-        </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLowOverheadPreview((prev) => {
+                    const next = !prev;
+                    onStatusNotice(
+                      next
+                        ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
+                        : '60fps Preview ON — silky-smooth live preview'
+                    );
+                    return next;
+                  });
+                }}
+                data-testid="eco-preview-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Zap className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Preview Performance</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {lowOverheadPreview ? 'Eco Mode' : '60fps'}
+                </span>
+              </button>
+
+              <div className="my-1 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
+                In-Game HUD &amp; Automation
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (companionConnected) {
+                    onStatusNotice(
+                      'Windows Companion active — Auto Game Detect, In-Game HUD & Global F9/F10 Hotkeys running.'
+                    );
+                  } else {
+                    onConnectCompanion();
+                  }
+                }}
+                onDoubleClick={onOpenInstaller}
+                data-testid="companion-status-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Radio
+                    className={`w-3.5 h-3.5 ${
+                      companionConnected ? 'text-emerald-400 animate-pulse' : 'text-[#A1A1AA]'
+                    }`}
+                  />
+                  <span>Windows Companion</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    companionConnected ? 'text-emerald-400' : 'text-[#71717A]'
+                  }`}
+                >
+                  {companionConnected ? 'Connected' : 'Connect'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleAutoRecordOnGame();
+                }}
+                data-testid="toggle-autorecord-game-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#FB7185]" />
+                  <span>Auto-Record on Game Launch</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    state.settings.autoRecordOnGameLaunch ? 'text-emerald-400' : 'text-[#71717A]'
+                  }`}
+                >
+                  {state.settings.autoRecordOnGameLaunch ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleDualCanvasVertical}
+                data-testid="toggle-dual-canvas-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <RectangleVertical className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>Dual-Canvas (16:9 + 9:16)</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    state.settings.dualCanvasVerticalEnabled ? 'text-emerald-400' : 'text-[#71717A]'
+                  }`}
+                >
+                  {state.settings.dualCanvasVerticalEnabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleAudioSpikeAutoHighlight}
+                data-testid="toggle-audio-spike-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Bookmark className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <span>Audio-Spike Auto-Highlights</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    state.settings.autoHighlightOnAudioSpike ? 'text-emerald-400' : 'text-[#71717A]'
+                  }`}
+                >
+                  {state.settings.autoHighlightOnAudioSpike ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleFloatingHud();
+                  setGameToolsOpen(false);
+                }}
+                data-testid="popout-hud-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <PictureInPicture2 className="w-3.5 h-3.5 text-[#FB7185]" />
+                  <span>Pop Out Floating HUD</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {isFloatingHudOpen ? 'Open' : 'Launch'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePrivateHud}
+                data-testid="toggle-private-hud-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  {state.settings.privateHud.enabled ? (
+                    <EyeOff className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                  )}
+                  <span>Private Canvas HUD ({state.settings.hotkeys.toggleHud})</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {state.settings.privateHud.enabled ? 'Visible' : 'Hidden'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePrivacyShield}
+                data-testid="privacy-shield-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  {privacyShieldActive ? (
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#FB7185]" />
+                  ) : (
+                    <Shield className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                  )}
+                  <span>Privacy Shield ({state.settings.hotkeys.privacyShield})</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    privacyShieldActive ? 'text-[#FB7185]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {privacyShieldActive ? 'ACTIVE' : 'Standby'}
+                </span>
+              </button>
+
+              <div className="my-1 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
+                Mobile Remote
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenRemoteDeck();
+                  setGameToolsOpen(false);
+                }}
+                data-testid="open-remote-deck-btn"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Smartphone className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>Phone Stream Deck (QR)</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#38BDF8]">QR Pair</span>
+              </button>
+
+              {onOpenGuestRoom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenGuestRoom();
+                    setGameToolsOpen(false);
+                  }}
+                  data-testid="open-guest-room-btn"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Users className="w-3.5 h-3.5 text-[#FB7185]" />
+                    <span>Co-Stream Guest Cam</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      guestConnected ? 'text-emerald-400' : 'text-[#FB7185]'
+                    }`}
+                  >
+                    {guestConnected ? 'LIVE' : 'Invite'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Monitor Layout Switcher: Auto / Vertical / Wide */}
         <div
@@ -1039,47 +1380,6 @@ export function StudioView({
             );
           })}
         </div>
-
-        {!isVerticalWorkspace && (
-          <button
-            type="button"
-            onClick={onTogglePrivacyShield}
-            aria-pressed={privacyShieldActive}
-            data-testid="privacy-shield-btn"
-            title={`Instant Privacy Shield — blanks output & mutes mic (${state.settings.hotkeys.privacyShield})`}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              privacyShieldActive
-                ? 'bg-[#E11D48]/20 text-[#FDA4AF] border border-[#E11D48]/45'
-                : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-            }`}
-          >
-            {privacyShieldActive ? (
-              <ShieldAlert className="w-3.5 h-3.5" />
-            ) : (
-              <Shield className="w-3.5 h-3.5" />
-            )}
-            <span>{privacyShieldActive ? 'Shield On' : 'Privacy Shield'}</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onTogglePrivateHud}
-          aria-pressed={state.settings.privateHud.enabled}
-          title={`Toggle private non-recorded HUD (${state.settings.hotkeys.toggleHud})`}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-            state.settings.privateHud.enabled
-              ? 'bg-white/[0.1] text-[#FAFAFA] border border-white/[0.14]'
-              : 'bg-[#111114] text-[#A1A1AA] border border-white/[0.07] hover:text-[#FAFAFA]'
-          }`}
-        >
-          {state.settings.privateHud.enabled ? (
-            <EyeOff className="w-3.5 h-3.5" />
-          ) : (
-            <Eye className="w-3.5 h-3.5" />
-          )}
-          <span>Private HUD</span>
-        </button>
 
         {!isVerticalWorkspace && (
           <button
@@ -1204,6 +1504,8 @@ export function StudioView({
                 isLive={isLive}
                 viewerSnapshot={viewerSnapshot}
                 diskTelemetry={diskTelemetry}
+                diskSpaceHealth={diskSpaceHealth}
+                audioDuckingEnabled={state.settings.audioDuckingEnabled}
                 hotkeyStart={state.settings.hotkeys.startRecord}
                 hotkeyPause={state.settings.hotkeys.pauseResume}
               />
@@ -1248,6 +1550,8 @@ export function StudioView({
             isLive={isLive}
             viewerSnapshot={viewerSnapshot}
             diskTelemetry={diskTelemetry}
+            diskSpaceHealth={diskSpaceHealth}
+            audioDuckingEnabled={state.settings.audioDuckingEnabled}
             hotkeyStart={state.settings.hotkeys.startRecord}
             hotkeyPause={state.settings.hotkeys.pauseResume}
           />
@@ -1505,13 +1809,43 @@ export function StudioView({
               </button>
 
               {replayBufferActive && (
-                <button
-                  type="button"
-                  onClick={onSaveReplay}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>Save Clip</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onSaveReplay}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Save Clip</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="instant-replay-btn"
+                    onClick={instantReplayFeed ? onStopInstantReplay : onTriggerInstantReplay}
+                    title="Play rolling replay live inside an on-stream Picture-in-Picture frame"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      instantReplayFeed
+                        ? 'bg-[#E11D48] text-white'
+                        : 'bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/40 text-[#FDA4AF]'
+                    }`}
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>{instantReplayFeed ? 'Stop Replay' : 'On-Stream Replay'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="instant-replay-slowmo-btn"
+                    onClick={onToggleInstantReplaySlowMo}
+                    aria-pressed={instantReplaySlowMo}
+                    title="Toggle 0.5x Slow-Motion for On-Stream Instant Replay"
+                    className={`px-2 py-1.5 rounded-xl text-[11px] font-mono font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                      instantReplaySlowMo
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-[#18181D] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    0.5x
+                  </button>
+                </>
               )}
 
               <button
@@ -1527,13 +1861,13 @@ export function StudioView({
         </div>
       </main>
 
-      {/* Right Floating Dock: Tabbed Inspector & Mixer | Real-Time Live Chat */}
-      <aside className="w-full lg:w-[300px] shrink-0 lg:rounded-2xl kexo-panel border-t lg:border flex flex-col min-h-0 overflow-hidden">
+      {/* Right Floating Dock: Tabbed Inspector & Mixer | Soundboard & Alerts | Real-Time Live Chat */}
+      <aside className="w-full lg:w-[308px] shrink-0 lg:rounded-2xl kexo-panel border-t lg:border flex flex-col min-h-0 overflow-hidden">
         <div className="p-2 border-b border-white/[0.06] shrink-0">
           <div
             role="tablist"
             aria-label="Right studio dock"
-            className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]"
+            className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]"
           >
             <button
               type="button"
@@ -1541,14 +1875,29 @@ export function StudioView({
               aria-selected={widescreenRightTab === 'controls'}
               data-testid="right-dock-tab-controls"
               onClick={() => setWidescreenRightTab('controls')}
-              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 widescreenRightTab === 'controls'
                   ? 'bg-white/[0.12] text-[#FAFAFA]'
                   : 'text-[#71717A] hover:text-[#D4D4D8]'
               }`}
             >
-              <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Mixer &amp; Edit</span>
+              <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Mixer</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={widescreenRightTab === 'fx'}
+              data-testid="right-dock-tab-fx"
+              onClick={() => setWidescreenRightTab('fx')}
+              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                widescreenRightTab === 'fx'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              <Music2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>FX &amp; Alerts</span>
             </button>
             <button
               type="button"
@@ -1556,14 +1905,14 @@ export function StudioView({
               aria-selected={widescreenRightTab === 'chat'}
               data-testid="right-dock-tab-chat"
               onClick={() => setWidescreenRightTab('chat')}
-              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 widescreenRightTab === 'chat'
                   ? 'bg-white/[0.12] text-[#FAFAFA]'
                   : 'text-[#71717A] hover:text-[#D4D4D8]'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Live Chat</span>
+              <MessageSquare className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Chat</span>
             </button>
           </div>
         </div>
@@ -1572,6 +1921,10 @@ export function StudioView({
           <div className="flex-1 overflow-y-auto">
             <SourceInspector
               source={selectedSource}
+              secondaryCameraLive={secondaryCameraLive}
+              onToggleSecondaryCamera={onToggleSecondaryCamera}
+              guestConnected={guestConnected}
+              onOpenGuestRoom={onOpenGuestRoom}
               onUpdateSource={(patch) => {
                 if (editableScene && selectedSource) {
                   onUpdateSource(editableScene.id, selectedSource.id, patch);
@@ -1586,6 +1939,62 @@ export function StudioView({
               onToggleMicLive={onToggleMicCapture}
               onUpdateChannel={onUpdateAudioChannel}
             />
+          </div>
+        ) : widescreenRightTab === 'fx' ? (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <div className="px-3 pt-2 pb-1.5 border-b border-white/[0.06] shrink-0">
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]">
+                <button
+                  type="button"
+                  data-testid="fx-subtab-sfx"
+                  onClick={() => setFxSubTab('sfx')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                    fxSubTab === 'sfx'
+                      ? 'bg-white/[0.12] text-[#FAFAFA]'
+                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                  }`}
+                >
+                  SFX &amp; Alerts
+                </button>
+                <button
+                  type="button"
+                  data-testid="fx-subtab-widgets"
+                  onClick={() => setFxSubTab('widgets')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                    fxSubTab === 'widgets'
+                      ? 'bg-white/[0.12] text-[#FAFAFA]'
+                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                  }`}
+                >
+                  Widgets &amp; CC
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {fxSubTab === 'sfx' ? (
+                <SoundAlertsDock
+                  pads={state.soundboardPads}
+                  onTriggerPad={onTriggerSoundPad}
+                  onUpdatePadVolume={onUpdateSoundPadVolume}
+                  onAddCustomPad={onAddCustomSoundPad}
+                  onDeleteCustomPad={onDeleteCustomSoundPad}
+                  onTriggerAlert={onTriggerStreamAlert}
+                />
+              ) : (
+                <WidgetsCaptionsDock
+                  captions={state.captions}
+                  liveCaptionText={liveCaptionText}
+                  speechListening={speechListening}
+                  speechSupported={speechSupported}
+                  recordedCuesCount={recordedCuesCount}
+                  widgets={state.widgets}
+                  onUpdateCaptions={onUpdateCaptions}
+                  onSendManualCaption={onSendManualCaption}
+                  onClearCaption={onClearCaption}
+                  onUpdateWidgets={onUpdateWidgets}
+                />
+              )}
+            </div>
           </div>
         ) : (
           <LiveChatDock

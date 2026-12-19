@@ -1,16 +1,34 @@
 import React from 'react';
-import { Maximize2, RotateCcw, Upload } from 'lucide-react';
+import { Camera, Maximize2, RotateCcw, Sparkles, Upload, Users } from 'lucide-react';
 import { BASE_HEIGHT, BASE_WIDTH, DEFAULT_FILTERS } from '../data/defaultStudio';
-import { SceneSource, TrgvcMotionVariant } from '../types/studio';
+import {
+  CameraSlot,
+  FacecamBorderStyle,
+  FacecamShape,
+  SceneSource,
+  TrgvcMotionVariant,
+  VirtualBgMode,
+} from '../types/studio';
 import { getTrgvcTemplateMeta, TRGVC_ACCENT_SWATCHES, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SourceInspectorProps {
   source: SceneSource | null;
   onUpdateSource: (patch: Partial<SceneSource>) => void;
+  secondaryCameraLive?: boolean;
+  onToggleSecondaryCamera?: () => void;
+  guestConnected?: boolean;
+  onOpenGuestRoom?: () => void;
 }
 
-export function SourceInspector({ source, onUpdateSource }: SourceInspectorProps) {
+export function SourceInspector({
+  source,
+  onUpdateSource,
+  secondaryCameraLive = false,
+  onToggleSecondaryCamera,
+  guestConnected = false,
+  onOpenGuestRoom,
+}: SourceInspectorProps) {
   if (!source) {
     return (
       <section aria-label="Source Inspector" className="px-4 py-5 border-b border-white/[0.06]">
@@ -500,11 +518,317 @@ export function SourceInspector({ source, onUpdateSource }: SourceInspectorProps
           </div>
         </div>
 
-        {/* Chroma Key toggle for camera / display */}
-        {(source.kind === 'camera' || source.kind === 'display') && (
+        {/* Virtual Camera Studio (No Green Screen) for camera layers */}
+        {source.kind === 'camera' && (
+          <div
+            data-testid="virtual-cam-panel"
+            className="pt-3 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                <span className="text-xs font-semibold text-[#FAFAFA]">
+                  Virtual Camera (No Green Screen)
+                </span>
+              </div>
+              <span className="font-mono text-[10px] text-[#71717A] capitalize">
+                {source.filters.virtualBgMode || 'off'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: 'off', label: 'Off' },
+                  { id: 'blur', label: 'Blur' },
+                  { id: 'spotlight', label: 'Spot' },
+                  { id: 'cutout', label: 'Cutout' },
+                ] as { id: VirtualBgMode; label: string }[]
+              ).map((m) => {
+                const active = (source.filters.virtualBgMode || 'off') === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`vcam-mode-${m.id}`}
+                    onClick={() => updateFilters({ virtualBgMode: m.id })}
+                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-[#38BDF8]/15 border-[#38BDF8]/45 text-[#FAFAFA]'
+                        : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(source.filters.virtualBgMode || 'off') === 'blur' && (
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="text-[#A1A1AA]">Background Blur</span>
+                  <span className="font-mono text-[#E4E4E7]">
+                    {source.filters.virtualBgBlurPx ?? 12} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={24}
+                  step={1}
+                  value={source.filters.virtualBgBlurPx ?? 12}
+                  aria-label="Virtual camera background blur strength"
+                  onChange={(e) => updateFilters({ virtualBgBlurPx: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+            )}
+
+            {(source.filters.virtualBgMode || 'off') !== 'off' && (
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="text-[#A1A1AA]">Portrait Edge Feather</span>
+                  <span className="font-mono text-[#E4E4E7]">
+                    {source.filters.virtualBgFeather ?? 28}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={60}
+                  step={2}
+                  value={source.filters.virtualBgFeather ?? 28}
+                  aria-label="Virtual camera edge feather"
+                  onChange={(e) => updateFilters({ virtualBgFeather: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+            )}
+
+            {(source.filters.virtualBgMode || 'off') === 'cutout' && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#A1A1AA]">Studio Backdrop Color</span>
+                <div className="flex items-center gap-1.5">
+                  {['#111827', '#1E1B4B', '#18181B', '#064E3B'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => updateFilters({ virtualBgColor: hex })}
+                      aria-label={`Set studio backdrop ${hex}`}
+                      className={`w-5 h-5 rounded border ${
+                        (source.filters.virtualBgColor || '#111827').toLowerCase() === hex.toLowerCase()
+                          ? 'border-white scale-110'
+                          : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Custom virtual backdrop color"
+                    value={source.filters.virtualBgColor || '#111827'}
+                    onChange={(e) => updateFilters({ virtualBgColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-white/[0.14] bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-xs text-[#E4E4E7]">
+              <span>Auto Face-Center Framing</span>
+              <ToggleSwitch
+                checked={Boolean(source.filters.autoFaceCenter)}
+                onChange={(v) => updateFilters({ autoFaceCenter: v })}
+                ariaLabel="Toggle auto face-center framing"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Pro Facecam Frames, Dual-Cam & Guest Cam controls */}
+        {(source.kind === 'camera' || source.kind === 'guest') && (
+          <div
+            data-testid="facecam-frame-panel"
+            className="pt-3 border-t border-white/[0.06] space-y-2.5"
+          >
+            <div className="flex items-center justify-between text-xs text-[#E4E4E7]">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                {source.kind === 'guest' ? (
+                  <Users className="w-3.5 h-3.5 text-[#FB7185]" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-[#38BDF8]" />
+                )}
+                {source.kind === 'guest' ? 'Co-Stream Guest Frame' : 'Pro Facecam & Dual-Cam'}
+              </span>
+              <span className="text-[10px] font-mono text-[#71717A] uppercase">
+                {source.settings.cameraShape || 'rect'}
+              </span>
+            </div>
+
+            {source.kind === 'camera' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'primary', label: 'Primary Cam' },
+                      { id: 'secondary', label: '2nd / Hand Cam' },
+                    ] as { id: CameraSlot; label: string }[]
+                  ).map((slot) => {
+                    const active = (source.settings.cameraSlot || 'primary') === slot.id;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        data-testid={`camera-slot-${slot.id}`}
+                        onClick={() => updateSettings({ cameraSlot: slot.id })}
+                        className={`px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                          active
+                            ? 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#FAFAFA]'
+                            : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {source.settings.cameraSlot === 'secondary' && onToggleSecondaryCamera && (
+                  <button
+                    type="button"
+                    data-testid="toggle-secondary-cam-btn"
+                    onClick={onToggleSecondaryCamera}
+                    className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      secondaryCameraLive
+                        ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#34D399]'
+                        : 'bg-[#18181D] border-white/[0.12] text-[#FAFAFA] hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {secondaryCameraLive ? 'Stop 2nd / Hand Cam' : 'Start 2nd / Hand Cam'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {source.kind === 'guest' && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={source.settings.guestLabel || ''}
+                  onChange={(e) => updateSettings({ guestLabel: e.target.value })}
+                  placeholder="Guest Display Name (e.g. Duo Teammate)"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.08] text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/25"
+                />
+                {onOpenGuestRoom && (
+                  <button
+                    type="button"
+                    onClick={onOpenGuestRoom}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#E11D48]/15 border border-[#E11D48]/40 text-[#FDA4AF] hover:bg-[#E11D48]/25 transition-colors"
+                  >
+                    {guestConnected ? 'Guest Live · Manage Invite Room' : 'Open Guest Invite Link & QR'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div>
+              <span className="block text-[11px] text-[#A1A1AA] mb-1">Frame Shape</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'rect', label: 'Rect' },
+                    { id: 'squircle', label: 'Squircle' },
+                    { id: 'circle', label: 'Circle' },
+                    { id: 'hex', label: 'Hex' },
+                  ] as { id: FacecamShape; label: string }[]
+                ).map((shape) => {
+                  const active = (source.settings.cameraShape || 'rect') === shape.id;
+                  return (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      data-testid={`facecam-shape-${shape.id}`}
+                      onClick={() => updateSettings({ cameraShape: shape.id })}
+                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                        active
+                          ? 'bg-[#E11D48]/15 border-[#E11D48]/40 text-[#FAFAFA]'
+                          : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                      }`}
+                    >
+                      {shape.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-[11px] text-[#A1A1AA] mb-1">Border Style</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'none', label: 'None' },
+                    { id: 'solid', label: 'Solid' },
+                    { id: 'neon-ring', label: 'Neon Ring' },
+                  ] as { id: FacecamBorderStyle; label: string }[]
+                ).map((style) => {
+                  const active = (source.settings.cameraBorderStyle || 'none') === style.id;
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      data-testid={`facecam-border-${style.id}`}
+                      onClick={() => updateSettings({ cameraBorderStyle: style.id })}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                        active
+                          ? 'bg-[#E11D48]/15 border-[#E11D48]/40 text-[#FAFAFA]'
+                          : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                      }`}
+                    >
+                      {style.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {(source.settings.cameraBorderStyle === 'solid' ||
+              source.settings.cameraBorderStyle === 'neon-ring') && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#A1A1AA]">Ring Color</span>
+                <div className="flex items-center gap-1.5">
+                  {['#E11D48', '#38BDF8', '#10B981', '#A855F7', '#F59E0B'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => updateSettings({ cameraBorderColor: hex })}
+                      aria-label={`Set frame ring color ${hex}`}
+                      className={`w-4 h-4 rounded-full border ${
+                        (source.settings.cameraBorderColor || '#E11D48').toLowerCase() === hex.toLowerCase()
+                          ? 'border-white scale-110'
+                          : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Custom facecam ring color"
+                    value={source.settings.cameraBorderColor || '#E11D48'}
+                    onChange={(e) => updateSettings({ cameraBorderColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-white/[0.14] bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Real-Time Green Screen Chroma Key for camera / guest / display */}
+        {(source.kind === 'camera' || source.kind === 'guest' || source.kind === 'display') && (
           <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
             <div className="flex items-center justify-between text-xs text-[#E4E4E7]">
-              <span>Chroma Key Filter</span>
+              <span>Green Screen Chroma Key</span>
               <ToggleSwitch
                 checked={source.filters.chromaKeyEnabled}
                 onChange={(v) => updateFilters({ chromaKeyEnabled: v })}
@@ -512,20 +836,67 @@ export function SourceInspector({ source, onUpdateSource }: SourceInspectorProps
               />
             </div>
             {source.filters.chromaKeyEnabled && (
-              <div>
-                <div className="flex justify-between text-[11px] mb-1.5">
-                  <span className="text-[#A1A1AA]">Key Similarity</span>
-                  <span className="font-mono text-[#E4E4E7]">{source.filters.chromaKeySimilarity}%</span>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#A1A1AA]">Key Color</span>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { hex: '#00b140', title: 'Chroma Green' },
+                      { hex: '#0047bb', title: 'Chroma Blue' },
+                      { hex: '#ff00ff', title: 'Chroma Magenta' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        title={preset.title}
+                        onClick={() => updateFilters({ chromaKeyColor: preset.hex })}
+                        className={`w-5 h-5 rounded border ${
+                          (source.filters.chromaKeyColor || '#00b140').toLowerCase() === preset.hex
+                            ? 'border-white scale-110'
+                            : 'border-white/20'
+                        }`}
+                        style={{ backgroundColor: preset.hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom chroma key color"
+                      value={source.filters.chromaKeyColor || '#00b140'}
+                      onChange={(e) => updateFilters({ chromaKeyColor: e.target.value })}
+                      className="w-6 h-5 rounded border border-white/[0.14] bg-transparent cursor-pointer"
+                    />
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={95}
-                  value={source.filters.chromaKeySimilarity}
-                  aria-label="Chroma key similarity"
-                  onChange={(e) => updateFilters({ chromaKeySimilarity: Number(e.target.value) })}
-                  className="studio-slider w-full"
-                />
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-[#A1A1AA]">Key Similarity</span>
+                    <span className="font-mono text-[#E4E4E7]">{source.filters.chromaKeySimilarity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    value={source.filters.chromaKeySimilarity}
+                    aria-label="Chroma key similarity"
+                    onChange={(e) => updateFilters({ chromaKeySimilarity: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-[#A1A1AA]">Edge Smoothness</span>
+                    <span className="font-mono text-[#E4E4E7]">{source.filters.chromaKeySmoothness ?? 18}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={2}
+                    max={50}
+                    value={source.filters.chromaKeySmoothness ?? 18}
+                    aria-label="Chroma key smoothness"
+                    onChange={(e) => updateFilters({ chromaKeySmoothness: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </div>
               </div>
             )}
           </div>

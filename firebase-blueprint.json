@@ -385,6 +385,288 @@
         "role",
         "createdAt"
       ]
+    },
+    "SquadClip": {
+      "title": "SquadClip",
+      "description": "Cloud Squad Clip Vault highlight metadata with lightweight JPEG poster (<= 65KB) and Hype counter.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "authorTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "gameName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "durationSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "aspect": {
+          "type": "string",
+          "enum": ["16:9", "9:16"]
+        },
+        "resolution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "posterDataUrl": {
+          "type": "string",
+          "maxLength": 65000
+        },
+        "shareUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "likesCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["squad"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "authorTag",
+        "title",
+        "gameName",
+        "durationSec",
+        "aspect",
+        "resolution",
+        "posterDataUrl",
+        "shareUrl",
+        "likesCount",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioBackup": {
+      "title": "StudioBackup",
+      "description": "Owner-only multi-PC Cloud Studio Backup stored as native Maps and bounded Lists under /users/{userId}/studioBackups/{profileId}.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "sceneCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "sceneNames": {
+          "type": "array",
+          "maxItems": 24,
+          "items": {
+            "type": "string",
+            "maxLength": 48
+          }
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "resolution": { "type": "string", "maxLength": 32 },
+            "fps": { "type": "integer", "minimum": 15, "maximum": 240 },
+            "format": { "type": "string", "maxLength": 32 },
+            "rateControl": { "type": "string", "maxLength": 16 },
+            "studioLayout": { "type": "string", "maxLength": 24 },
+            "dualCanvasVerticalEnabled": { "type": "boolean" },
+            "autoHighlightOnAudioSpike": { "type": "boolean" },
+            "audioDuckingEnabled": { "type": "boolean" },
+            "audioDuckingAmountDb": { "type": "integer", "minimum": -24, "maximum": 0 },
+            "hotkeysEnabled": { "type": "boolean" },
+            "activeGameName": { "type": "string", "maxLength": 60 }
+          }
+        },
+        "hotkeys": {
+          "type": "object",
+          "properties": {
+            "startRecord": { "type": "string", "maxLength": 32 },
+            "pauseResume": { "type": "string", "maxLength": 32 },
+            "stopRecord": { "type": "string", "maxLength": 32 },
+            "toggleHud": { "type": "string", "maxLength": 32 },
+            "privacyShield": { "type": "string", "maxLength": 32 },
+            "screenshot": { "type": "string", "maxLength": 32 },
+            "saveReplay": { "type": "string", "maxLength": 32 },
+            "toggleMuteMic": { "type": "string", "maxLength": 32 },
+            "transition": { "type": "string", "maxLength": 32 }
+          }
+        },
+        "audioLevels": {
+          "type": "object",
+          "properties": {
+            "micDb": { "type": "number", "minimum": -60, "maximum": 6 },
+            "desktopDb": { "type": "number", "minimum": -60, "maximum": 6 },
+            "mediaDb": { "type": "number", "minimum": -60, "maximum": 6 }
+          }
+        },
+        "widgets": {
+          "type": "object",
+          "properties": {
+            "goalLabel": { "type": "string", "maxLength": 48 },
+            "goalCurrent": { "type": "integer", "minimum": 0 },
+            "goalTarget": { "type": "integer", "minimum": 1 },
+            "wins": { "type": "integer", "minimum": 0 },
+            "kills": { "type": "integer", "minimum": 0 },
+            "deaths": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "captionsEnabled": { "type": "boolean" },
+        "captionsStyle": {
+          "type": "string",
+          "enum": ["cinematic", "shorts-pop", "minimal-pill"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "profileName",
+        "appVersion",
+        "sceneCount",
+        "sceneNames",
+        "settings",
+        "hotkeys",
+        "audioLevels",
+        "widgets",
+        "captionsEnabled",
+        "captionsStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RemoteDeckSession": {
+      "title": "RemoteDeckSession",
+      "description": "Owner-only Phone/Tablet Stream Deck command and live status sync session under /users/{userId}/remoteDecks/{sessionId}.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastCommand": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "toggle_record",
+            "toggle_pause",
+            "save_replay",
+            "instant_replay",
+            "toggle_mic_mute",
+            "toggle_privacy",
+            "screenshot",
+            "switch_scene",
+            "play_sfx",
+            "trigger_alert",
+            "inc_win",
+            "inc_kill",
+            "inc_death"
+          ]
+        },
+        "lastCommandArg": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "commandNonce": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "isRecording": { "type": "boolean" },
+        "isPaused": { "type": "boolean" },
+        "micMuted": { "type": "boolean" },
+        "privacyShield": { "type": "boolean" },
+        "activeSceneName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "wins": { "type": "integer", "minimum": 0 },
+        "kills": { "type": "integer", "minimum": 0 },
+        "deaths": { "type": "integer", "minimum": 0 },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "sessionId",
+        "lastCommand",
+        "lastCommandArg",
+        "commandNonce",
+        "isRecording",
+        "isPaused",
+        "micMuted",
+        "privacyShield",
+        "activeSceneName",
+        "wins",
+        "kills",
+        "deaths",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -419,6 +701,18 @@
     "/chatRooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time immutable chat messages gated by parent chatRoom existence and verified auth."
+    },
+    "/squadClips/{clipId}": {
+      "schema": { "$ref": "#/entities/SquadClip" },
+      "description": "Cloud Squad Clip Vault entries scoped to authenticated squad visibility with owner-only deletion and +1 Hype increments."
+    },
+    "/users/{userId}/studioBackups/{profileId}": {
+      "schema": { "$ref": "#/entities/StudioBackup" },
+      "description": "Owner-only multi-PC Cloud Studio Backup stored as native Maps and bounded Lists."
+    },
+    "/users/{userId}/remoteDecks/{sessionId}": {
+      "schema": { "$ref": "#/entities/RemoteDeckSession" },
+      "description": "Owner-only Phone/Tablet Stream Deck command & live telemetry sync session."
     }
   }
 }

@@ -1,44 +1,84 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { RefreshCw, X } from 'lucide-react';
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AutoUpdaterModal } from './components/AutoUpdaterModal';
 import { DesktopInstallerModal } from './components/DesktopInstallerModal';
 import { FriendsView } from './components/FriendsView';
+import { GuestJoinView } from './components/GuestJoinView';
+import { GuestRoomModal } from './components/GuestRoomModal';
 import { LiveStreamView } from './components/LiveStreamView';
+import { MobileRemoteDeckView } from './components/MobileRemoteDeckView';
 import { ObsImportCommitPayload } from './components/ObsImportPanel';
 import { PluginsView } from './components/PluginsView';
 import { PresetsView } from './components/PresetsView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RecordingsView } from './components/RecordingsView';
+import { RemoteDeckModal } from './components/RemoteDeckModal';
 import { SettingsView } from './components/SettingsView';
 import { StudioView } from './components/StudioView';
 import { TopBar } from './components/TopBar';
 import { INITIAL_STUDIO_STATE } from './data/defaultStudio';
+import { LiveInstantReplayFeed } from './engine/canvasCompositor';
 import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
 import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useFloatingHud } from './hooks/useFloatingHud';
 import { useWindowsCompanion } from './hooks/useWindowsCompanion';
-import { auth, db, testFirestoreConnection } from './lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnection,
+} from './lib/firebase';
 import { CompanionHotkeyAction } from './utils/companionBridge';
 import { DiskWriteTelemetry } from './utils/diskRecording';
+import {
+  evaluateDiskSpaceHealth,
+  formatRecoveredOpfsName,
+  RecoverableOpfsRecording,
+} from './utils/marathonSafety';
 import {
   AppTab,
   AudioChannel,
   AutomationMacro,
+  CaptionCue,
+  LiveCaptionsConfig,
   ObsLogEntry,
   RecordingChapter,
   RecordingItem,
   RecordingPreset,
   Scene,
   SceneSource,
+  SoundboardPad,
   SourceKind,
+  StreamAlertEvent,
+  StreamAlertKind,
+  StreamWidgetsConfig,
   StudioPlugin,
   StudioSettings,
   StudioState,
   TransitionKind,
 } from './types/studio';
+import {
+  createCustomSoundboardPad,
+  createStreamAlertEvent,
+  matchSoundboardHotkey,
+  sanitizeSquadClipInput,
+  STREAM_ALERT_TEMPLATES,
+} from './utils/broadcastFx';
+import { generateKexoTag } from './utils/friendsLogic';
 import {
   buildRecordingFilename,
   detectGameTitleFromTrackLabel,
@@ -71,11 +111,30 @@ import {
   updateAudioChannel,
   updateSceneById,
 } from './utils/studioLogic';
+import { KEXO_APP_VERSION } from './utils/desktopInstaller';
+import {
+  applyCloudBackupToState,
+  buildCloudBackupPayload,
+  buildSrtDocument,
+  DEFAULT_LIVE_CAPTIONS,
+  DEFAULT_STREAM_WIDGETS,
+  generateRemoteSessionId,
+  parseRemoteRouteParams,
+  RemoteCommandType,
+  RemoteDeckCommandMessage,
+  RemoteDeckStateSnapshot,
+  StudioCloudBackupPayload,
+  validateLocalBackupJson,
+} from './utils/studioProFeatures';
 import {
   createTrgvcMotionSource,
   createTrgvcScene,
   mergeTrgvcScenesWithSaved,
 } from './utils/trgvcScenes';
+import {
+  generateGuestRoomId,
+  parseGuestRouteParams,
+} from './utils/studioV26Features';
 
 const STORAGE_KEY = 'trgvc_capvyr_state_v1';
 
@@ -139,6 +198,45 @@ function loadInitialState(): StudioState {
         Array.isArray(parsed.audioChannels) && parsed.audioChannels.length > 0
           ? parsed.audioChannels
           : INITIAL_STUDIO_STATE.audioChannels,
+      soundboardPads:
+        Array.isArray(parsed.soundboardPads) && parsed.soundboardPads.length > 0
+          ? parsed.soundboardPads
+          : INITIAL_STUDIO_STATE.soundboardPads,
+      captions: {
+        ...DEFAULT_LIVE_CAPTIONS,
+        ...(parsed.captions || {}),
+      },
+      widgets: {
+        goal: {
+          ...DEFAULT_STREAM_WIDGETS.goal,
+          ...(parsed.widgets?.goal || {}),
+        },
+        poll: {
+          ...DEFAULT_STREAM_WIDGETS.poll,
+          ...(parsed.widgets?.poll || {}),
+          options:
+            Array.isArray(parsed.widgets?.poll?.options) && parsed.widgets!.poll!.options.length > 0
+              ? parsed.widgets!.poll!.options
+              : DEFAULT_STREAM_WIDGETS.poll.options,
+        },
+        counter: {
+          ...DEFAULT_STREAM_WIDGETS.counter,
+          ...(parsed.widgets?.counter || {}),
+        },
+        ticker: {
+          ...DEFAULT_STREAM_WIDGETS.ticker,
+          ...(parsed.widgets?.ticker || {}),
+          items:
+            Array.isArray(parsed.widgets?.ticker?.items) && parsed.widgets!.ticker!.items.length > 0
+              ? parsed.widgets!.ticker!.items
+              : DEFAULT_STREAM_WIDGETS.ticker.items,
+        },
+        timer: {
+          ...DEFAULT_STREAM_WIDGETS.timer,
+          ...(parsed.widgets?.timer || {}),
+          running: false,
+        },
+      },
     };
   } catch {
     return INITIAL_STUDIO_STATE;
@@ -187,6 +285,36 @@ export default function App() {
   const [updaterOpen, setUpdaterOpen] = useState(false);
   const [studioLiveFps, setStudioLiveFps] = useState<number>(() => INITIAL_STUDIO_STATE.settings.fps);
   const [diskTelemetry, setDiskTelemetry] = useState<DiskWriteTelemetry | null>(null);
+  const [recoverableSessions, setRecoverableSessions] = useState<RecoverableOpfsRecording[]>([]);
+  const [recoveringOpfs, setRecoveringOpfs] = useState<string | null>(null);
+
+  // v2.4.0 Broadcast FX: Live Stream Alerts, On-Stream Instant Replay & Squad Clip Sharing
+  const [activeAlert, setActiveAlert] = useState<StreamAlertEvent | null>(null);
+  const [instantReplayFeed, setInstantReplayFeed] = useState<LiveInstantReplayFeed | null>(null);
+  const [instantReplaySlowMo, setInstantReplaySlowMo] = useState(true);
+  const [sharingClipId, setSharingClipId] = useState<string | null>(null);
+
+  // v2.5.0: Phone Stream Deck Remote, Live Captions + .SRT, and Cloud Studio Sync
+  const [remoteRoute, setRemoteRoute] = useState(() =>
+    parseRemoteRouteParams(typeof window !== 'undefined' ? window.location.search : '')
+  );
+  const [remoteDeckOpen, setRemoteDeckOpen] = useState(false);
+  const [remoteSessionId, setRemoteSessionId] = useState<string>(() => generateRemoteSessionId());
+  const [liveCaptionText, setLiveCaptionText] = useState('');
+  const [speechListening, setSpeechListening] = useState(false);
+  const [recordedCuesCount, setRecordedCuesCount] = useState(0);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [lastCloudSyncLabel, setLastCloudSyncLabel] = useState<string | null>(null);
+
+  // v2.6.0: Dual-Cam (2nd/Hand Cam) & Built-in WebRTC Co-Stream Guest Cam
+  const [secondaryCameraLive, setSecondaryCameraLive] = useState(false);
+  const [guestRoute, setGuestRoute] = useState(() =>
+    parseGuestRouteParams(typeof window !== 'undefined' ? window.location.search : '')
+  );
+  const [guestRoomOpen, setGuestRoomOpen] = useState(false);
+  const [guestRoomId, setGuestRoomId] = useState<string>(() => generateGuestRoomId());
+  const [guestConnected, setGuestConnected] = useState(false);
+  const [guestLabel, setGuestLabel] = useState('Duo Teammate');
 
   const {
     snapshot: viewerSnapshot,
@@ -234,9 +362,30 @@ export default function App() {
   const activeChaptersRef = useRef<RecordingChapter[]>([]);
   const statusTimerRef = useRef<number | null>(null);
   const preRollTimerRef = useRef<number | null>(null);
+  const alertTimerRef = useRef<number | null>(null);
+  const instantReplayUrlRef = useRef<string | null>(null);
+  const instantReplayVideoRef = useRef<HTMLVideoElement | null>(null);
   const recordDurationRef = useRef(0);
   recordDurationRef.current = recordDurationSec;
   const recordingStartDateRef = useRef<Date>(new Date());
+  const autoStartedByGameRef = useRef(false);
+  const autoPausedForDiskRef = useRef(false);
+  const activeCaptionCuesRef = useRef<CaptionCue[]>([]);
+  const captionClearTimerRef = useRef<number | null>(null);
+  const isRecordingLiveRef = useRef(isRecording);
+  isRecordingLiveRef.current = isRecording;
+  const autoExportSrtRef = useRef(state.captions.autoExportSrt);
+  autoExportSrtRef.current = state.captions.autoExportSrt;
+  const remoteChannelRef = useRef<BroadcastChannel | null>(null);
+  const lastRemoteNonceRef = useRef<number>(0);
+  const guestPcRef = useRef<RTCPeerConnection | null>(null);
+  const guestPollSeqRef = useRef<number>(0);
+
+  const speechSupported = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const w = window as unknown as Record<string, unknown>;
+    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }, []);
 
   const [diskTargetInfo, setDiskTargetInfo] = useState<DiskTargetInfo>(() =>
     mediaEngineRef.current!.getDiskTargetInfo()
@@ -323,12 +472,79 @@ export default function App() {
     mediaEngineRef.current?.syncAudioChannels(state.audioChannels);
   }, [state.audioChannels]);
 
+  // Sync Smart Audio Voice Auto-Ducking parameters with Web Audio graph
+  useEffect(() => {
+    mediaEngineRef.current?.configureAudioDucking(
+      state.settings.audioDuckingEnabled,
+      state.settings.audioDuckingAmountDb
+    );
+  }, [state.settings.audioDuckingEnabled, state.settings.audioDuckingAmountDb]);
+
+  // Scan OPFS on launch for unfinalized recordings from a browser crash or power loss
+  useEffect(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    let cancelled = false;
+    engine
+      .scanRecoverableOpfsSessions()
+      .then((sessions) => {
+        if (!cancelled && sessions.length > 0) {
+          setRecoverableSessions(sessions);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Compute live Marathon Safety disk space health
+  const diskSpaceHealth = useMemo(
+    () =>
+      evaluateDiskSpaceHealth({
+        availableBytes: availableStorageBytes,
+        recordedBytes,
+        warningThresholdGb: state.settings.lowDiskWarningGb,
+        autoPauseOnLowDisk: state.settings.autoPauseOnLowDisk,
+      }),
+    [
+      availableStorageBytes,
+      recordedBytes,
+      state.settings.lowDiskWarningGb,
+      state.settings.autoPauseOnLowDisk,
+    ]
+  );
+
+  // Protect marathon recordings by auto-pausing if disk space hits critical low threshold
+  useEffect(() => {
+    if (!isRecording) {
+      autoPausedForDiskRef.current = false;
+      return;
+    }
+    if (!isPaused && diskSpaceHealth.shouldAutoPause && !autoPausedForDiskRef.current) {
+      autoPausedForDiskRef.current = true;
+      mediaEngineRef.current?.pauseRecording();
+      setIsPaused(true);
+      flashStatus('CRITICAL LOW DISK — Recording auto-paused to protect your file!');
+    }
+  }, [diskSpaceHealth.shouldAutoPause, flashStatus, isPaused, isRecording]);
+
   // Cleanup media engine & broadcaster on unmount
   useEffect(() => {
     const engine = mediaEngineRef.current;
     const broadcaster = broadcasterRef.current;
     return () => {
       if (preRollTimerRef.current) window.clearInterval(preRollTimerRef.current);
+      if (alertTimerRef.current) window.clearTimeout(alertTimerRef.current);
+      if (instantReplayVideoRef.current) {
+        instantReplayVideoRef.current.pause();
+        instantReplayVideoRef.current.src = '';
+        instantReplayVideoRef.current = null;
+      }
+      if (instantReplayUrlRef.current) {
+        URL.revokeObjectURL(instantReplayUrlRef.current);
+        instantReplayUrlRef.current = null;
+      }
       broadcaster?.stopBroadcast();
       engine?.dispose();
     };
@@ -490,6 +706,8 @@ export default function App() {
     }
     recordingStartDateRef.current = new Date();
     activeChaptersRef.current = [];
+    activeCaptionCuesRef.current = [];
+    setRecordedCuesCount(0);
     setRecordDurationSec(0);
     setRecordedBytes(0);
     setIsPaused(false);
@@ -572,14 +790,32 @@ export default function App() {
     setDiskTelemetry(null);
     setDiskTargetInfo(engine.getDiskTargetInfo());
     activeChaptersRef.current = [];
+    autoStartedByGameRef.current = false;
+    autoPausedForDiskRef.current = false;
 
     if (result && (result.totalBytes > 0 || (result.blob && result.blob.size > 0))) {
       const sizeBytes = result.totalBytes > 0 ? result.totalBytes : result.blob?.size || 0;
       const url = result.blob ? URL.createObjectURL(result.blob) : '';
+      const micTrackUrl =
+        result.micTrackBlob && result.micTrackBlob.size > 0
+          ? URL.createObjectURL(result.micTrackBlob)
+          : undefined;
       const fmt = getFormatSpec(state.settings.format);
       const gameName = state.settings.activeGameName.trim() || 'Gameplay';
       const named = buildRecordingFilename(gameName, startDate, fmt.extension);
       const finalFilename = result.filename || named.filename;
+      const recordedCues = [...activeCaptionCuesRef.current];
+      activeCaptionCuesRef.current = [];
+      setRecordedCuesCount(0);
+      let srtUrl: string | undefined;
+      let srtFilename: string | undefined;
+      if (state.captions.autoExportSrt && recordedCues.length > 0) {
+        const srtDoc = buildSrtDocument(recordedCues);
+        if (srtDoc) {
+          srtUrl = URL.createObjectURL(new Blob([srtDoc], { type: 'text/plain;charset=utf-8' }));
+          srtFilename = `${finalFilename.replace(/\.[^.]+$/, '')}.srt`;
+        }
+      }
       const item: RecordingItem = {
         id: `rec-${Date.now().toString(36)}`,
         title: named.displayTitle,
@@ -602,12 +838,48 @@ export default function App() {
         storageMode: result.storageMode,
         segmentCount: result.segmentCount,
         savedPathHint: result.savedPathHint,
+        micTrackUrl,
+        micTrackFilename: micTrackUrl ? result.micTrackFilename : undefined,
+        srtUrl,
+        srtFilename,
       };
-      setRecordings((prev) => [item, ...prev]);
+      const newItems: RecordingItem[] = [item];
+      let savedVertical = false;
+      if (result.verticalBlob && result.verticalBlob.size > 0) {
+        const verticalUrl = URL.createObjectURL(result.verticalBlob);
+        const verticalFilename =
+          result.verticalFilename ||
+          finalFilename.replace(/\.[^.]+$/, '') + '_9x16_Dual.webm';
+        const verticalItem: RecordingItem = {
+          id: `rec-v-${Date.now().toString(36)}`,
+          title: `${named.displayTitle} (9:16 Dual Short)`,
+          filename: verticalFilename,
+          gameName,
+          createdAt: item.createdAt,
+          durationSec: duration,
+          sizeBytes: result.verticalBlob.size,
+          resolution: '720x1280',
+          fps: Math.min(state.settings.fps, 60),
+          codecLabel: 'VP9/VP8 9:16',
+          mimeType: result.verticalMimeType || 'video/webm',
+          kind: 'replay',
+          url: verticalUrl,
+          chapters,
+          isClip: true,
+          clipAspect: '9:16',
+        };
+        newItems.unshift(verticalItem);
+        savedVertical = true;
+      }
+      setRecordings((prev) => [...newItems, ...prev]);
       flashStatus(
-        result.savedPathHint
-          ? `Saved to disk: ${result.savedPathHint}`
-          : `Saved ${finalFilename}`
+        savedVertical
+          ? `Saved 16:9 master + 9:16 Dual Vertical Short!`
+          : result.savedPathHint
+            ? `Saved to disk: ${result.savedPathHint}`
+            : micTrackUrl
+              ? `Saved ${finalFilename} + isolated Mic Stem`
+              : `Saved ${finalFilename}`
       );
     } else {
       flashStatus('Recording stopped');
@@ -615,6 +887,7 @@ export default function App() {
   }, [
     flashStatus,
     isRecording,
+    state.captions.autoExportSrt,
     state.settings.activeGameName,
     state.settings.format,
     state.settings.fps,
@@ -898,6 +1171,992 @@ export default function App() {
     flashStatus(`Marked chapter "${prefix} ${count}"`);
   }, [flashStatus, state.plugins]);
 
+  // --- v2.4.0 Broadcast FX Handlers ---
+  const handleAudioSpikeDetected = useCallback(
+    (micPeak: number) => {
+      const timeSec = recordDurationRef.current;
+      activeChaptersRef.current.push({
+        timeSec,
+        label: 'Hype Highlight',
+      });
+      const mins = Math.floor(timeSec / 60);
+      const secs = String(timeSec % 60).padStart(2, '0');
+      flashStatus(`Auto-marked Hype Highlight at ${mins}:${secs} (mic peak ${Math.round(micPeak * 100)}%)`);
+    },
+    [flashStatus]
+  );
+
+  const handleStopInstantReplay = useCallback(() => {
+    if (instantReplayVideoRef.current) {
+      instantReplayVideoRef.current.pause();
+      instantReplayVideoRef.current.src = '';
+      instantReplayVideoRef.current = null;
+    }
+    if (instantReplayUrlRef.current) {
+      URL.revokeObjectURL(instantReplayUrlRef.current);
+      instantReplayUrlRef.current = null;
+    }
+    setInstantReplayFeed(null);
+  }, []);
+
+  const handleTriggerInstantReplay = useCallback(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine || !replayBufferActive) {
+      flashStatus('Enable Replay Buffer first to trigger On-Stream Instant Replay.');
+      return;
+    }
+    const clip = engine.saveReplayClip();
+    if (!clip || clip.blob.size === 0) {
+      flashStatus('Buffering replay frames... try again in a moment.');
+      return;
+    }
+
+    handleStopInstantReplay();
+    const url = URL.createObjectURL(clip.blob);
+    instantReplayUrlRef.current = url;
+
+    const video = document.createElement('video');
+    video.src = url;
+    video.muted = true;
+    video.playsInline = true;
+    const rate = instantReplaySlowMo ? 0.5 : 1.0;
+    video.playbackRate = rate;
+    instantReplayVideoRef.current = video;
+
+    video.onended = () => {
+      handleStopInstantReplay();
+    };
+    video.onerror = () => {
+      handleStopInstantReplay();
+    };
+
+    void video.play().catch(() => {
+      // Autoplay blocked or blank stream — still allow manual dismiss
+    });
+
+    setInstantReplayFeed({
+      video,
+      slowMo: instantReplaySlowMo,
+      durationSec: clip.durationSec,
+    });
+    flashStatus(`On-Stream Instant Replay live (${rate === 0.5 ? '0.5x Slow-Mo' : '1.0x Speed'})`);
+  }, [flashStatus, handleStopInstantReplay, instantReplaySlowMo, replayBufferActive]);
+
+  const handleToggleInstantReplaySlowMo = useCallback(() => {
+    setInstantReplaySlowMo((prev) => {
+      const next = !prev;
+      const rate = next ? 0.5 : 1.0;
+      if (instantReplayVideoRef.current) {
+        instantReplayVideoRef.current.playbackRate = rate;
+      }
+      setInstantReplayFeed((feed) => (feed ? { ...feed, slowMo: next } : feed));
+      return next;
+    });
+  }, []);
+
+  const handleTriggerSoundPad = useCallback(
+    (pad: SoundboardPad) => {
+      void mediaEngineRef.current?.playSoundboardPad(pad);
+      flashStatus(`Played SFX: ${pad.label}`);
+    },
+    [flashStatus]
+  );
+
+  const handleUpdateSoundPadVolume = useCallback((padId: string, volume: number) => {
+    setState((prev) => ({
+      ...prev,
+      soundboardPads: prev.soundboardPads.map((p) =>
+        p.id === padId ? { ...p, volume } : p
+      ),
+    }));
+  }, []);
+
+  const handleAddCustomSoundPad = useCallback(
+    (label: string, audioDataUrl: string) => {
+      setState((prev) => ({
+        ...prev,
+        soundboardPads: [
+          ...prev.soundboardPads,
+          createCustomSoundboardPad(label, audioDataUrl, prev.soundboardPads.length),
+        ],
+      }));
+      flashStatus(`Added custom Soundboard pad "${label}"`);
+    },
+    [flashStatus]
+  );
+
+  const handleDeleteCustomSoundPad = useCallback((padId: string) => {
+    setState((prev) => ({
+      ...prev,
+      soundboardPads: prev.soundboardPads.filter((p) => p.id !== padId),
+    }));
+  }, []);
+
+  const handleTriggerStreamAlert = useCallback(
+    (payload: {
+      kind: StreamAlertKind;
+      headline: string;
+      subtext: string;
+      accent: string;
+      playSound: boolean;
+    }) => {
+      const ev = createStreamAlertEvent(
+        payload.kind,
+        payload.headline,
+        payload.subtext,
+        payload.accent
+      );
+      setActiveAlert(ev);
+      if (alertTimerRef.current) window.clearTimeout(alertTimerRef.current);
+      alertTimerRef.current = window.setTimeout(() => {
+        setActiveAlert((curr) => (curr?.id === ev.id ? null : curr));
+      }, ev.durationMs + 160);
+
+      if (payload.playSound) {
+        const tpl = STREAM_ALERT_TEMPLATES.find((t) => t.kind === payload.kind);
+        void mediaEngineRef.current?.playSoundboardPad({
+          id: `alert-sfx-${ev.id}`,
+          label: ev.headline,
+          hotkey: '',
+          accent: ev.accent,
+          volume: 0.72,
+          synthPreset: tpl?.defaultSynth || 'victory-chime',
+        });
+      }
+      flashStatus(`Stream Alert live on canvas: ${ev.headline}`);
+    },
+    [flashStatus]
+  );
+
+  const handleShareClipToSquad = useCallback(
+    async (item: RecordingItem, posterDataUrl: string) => {
+      if (!authUser) {
+        setActiveTab('friends');
+        flashStatus('Sign in under Kexo Friends to publish clips to the Cloud Squad Clip Vault.');
+        return;
+      }
+      setSharingClipId(item.id);
+      try {
+        let authorName = (authUser.displayName || authUser.email?.split('@')[0] || 'Creator').slice(
+          0,
+          40
+        );
+        let authorTag = generateKexoTag(authorName, authUser.uid);
+        try {
+          const profSnap = await getDoc(doc(db, 'profiles', authUser.uid));
+          if (profSnap.exists()) {
+            const prof = profSnap.data() as { displayName?: string; kexoTag?: string };
+            if (prof.displayName) authorName = prof.displayName;
+            if (prof.kexoTag) authorTag = prof.kexoTag;
+          }
+        } catch {
+          // Use auth fallback if profile not yet provisioned
+        }
+
+        const sanitized = sanitizeSquadClipInput({
+          authorUid: authUser.uid,
+          authorName,
+          authorTag,
+          title: item.title,
+          gameName: item.gameName || state.settings.activeGameName || 'Gameplay',
+          durationSec: Math.max(1, item.durationSec || 5),
+          aspect: item.clipAspect === '9:16' ? '9:16' : '16:9',
+          resolution: item.resolution,
+          posterDataUrl,
+        });
+        if (!sanitized.ok) {
+          flashStatus(sanitized.error);
+          return;
+        }
+        const clipId = `clip_${Date.now().toString(36)}_${authUser.uid.slice(0, 8)}`;
+        await setDoc(doc(db, 'squadClips', clipId), {
+          ...sanitized.payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        flashStatus(`Shared "${sanitized.payload.title}" to Cloud Squad Clip Vault!`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'squadClips');
+      } finally {
+        setSharingClipId(null);
+      }
+    },
+    [authUser, flashStatus, state.settings.activeGameName]
+  );
+
+  // --- v2.5.0 Live Captions (.SRT), Stream Widgets, Remote Deck & Cloud Sync ---
+  const pushLiveCaptionLine = useCallback((rawText: string, isFinal: boolean) => {
+    const clean = rawText.trim();
+    if (!clean) return;
+    setLiveCaptionText(clean);
+    if (captionClearTimerRef.current) window.clearTimeout(captionClearTimerRef.current);
+    captionClearTimerRef.current = window.setTimeout(() => {
+      setLiveCaptionText('');
+    }, 6500);
+
+    if (isFinal && isRecordingLiveRef.current && autoExportSrtRef.current) {
+      const nowSec = recordDurationRef.current;
+      activeCaptionCuesRef.current.push({
+        index: activeCaptionCuesRef.current.length + 1,
+        startSec: Math.max(0, nowSec - 2.4),
+        endSec: Math.max(0.8, nowSec + 0.6),
+        text: clean,
+      });
+      setRecordedCuesCount(activeCaptionCuesRef.current.length);
+    }
+  }, []);
+
+  const handleUpdateCaptions = useCallback((patch: Partial<LiveCaptionsConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      captions: { ...prev.captions, ...patch },
+    }));
+  }, []);
+
+  const handleSendManualCaption = useCallback(
+    (text: string) => {
+      setState((prev) =>
+        prev.captions.enabled
+          ? prev
+          : { ...prev, captions: { ...prev.captions, enabled: true } }
+      );
+      pushLiveCaptionLine(text, true);
+    },
+    [pushLiveCaptionLine]
+  );
+
+  const handleClearCaption = useCallback(() => {
+    if (captionClearTimerRef.current) window.clearTimeout(captionClearTimerRef.current);
+    setLiveCaptionText('');
+  }, []);
+
+  const handleUpdateWidgets = useCallback((next: StreamWidgetsConfig) => {
+    setState((prev) => ({ ...prev, widgets: next }));
+  }, []);
+
+  const incrementCounterStat = useCallback(
+    (field: 'wins' | 'kills' | 'deaths') => {
+      setState((prev) => ({
+        ...prev,
+        widgets: {
+          ...prev.widgets,
+          counter: {
+            ...prev.widgets.counter,
+            enabled: true,
+            [field]: prev.widgets.counter[field] + 1,
+          },
+        },
+      }));
+      flashStatus(`Updated stream counter: +1 ${field.slice(0, -1)}`);
+    },
+    [flashStatus]
+  );
+
+  // Continuous Web Speech API recognition when Live Captions are enabled
+  useEffect(() => {
+    if (!state.captions.enabled || remoteRoute.isRemote || !speechSupported) {
+      setSpeechListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+        onresult: ((ev: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+        onresult: ((ev: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    let active = true;
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = state.captions.language || 'en-US';
+
+    rec.onstart = () => {
+      if (active) setSpeechListening(true);
+    };
+    rec.onerror = () => {
+      if (active) setSpeechListening(false);
+    };
+    rec.onend = () => {
+      if (!active) return;
+      setSpeechListening(false);
+    };
+    rec.onresult = (ev) => {
+      if (!active || !ev.results.length) return;
+      const last = ev.results[ev.results.length - 1];
+      const transcript = last?.[0]?.transcript || '';
+      if (transcript.trim()) {
+        pushLiveCaptionLine(transcript, Boolean(last.isFinal));
+      }
+    };
+
+    try {
+      rec.start();
+    } catch {
+      setSpeechListening(false);
+    }
+
+    return () => {
+      active = false;
+      setSpeechListening(false);
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, [
+    pushLiveCaptionLine,
+    remoteRoute.isRemote,
+    speechSupported,
+    state.captions.enabled,
+    state.captions.language,
+  ]);
+
+  // Ensure /users/{uid} Master Gate parent document exists before Cloud Backup or Remote Deck sync
+  const ensureUserAccountDoc = useCallback(async (user: User): Promise<boolean> => {
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      const snap = await getDoc(userRef);
+      if (snap.exists()) return true;
+      const email = user.email || '';
+      if (!email) return false;
+      const baseName = user.displayName || email.split('@')[0] || 'KexoCreator';
+      const kexoTag = generateKexoTag(baseName, user.uid);
+      await setDoc(userRef, {
+        uid: user.uid,
+        email,
+        kexoTag,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleSaveCloudBackup = useCallback(async () => {
+    if (!authUser) {
+      flashStatus('Sign in under Kexo Friends to save your Cloud Studio Backup.');
+      return;
+    }
+    setCloudSyncBusy(true);
+    try {
+      const ready = await ensureUserAccountDoc(authUser);
+      if (!ready) {
+        flashStatus('Verify your email under Kexo Friends before syncing to Cloud.');
+        return;
+      }
+      const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
+      const existing = await getDoc(backupRef);
+      const payload = buildCloudBackupPayload(
+        state,
+        authUser.uid,
+        'Main Studio',
+        KEXO_APP_VERSION
+      );
+      if (existing.exists()) {
+        await setDoc(
+          backupRef,
+          {
+            ...payload,
+            createdAt: existing.data().createdAt,
+            updatedAt: serverTimestamp(),
+          }
+        );
+      } else {
+        await setDoc(backupRef, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setLastCloudSyncLabel(`Saved at ${stamp} (${payload.sceneCount} scenes)`);
+      flashStatus('Cloud Studio Backup saved — ready to restore on any PC.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${authUser.uid}/studioBackups`);
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [authUser, ensureUserAccountDoc, flashStatus, state]);
+
+  const handleRestoreCloudBackup = useCallback(async () => {
+    if (!authUser) {
+      flashStatus('Sign in under Kexo Friends to restore your Cloud Studio Backup.');
+      return;
+    }
+    setCloudSyncBusy(true);
+    try {
+      const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
+      const snap = await getDoc(backupRef);
+      if (!snap.exists()) {
+        flashStatus('No Cloud Studio Backup found yet — click Save Studio to Cloud first.');
+        return;
+      }
+      const data = snap.data() as StudioCloudBackupPayload;
+      setState((prev) => applyCloudBackupToState(prev, data));
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setLastCloudSyncLabel(`Restored at ${stamp} (v${data.appVersion || KEXO_APP_VERSION})`);
+      flashStatus('Restored settings, hotkeys, audio levels, widgets & captions from Cloud!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `users/${authUser.uid}/studioBackups`);
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [authUser, flashStatus]);
+
+  const handleExportLocalBackup = useCallback(() => {
+    const json = JSON.stringify(state, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kexo-studio-backup-v${KEXO_APP_VERSION}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flashStatus(`Exported kexo-studio-backup-v${KEXO_APP_VERSION}.json`);
+  }, [flashStatus, state]);
+
+  const handleImportLocalBackup = useCallback(
+    (jsonText: string) => {
+      const res = validateLocalBackupJson(jsonText);
+      if (!res.ok) {
+        flashStatus(res.error);
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        ...res.state,
+        settings: {
+          ...prev.settings,
+          ...(res.state.settings || {}),
+          hotkeys: {
+            ...prev.settings.hotkeys,
+            ...(res.state.settings?.hotkeys || {}),
+          },
+          privateHud: {
+            ...prev.settings.privateHud,
+            ...(res.state.settings?.privateHud || {}),
+          },
+        },
+        captions: {
+          ...prev.captions,
+          ...(res.state.captions || {}),
+        },
+        widgets: {
+          ...prev.widgets,
+          ...(res.state.widgets || {}),
+        },
+      }));
+      flashStatus('Imported Kexo Studio backup (.json) successfully.');
+    },
+    [flashStatus]
+  );
+
+  // Dispatch incoming command from Phone / Tablet Stream Deck (Local BroadcastChannel or Cloud Firestore)
+  const dispatchRemoteCommand = useCallback(
+    (command: RemoteCommandType, arg: string, nonce: number) => {
+      if (nonce <= lastRemoteNonceRef.current || command === 'idle') return;
+      lastRemoteNonceRef.current = nonce;
+
+      switch (command) {
+        case 'toggle_record':
+          handleToggleRecord();
+          break;
+        case 'toggle_pause':
+          if (isRecording) handleTogglePause();
+          break;
+        case 'save_replay':
+          if (replayBufferActive) handleSaveReplay();
+          break;
+        case 'instant_replay':
+          handleTriggerInstantReplay();
+          break;
+        case 'toggle_mic_mute':
+          setState((prev) => ({
+            ...prev,
+            audioChannels: prev.audioChannels.map((c) =>
+              c.id === 'ch-mic' ? { ...c, muted: !c.muted } : c
+            ),
+          }));
+          break;
+        case 'toggle_privacy':
+          handleTogglePrivacyShield();
+          break;
+        case 'screenshot':
+          void handleTakeScreenshot();
+          break;
+        case 'switch_scene':
+          if (arg) handleSelectScene(arg);
+          break;
+        case 'play_sfx': {
+          const pad = state.soundboardPads.find((p) => p.id === arg);
+          if (pad) handleTriggerSoundPad(pad);
+          break;
+        }
+        case 'trigger_alert':
+          handleTriggerStreamAlert({
+            kind: 'follower',
+            headline: 'NEW FOLLOWER!',
+            subtext: 'Triggered from Phone Stream Deck',
+            accent: '#E11D48',
+            playSound: true,
+          });
+          break;
+        case 'inc_win':
+          incrementCounterStat('wins');
+          break;
+        case 'inc_kill':
+          incrementCounterStat('kills');
+          break;
+        case 'inc_death':
+          incrementCounterStat('deaths');
+          break;
+        case 'toggle_timer':
+          setState((prev) => ({
+            ...prev,
+            widgets: {
+              ...prev.widgets,
+              timer: {
+                ...prev.widgets.timer,
+                enabled: true,
+                running:
+                  prev.widgets.timer.remainingSec <= 0
+                    ? true
+                    : !prev.widgets.timer.running,
+                remainingSec:
+                  prev.widgets.timer.remainingSec <= 0
+                    ? prev.widgets.timer.durationSec
+                    : prev.widgets.timer.remainingSec,
+              },
+            },
+          }));
+          break;
+        case 'reset_timer':
+          setState((prev) => ({
+            ...prev,
+            widgets: {
+              ...prev.widgets,
+              timer: {
+                ...prev.widgets.timer,
+                running: false,
+                remainingSec: prev.widgets.timer.durationSec,
+              },
+            },
+          }));
+          break;
+      }
+    },
+    [
+      handleSaveReplay,
+      handleSelectScene,
+      handleTakeScreenshot,
+      handleTogglePause,
+      handleTogglePrivacyShield,
+      handleToggleRecord,
+      handleTriggerInstantReplay,
+      handleTriggerSoundPad,
+      handleTriggerStreamAlert,
+      incrementCounterStat,
+      isRecording,
+      replayBufferActive,
+      state.soundboardPads,
+    ]
+  );
+
+  const buildRemoteSnapshot = useCallback((): RemoteDeckStateSnapshot => {
+    const activeScene = state.scenes.find((s) => s.id === state.activeSceneId) || state.scenes[0];
+    const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+    return {
+      isRecording,
+      isPaused,
+      micMuted: Boolean(micCh?.muted),
+      privacyShield: privacyShieldActive,
+      replayBufferActive,
+      activeSceneId: state.activeSceneId,
+      activeSceneName: activeScene?.name || 'Studio',
+      recordDurationSec,
+      scenes: state.scenes.map((s) => ({ id: s.id, name: s.name })),
+      soundPads: state.soundboardPads.map((p) => ({ id: p.id, label: p.label, accent: p.accent })),
+      wins: state.widgets.counter.wins,
+      kills: state.widgets.counter.kills,
+      deaths: state.widgets.counter.deaths,
+      timerRunning: state.widgets.timer.running,
+      timerRemainingSec: state.widgets.timer.remainingSec,
+    };
+  }, [
+    isPaused,
+    isRecording,
+    privacyShieldActive,
+    recordDurationSec,
+    replayBufferActive,
+    state.activeSceneId,
+    state.audioChannels,
+    state.scenes,
+    state.soundboardPads,
+    state.widgets.counter.deaths,
+    state.widgets.counter.kills,
+    state.widgets.counter.wins,
+    state.widgets.timer.remainingSec,
+    state.widgets.timer.running,
+  ]);
+
+  // Host BroadcastChannel listener & state publisher
+  useEffect(() => {
+    if (remoteRoute.isRemote || typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('kexo-remote-deck-v1');
+    remoteChannelRef.current = ch;
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as
+        | RemoteDeckCommandMessage
+        | { type: 'hello'; sessionId: string }
+        | undefined;
+      if (!msg || msg.sessionId !== remoteSessionId) return;
+      if (msg.type === 'hello') {
+        ch.postMessage({
+          type: 'state',
+          sessionId: remoteSessionId,
+          snapshot: buildRemoteSnapshot(),
+        });
+      } else if (msg.type === 'command') {
+        dispatchRemoteCommand(msg.command, msg.arg, msg.nonce);
+      }
+    };
+    return () => {
+      ch.close();
+      remoteChannelRef.current = null;
+    };
+  }, [buildRemoteSnapshot, dispatchRemoteCommand, remoteRoute.isRemote, remoteSessionId]);
+
+  useEffect(() => {
+    if (remoteRoute.isRemote) return;
+    remoteChannelRef.current?.postMessage({
+      type: 'state',
+      sessionId: remoteSessionId,
+      snapshot: buildRemoteSnapshot(),
+    });
+  }, [buildRemoteSnapshot, remoteRoute.isRemote, remoteSessionId]);
+
+  // Host Firestore remote session sync (only when signed in & Remote Deck was opened)
+  useEffect(() => {
+    if (remoteRoute.isRemote || !authUser || !remoteDeckOpen) return;
+    let active = true;
+    let unsub: (() => void) | null = null;
+    void (async () => {
+      const ok = await ensureUserAccountDoc(authUser);
+      if (!ok || !active) return;
+      const deckRef = doc(db, 'users', authUser.uid, 'remoteDecks', remoteSessionId);
+      const snap = buildRemoteSnapshot();
+      try {
+        const existing = await getDoc(deckRef);
+        if (!existing.exists()) {
+          await setDoc(deckRef, {
+            ownerUid: authUser.uid,
+            sessionId: remoteSessionId,
+            lastCommand: 'idle',
+            lastCommandArg: '',
+            commandNonce: 0,
+            isRecording: snap.isRecording,
+            isPaused: snap.isPaused,
+            micMuted: snap.micMuted,
+            privacyShield: snap.privacyShield,
+            activeSceneName: snap.activeSceneName.slice(0, 64),
+            wins: snap.wins,
+            kills: snap.kills,
+            deaths: snap.deaths,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        return;
+      }
+      if (!active) return;
+      unsub = onSnapshot(
+        deckRef,
+        (docSnap) => {
+          if (!docSnap.exists()) return;
+          const d = docSnap.data() as {
+            lastCommand?: RemoteCommandType;
+            lastCommandArg?: string;
+            commandNonce?: number;
+          };
+          if (d.lastCommand && typeof d.commandNonce === 'number') {
+            dispatchRemoteCommand(d.lastCommand, d.lastCommandArg || '', d.commandNonce);
+          }
+        },
+        () => {
+          // Local BroadcastChannel fallback remains active
+        }
+      );
+    })();
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [
+    authUser,
+    buildRemoteSnapshot,
+    dispatchRemoteCommand,
+    ensureUserAccountDoc,
+    remoteDeckOpen,
+    remoteRoute.isRemote,
+    remoteSessionId,
+  ]);
+
+  const activeSceneHasGuestSource = useMemo(() => {
+    const activeSc = state.scenes.find((s) => s.id === state.activeSceneId);
+    return Boolean(activeSc?.sources.some((src) => src.kind === 'guest'));
+  }, [state.activeSceneId, state.scenes]);
+
+  const handleToggleSecondaryCamera = useCallback(async () => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (secondaryCameraLive) {
+      engine.stopSecondaryCameraCapture();
+      setSecondaryCameraLive(false);
+      flashStatus('Stopped 2nd / Hand Cam capture.');
+      return;
+    }
+    const res = await engine.startSecondaryCameraCapture();
+    if (!res.ok) {
+      flashStatus(res.error || 'Could not start 2nd camera.');
+      return;
+    }
+    setSecondaryCameraLive(true);
+    flashStatus('2nd / Hand Cam live — assign any camera layer to 2nd Cam in Source Inspector.');
+  }, [flashStatus, secondaryCameraLive]);
+
+  const handleAddGuestLayer = useCallback(() => {
+    setState((prev) => {
+      const targetSceneId = prev.studioMode ? prev.previewSceneId : prev.activeSceneId;
+      const targetScene = prev.scenes.find((s) => s.id === targetSceneId);
+      if (!targetScene) return prev;
+      const existing = targetScene.sources.find((s) => s.kind === 'guest');
+      if (existing) {
+        return { ...prev, selectedSourceId: existing.id };
+      }
+      const src = createSource('guest', guestLabel || 'Co-Stream Guest', targetScene.sources.length);
+      return {
+        ...prev,
+        scenes: updateSceneById(prev.scenes, targetSceneId, (sc) => ({
+          ...sc,
+          sources: [...sc.sources, src],
+        })),
+        selectedSourceId: src.id,
+      };
+    });
+    flashStatus('Co-Stream Guest Cam layer added to canvas.');
+  }, [flashStatus, guestLabel]);
+
+  const handleDisconnectGuest = useCallback(async () => {
+    if (guestPcRef.current) {
+      try {
+        guestPcRef.current.close();
+      } catch {
+        // ignore
+      }
+      guestPcRef.current = null;
+    }
+    mediaEngineRef.current?.stopGuestStream();
+    setGuestConnected(false);
+    try {
+      await fetch('/api/guest/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: guestRoomId,
+          from: 'host',
+          type: 'leave',
+          payload: null,
+        }),
+      });
+    } catch {
+      // best-effort disconnect signal
+    }
+  }, [guestRoomId]);
+
+  // v2.6.0: Countdown / Break Timer 1-second tick
+  useEffect(() => {
+    if (!state.widgets.timer.running) return;
+    const id = window.setInterval(() => {
+      setState((prev) => {
+        const cur = prev.widgets.timer;
+        if (!cur.running) return prev;
+        if (cur.remainingSec <= 1) {
+          return {
+            ...prev,
+            widgets: {
+              ...prev.widgets,
+              timer: { ...cur, remainingSec: 0, running: false },
+            },
+          };
+        }
+        return {
+          ...prev,
+          widgets: {
+            ...prev.widgets,
+            timer: { ...cur, remainingSec: cur.remainingSec - 1 },
+          },
+        };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state.widgets.timer.running]);
+
+  // v2.6.0: Host WebRTC Co-Stream Guest Cam signaling loop
+  useEffect(() => {
+    if (
+      guestRoute.isGuest ||
+      remoteRoute.isRemote ||
+      (!guestRoomOpen && !guestConnected && !activeSceneHasGuestSource)
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const postHostSignal = async (type: 'answer' | 'ice' | 'leave', payload: unknown) => {
+      await fetch('/api/guest/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: guestRoomId,
+          from: 'host',
+          type,
+          payload,
+        }),
+      });
+    };
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const resp = await fetch(
+          `/api/guest/signal?roomId=${encodeURIComponent(guestRoomId)}&for=host&since=${guestPollSeqRef.current}`
+        );
+        if (!resp.ok || cancelled) return;
+        const data = (await resp.json()) as {
+          messages?: Array<{
+            seq: number;
+            from: 'host' | 'guest';
+            type: 'offer' | 'answer' | 'ice' | 'leave';
+            payload: unknown;
+          }>;
+        };
+        const msgs = data.messages || [];
+        for (const msg of msgs) {
+          guestPollSeqRef.current = Math.max(guestPollSeqRef.current, msg.seq);
+          if (msg.type === 'offer' && msg.payload) {
+            const offerObj = msg.payload as {
+              sdp?: RTCSessionDescriptionInit;
+              guestName?: string;
+            };
+            const sdp = offerObj.sdp || (msg.payload as RTCSessionDescriptionInit);
+            if (!sdp || !sdp.type) continue;
+            if (offerObj.guestName) {
+              setGuestLabel(offerObj.guestName.slice(0, 40));
+            }
+            if (guestPcRef.current) {
+              try {
+                guestPcRef.current.close();
+              } catch {
+                // ignore
+              }
+            }
+            const pc = new RTCPeerConnection({
+              iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+            });
+            guestPcRef.current = pc;
+
+            pc.ontrack = (ev) => {
+              const stream = ev.streams[0] || new MediaStream([ev.track]);
+              mediaEngineRef.current?.setGuestStream(stream);
+              setGuestConnected(true);
+              flashStatus(`Co-Stream Guest "${offerObj.guestName || 'Duo Teammate'}" joined live!`);
+            };
+            pc.onicecandidate = (ev) => {
+              if (ev.candidate) {
+                void postHostSignal('ice', ev.candidate.toJSON()).catch(() => {});
+              }
+            };
+            pc.onconnectionstatechange = () => {
+              if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+                mediaEngineRef.current?.stopGuestStream();
+                setGuestConnected(false);
+              }
+            };
+
+            await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await postHostSignal('answer', answer);
+          } else if (msg.type === 'ice' && msg.payload && guestPcRef.current) {
+            await guestPcRef.current
+              .addIceCandidate(new RTCIceCandidate(msg.payload as RTCIceCandidateInit))
+              .catch(() => {});
+          } else if (msg.type === 'leave') {
+            if (guestPcRef.current) {
+              try {
+                guestPcRef.current.close();
+              } catch {
+                // ignore
+              }
+              guestPcRef.current = null;
+            }
+            mediaEngineRef.current?.stopGuestStream();
+            setGuestConnected(false);
+            flashStatus('Co-Stream Guest disconnected.');
+          }
+        }
+      } catch {
+        // quiet retry on next poll interval
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    activeSceneHasGuestSource,
+    flashStatus,
+    guestConnected,
+    guestRoomId,
+    guestRoomOpen,
+    guestRoute.isGuest,
+    remoteRoute.isRemote,
+  ]);
+
   const handleExecuteObsCommand = useCallback(
     (requestType: string, requestData: Record<string, unknown>) => {
       const now = new Date().toLocaleTimeString([], {
@@ -1009,13 +2268,114 @@ export default function App() {
   const handleCompanionGameDetected = useCallback(
     (gameName: string) => {
       setState((prev) => {
-        if (prev.settings.activeGameName === gameName) return prev;
+        const gameplayScene = prev.settings.autoSwitchGameplayScene
+          ? prev.scenes.find((s) => /game|play/i.test(s.name))
+          : null;
         return {
           ...prev,
-          settings: { ...prev.settings, activeGameName: gameName },
+          activeSceneId: gameplayScene ? gameplayScene.id : prev.activeSceneId,
+          settings: {
+            ...prev.settings,
+            activeGameName: gameName,
+            privateHud: prev.settings.autoRecordOnGameLaunch
+              ? { ...prev.settings.privateHud, enabled: true }
+              : prev.settings.privateHud,
+          },
         };
       });
+
+      if (state.settings.autoRecordReplayBuffer && !replayBufferActive) {
+        handleToggleReplayBuffer();
+      }
+
+      if (state.settings.autoRecordOnGameLaunch && !isRecording) {
+        autoStartedByGameRef.current = true;
+        void startRecordingNow();
+        flashStatus(`Auto-Recording started for ${gameName}`);
+        return;
+      }
+
       flashStatus(`Game detected automatically: ${gameName}`);
+    },
+    [
+      flashStatus,
+      handleToggleReplayBuffer,
+      isRecording,
+      replayBufferActive,
+      startRecordingNow,
+      state.settings.autoRecordOnGameLaunch,
+      state.settings.autoRecordReplayBuffer,
+    ]
+  );
+
+  const handleCompanionGameExited = useCallback(
+    (previousGameName: string) => {
+      if (autoStartedByGameRef.current && state.settings.autoRecordStopOnGameExit && isRecording) {
+        autoStartedByGameRef.current = false;
+        void handleStopRecording();
+        flashStatus(`${previousGameName} closed — Auto-saved recording cleanly`);
+      }
+    },
+    [flashStatus, handleStopRecording, isRecording, state.settings.autoRecordStopOnGameExit]
+  );
+
+  const handleRecoverOpfsSession = useCallback(
+    async (session: RecoverableOpfsRecording) => {
+      const engine = mediaEngineRef.current;
+      if (!engine) return;
+      setRecoveringOpfs(session.opfsFilename);
+      try {
+        const recovered = await engine.recoverOpfsSession(session.opfsFilename);
+        if (recovered && recovered.size > 0) {
+          const url = URL.createObjectURL(recovered);
+          const cleanName = session.displayName || formatRecoveredOpfsName(session.opfsFilename);
+          const item: RecordingItem = {
+            id: `rec-recovered-${Date.now().toString(36)}`,
+            title: cleanName,
+            filename: recovered.name || session.opfsFilename,
+            gameName: state.settings.activeGameName || 'Recovered Session',
+            createdAt: new Date(session.lastModified).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            durationSec: Math.max(1, Math.round(recovered.size / 180_000)),
+            sizeBytes: recovered.size,
+            resolution: state.settings.resolution,
+            fps: state.settings.fps,
+            codecLabel: 'Recovered OPFS',
+            mimeType: recovered.type || 'video/webm',
+            kind: 'recording',
+            url,
+            chapters: [],
+            storageMode: 'opfs',
+          };
+          setRecordings((prev) => [item, ...prev]);
+          setRecoverableSessions((prev) =>
+            prev.filter((s) => s.opfsFilename !== session.opfsFilename)
+          );
+          setActiveTab('recordings');
+          flashStatus(`Recovered interrupted recording "${item.title}"`);
+        } else {
+          flashStatus('Recovery file was empty — discarded.');
+          setRecoverableSessions((prev) =>
+            prev.filter((s) => s.opfsFilename !== session.opfsFilename)
+          );
+        }
+      } finally {
+        setRecoveringOpfs(null);
+      }
+    },
+    [flashStatus, state.settings.fps, state.settings.resolution]
+  );
+
+  const handleDiscardOpfsSession = useCallback(
+    async (session: RecoverableOpfsRecording) => {
+      await mediaEngineRef.current?.discardOpfsSession(session.opfsFilename);
+      setRecoverableSessions((prev) =>
+        prev.filter((s) => s.opfsFilename !== session.opfsFilename)
+      );
+      flashStatus('Discarded interrupted OPFS draft');
     },
     [flashStatus]
   );
@@ -1044,6 +2404,7 @@ export default function App() {
       },
     },
     onGameDetected: handleCompanionGameDetected,
+    onGameExited: handleCompanionGameExited,
     onHotkeyAction: handleCompanionHotkey,
     onNotice: flashStatus,
   });
@@ -1067,6 +2428,7 @@ export default function App() {
     companionVersion,
     isRecording,
     isLive,
+    githubReleaseRepo: state.settings.githubReleaseRepo,
     onNotice: flashStatus,
   });
 
@@ -1087,10 +2449,40 @@ export default function App() {
       }
       const hk = state.settings.hotkeys;
 
+      // Soundboard Shift+1..Shift+9 hotkeys
+      if (!isTextField && target?.tagName !== 'SELECT') {
+        const matchedPad = matchSoundboardHotkey(e, state.soundboardPads);
+        if (matchedPad) {
+          e.preventDefault();
+          handleTriggerSoundPad(matchedPad);
+          return;
+        }
+        // Alt+W / Alt+K / Alt+D quick stream counter hotkeys
+        if (e.altKey && !e.ctrlKey && !e.metaKey) {
+          const lower = e.key.toLowerCase();
+          if (lower === 'w') {
+            e.preventDefault();
+            incrementCounterStat('wins');
+            return;
+          }
+          if (lower === 'k') {
+            e.preventDefault();
+            incrementCounterStat('kills');
+            return;
+          }
+          if (lower === 'd') {
+            e.preventDefault();
+            incrementCounterStat('deaths');
+            return;
+          }
+        }
+      }
+
       // Number keys 1-9 switch scenes instantly (only without modifiers & outside inputs)
       if (
         !isTextField &&
         target?.tagName !== 'SELECT' &&
+        !e.shiftKey &&
         !e.ctrlKey &&
         !e.altKey &&
         !e.metaKey &&
@@ -1170,11 +2562,14 @@ export default function App() {
     handleTogglePause,
     handleTogglePrivacyShield,
     handleTransitionToProgram,
+    handleTriggerSoundPad,
+    incrementCounterStat,
     isRecording,
     replayBufferActive,
     state.scenes,
     state.settings.hotkeys,
     state.settings.hotkeysEnabled,
+    state.soundboardPads,
     state.studioMode,
   ]);
 
@@ -1235,6 +2630,37 @@ export default function App() {
 
   const activePluginsCount = state.plugins.filter((p) => p.installed && p.enabled).length;
 
+  // Dedicated Mobile Phone / Tablet Stream Deck mode when opened with ?remote=1
+  if (remoteRoute.isRemote) {
+    return (
+      <MobileRemoteDeckView
+        sessionId={remoteRoute.sessionId}
+        targetUid={remoteRoute.uid}
+        authUser={authUser}
+        onExitRemote={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/');
+          }
+          setRemoteRoute({ isRemote: false, sessionId: remoteSessionId, uid: null });
+        }}
+      />
+    );
+  }
+
+  if (guestRoute.isGuest) {
+    return (
+      <GuestJoinView
+        roomId={guestRoute.roomId}
+        onExitGuest={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/');
+          }
+          setGuestRoute({ isGuest: false, roomId: guestRoomId });
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className="h-screen w-full flex flex-col bg-[#09090B] text-[#FAFAFA] overflow-hidden"
@@ -1287,6 +2713,47 @@ export default function App() {
               className="p-1 text-[#71717A] hover:text-[#FAFAFA]"
             >
               <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {recoverableSessions.length > 0 && (
+        <div
+          data-testid="crash-recovery-banner"
+          className="px-4 py-2 bg-[#1A1410] border-b border-amber-500/35 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+            <span className="text-[#FEF3C7] font-medium truncate">
+              Interrupted recording found ({recoverableSessions[0].displayName} ·{' '}
+              {(recoverableSessions[0].sizeBytes / (1024 * 1024)).toFixed(1)} MB) — recover safely?
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={recoveringOpfs === recoverableSessions[0].opfsFilename}
+              onClick={() => {
+                void handleRecoverOpfsSession(recoverableSessions[0]);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-[#09090B] font-semibold transition-colors disabled:opacity-60"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>
+                {recoveringOpfs === recoverableSessions[0].opfsFilename
+                  ? 'Recovering…'
+                  : 'Recover & Save'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleDiscardOpfsSession(recoverableSessions[0]);
+              }}
+              className="px-2 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[#D4D4D8] transition-colors"
+            >
+              Discard
             </button>
           </div>
         </div>
@@ -1358,6 +2825,7 @@ export default function App() {
               if (extra?.text && kind === 'text') src.settings.text = extra.text;
               if (extra?.url && kind === 'browser') src.settings.url = extra.url;
               if (extra?.color && kind === 'color') src.settings.color = extra.color;
+              if (extra?.cameraSlot && kind === 'camera') src.settings.cameraSlot = extra.cameraSlot;
               return {
                 ...prev,
                 scenes: updateSceneById(prev.scenes, targetSceneId, (sc) => ({
@@ -1456,9 +2924,10 @@ export default function App() {
           onOpenSettings={() => setActiveTab('settings')}
           companionConnected={companionConnected}
           isFloatingHudOpen={isFloatingHudOpen}
-          modalOpen={installerOpen || updaterOpen}
+          modalOpen={installerOpen || updaterOpen || remoteDeckOpen || guestRoomOpen}
           diskTargetInfo={diskTargetInfo}
           diskTelemetry={diskTelemetry}
+          diskSpaceHealth={diskSpaceHealth}
           onToggleFloatingHud={() => {
             void toggleFloatingHud();
           }}
@@ -1469,7 +2938,74 @@ export default function App() {
           onPickDiskDirectory={() => {
             void handlePickDiskDirectory();
           }}
+          onToggleAutoRecordOnGame={() => {
+            setState((prev) => {
+              const next = !prev.settings.autoRecordOnGameLaunch;
+              flashStatus(
+                next
+                  ? 'Auto-Record on Game Launch enabled (via Windows Companion)'
+                  : 'Auto-Record on Game Launch disabled'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, autoRecordOnGameLaunch: next },
+              };
+            });
+          }}
+          onToggleDualCanvasVertical={() => {
+            setState((prev) => {
+              const next = !prev.settings.dualCanvasVerticalEnabled;
+              flashStatus(
+                next
+                  ? 'Dual-Canvas (16:9 + 9:16) ON — next recording saves both widescreen & vertical Short'
+                  : 'Dual-Canvas (16:9 + 9:16) OFF'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, dualCanvasVerticalEnabled: next },
+              };
+            });
+          }}
+          onToggleAudioSpikeAutoHighlight={() => {
+            setState((prev) => {
+              const next = !prev.settings.autoHighlightOnAudioSpike;
+              flashStatus(
+                next
+                  ? 'Audio-Spike Auto-Highlights ON — loud mic moments auto-mark chapters'
+                  : 'Audio-Spike Auto-Highlights OFF'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, autoHighlightOnAudioSpike: next },
+              };
+            });
+          }}
+          activeAlert={activeAlert}
+          instantReplayFeed={instantReplayFeed}
+          instantReplaySlowMo={instantReplaySlowMo}
+          onToggleInstantReplaySlowMo={handleToggleInstantReplaySlowMo}
+          onTriggerInstantReplay={handleTriggerInstantReplay}
+          onStopInstantReplay={handleStopInstantReplay}
+          onTriggerSoundPad={handleTriggerSoundPad}
+          onUpdateSoundPadVolume={handleUpdateSoundPadVolume}
+          onAddCustomSoundPad={handleAddCustomSoundPad}
+          onDeleteCustomSoundPad={handleDeleteCustomSoundPad}
+          onTriggerStreamAlert={handleTriggerStreamAlert}
+          onAudioSpikeDetected={handleAudioSpikeDetected}
           onLiveFpsChange={setStudioLiveFps}
+          liveCaptionText={liveCaptionText}
+          speechListening={speechListening}
+          speechSupported={speechSupported}
+          recordedCuesCount={recordedCuesCount}
+          onUpdateCaptions={handleUpdateCaptions}
+          onSendManualCaption={handleSendManualCaption}
+          onClearCaption={handleClearCaption}
+          onUpdateWidgets={handleUpdateWidgets}
+          onOpenRemoteDeck={() => setRemoteDeckOpen(true)}
+          secondaryCameraLive={secondaryCameraLive}
+          onToggleSecondaryCamera={handleToggleSecondaryCamera}
+          guestConnected={guestConnected}
+          onOpenGuestRoom={() => setGuestRoomOpen(true)}
         />
       </div>
 
@@ -1482,6 +3018,12 @@ export default function App() {
           liveStats={liveStats}
           privacyShieldActive={privacyShieldActive}
           onUpdateConfig={(patch) => setStreamConfig((prev) => ({ ...prev, ...patch }))}
+          onUpdateStreamMeta={(patch) => {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, ...patch },
+            }));
+          }}
           onSelectPlatform={handleSelectStreamPlatform}
           onStartBroadcast={handleStartBroadcast}
           onStopBroadcast={handleStopBroadcast}
@@ -1633,6 +3175,12 @@ export default function App() {
       {activeTab === 'recordings' && (
         <RecordingsView
           recordings={recordings}
+          streamMeta={{
+            streamTitle: state.settings.streamTitle,
+            streamCategory: state.settings.streamCategory,
+            streamTags: state.settings.streamTags,
+            tickerItems: state.widgets.ticker.items,
+          }}
           onRename={(id, title) =>
             setRecordings((prev) => prev.map((r) => (r.id === id ? { ...r, title } : r)))
           }
@@ -1642,10 +3190,22 @@ export default function App() {
               if (found && found.url.startsWith('blob:')) {
                 URL.revokeObjectURL(found.url);
               }
+              if (found?.micTrackUrl && found.micTrackUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(found.micTrackUrl);
+              }
+              if (found?.srtUrl && found.srtUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(found.srtUrl);
+              }
               return prev.filter((r) => r.id !== id);
             });
           }}
+          onAddExportedClip={(clip) => {
+            setRecordings((prev) => [clip, ...prev]);
+          }}
+          onShareToSquad={handleShareClipToSquad}
+          sharingClipId={sharingClipId}
           onBackToStudio={() => setActiveTab('studio')}
+          onNotice={flashStatus}
         />
       )}
 
@@ -1655,6 +3215,13 @@ export default function App() {
           formatStatuses={formatStatuses}
           availableStorageBytes={availableStorageBytes}
           diskTargetInfo={diskTargetInfo}
+          authUserEmail={authUser?.email || null}
+          cloudSyncBusy={cloudSyncBusy}
+          lastCloudSyncLabel={lastCloudSyncLabel}
+          onSaveCloudBackup={handleSaveCloudBackup}
+          onRestoreCloudBackup={handleRestoreCloudBackup}
+          onExportLocalBackup={handleExportLocalBackup}
+          onImportLocalBackup={handleImportLocalBackup}
           onPickDiskDirectory={() => {
             void handlePickDiskDirectory();
           }}
@@ -1675,6 +3242,65 @@ export default function App() {
           }}
         />
       )}
+
+      <RemoteDeckModal
+        open={remoteDeckOpen}
+        sessionId={remoteSessionId}
+        userUid={authUser?.uid || null}
+        cloudSynced={Boolean(authUser)}
+        onRegenerateSession={() => {
+          const nextId = generateRemoteSessionId();
+          setRemoteSessionId(nextId);
+          flashStatus(`Generated new Remote Deck session ${nextId}`);
+        }}
+        onOpenInlinePreview={() => {
+          setRemoteDeckOpen(false);
+          if (typeof window !== 'undefined') {
+            const url = `/?remote=1&session=${encodeURIComponent(remoteSessionId)}${
+              authUser?.uid ? `&uid=${encodeURIComponent(authUser.uid)}` : ''
+            }`;
+            window.history.replaceState({}, '', url);
+          }
+          setRemoteRoute({
+            isRemote: true,
+            sessionId: remoteSessionId,
+            uid: authUser?.uid || null,
+          });
+        }}
+        onClose={() => setRemoteDeckOpen(false)}
+      />
+
+      <GuestRoomModal
+        open={guestRoomOpen}
+        roomId={guestRoomId}
+        guestConnected={guestConnected}
+        guestLabel={guestLabel}
+        hasGuestLayerInScene={activeSceneHasGuestSource}
+        onClose={() => setGuestRoomOpen(false)}
+        onRegenerateRoom={() => {
+          void handleDisconnectGuest();
+          const nextRoom = generateGuestRoomId();
+          guestPollSeqRef.current = 0;
+          setGuestRoomId(nextRoom);
+          flashStatus(`Created fresh Co-Stream Guest Room ${nextRoom}`);
+        }}
+        onAddGuestLayer={handleAddGuestLayer}
+        onDisconnectGuest={() => {
+          void handleDisconnectGuest();
+        }}
+        onOpenGuestPreview={(url) => {
+          setGuestRoomOpen(false);
+          if (typeof window !== 'undefined') {
+            try {
+              const parsed = new URL(url);
+              window.history.replaceState({}, '', `${parsed.pathname}${parsed.search}`);
+            } catch {
+              window.history.replaceState({}, '', `/?guest=1&room=${encodeURIComponent(guestRoomId)}`);
+            }
+          }
+          setGuestRoute({ isGuest: true, roomId: guestRoomId });
+        }}
+      />
 
       <DesktopInstallerModal
         open={installerOpen}

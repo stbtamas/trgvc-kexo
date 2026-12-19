@@ -1,5 +1,24 @@
-import { useEffect, useState } from 'react';
-import { Download, EyeOff, FolderOpen, HardDrive, Monitor, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Copy,
+  Download,
+  EyeOff,
+  FolderOpen,
+  GitBranch,
+  HardDrive,
+  Mic,
+  Monitor,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
 import { DiskTargetInfo, FormatSupportStatus } from '../engine/mediaEngine';
 import {
   DownscaleFilter,
@@ -18,6 +37,10 @@ import {
   SegmentStrategyId,
   STORAGE_OPTIMIZER_PROFILES,
 } from '../utils/diskRecording';
+import {
+  generateGitHubReleaseWorkflowYaml,
+  sanitizeGitHubRepoSlug,
+} from '../utils/marathonSafety';
 import {
   buildRecordingFilename,
   estimateStorageMetrics,
@@ -44,6 +67,13 @@ interface SettingsViewProps {
   formatStatuses: FormatSupportStatus[];
   availableStorageBytes: number | null;
   diskTargetInfo: DiskTargetInfo;
+  authUserEmail?: string | null;
+  cloudSyncBusy?: boolean;
+  lastCloudSyncLabel?: string | null;
+  onSaveCloudBackup?: () => Promise<void> | void;
+  onRestoreCloudBackup?: () => Promise<void> | void;
+  onExportLocalBackup?: () => void;
+  onImportLocalBackup?: (jsonText: string) => void;
   onPickDiskDirectory: () => void;
   onPickDiskFile: () => void;
   onClearDiskTarget: () => void;
@@ -56,6 +86,13 @@ export function SettingsView({
   formatStatuses,
   availableStorageBytes,
   diskTargetInfo,
+  authUserEmail,
+  cloudSyncBusy,
+  lastCloudSyncLabel,
+  onSaveCloudBackup,
+  onRestoreCloudBackup,
+  onExportLocalBackup,
+  onImportLocalBackup,
   onPickDiskDirectory,
   onPickDiskFile,
   onClearDiskTarget,
@@ -69,6 +106,8 @@ export function SettingsView({
   );
   const hostPlatform = detectHostPlatform();
   const [selectedPlatform, setSelectedPlatform] = useState<DesktopPlatform>(hostPlatform);
+  const [copiedTagCmd, setCopiedTagCmd] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setOrientationTab(currentRes.orientation);
@@ -333,6 +372,54 @@ export function SettingsView({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Marathon Safety: Low-Disk Warning & Crash Guard */}
+          <div
+            data-testid="marathon-safety-settings"
+            className="pt-4 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-2 gap-4 items-center"
+          >
+            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FAFAFA]">
+                  <ShieldAlert className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
+                  <label htmlFor="set-low-disk-gb">Low-Disk Warning Threshold</label>
+                </div>
+                <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                  Alerts inside the Private HUD when free space drops below this mark.
+                </p>
+              </div>
+              <select
+                id="set-low-disk-gb"
+                data-testid="low-disk-threshold-select"
+                value={settings.lowDiskWarningGb}
+                onChange={(e) =>
+                  onUpdateSettings({ lowDiskWarningGb: Number(e.target.value) })
+                }
+                className="px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30 shrink-0"
+              >
+                <option value={10}>10 GB</option>
+                <option value={15}>15 GB</option>
+                <option value={25}>25 GB</option>
+                <option value={50}>50 GB</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#FAFAFA]">
+                  Critical Low-Disk Auto-Pause &amp; Crash Recovery
+                </div>
+                <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                  Auto-pauses below 2 GB free &amp; scans OPFS on launch to rescue interrupted recordings.
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={settings.autoPauseOnLowDisk}
+                onChange={(v) => onUpdateSettings({ autoPauseOnLowDisk: v })}
+                ariaLabel="Auto-pause recording if disk becomes critically low"
+              />
             </div>
           </div>
         </section>
@@ -687,6 +774,56 @@ export function SettingsView({
               </div>
             </div>
           </div>
+
+          {/* True Auto-Record on Game Launch (Windows Companion) */}
+          <div
+            data-testid="auto-record-settings-panel"
+            className="pt-4 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+              <h3 className="text-xs font-semibold text-[#FAFAFA]">
+                Auto-Record on Game Launch (Windows Companion)
+              </h3>
+            </div>
+            <p className="text-[11px] text-[#A1A1AA]">
+              When Kexo Windows Companion detects a supported game launching, automatically arm your scene, HUD, and recording — and save cleanly when you exit the game.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] text-xs text-[#E4E4E7]">
+                <span>Auto-start recording on game launch</span>
+                <ToggleSwitch
+                  checked={settings.autoRecordOnGameLaunch}
+                  onChange={(v) => onUpdateSettings({ autoRecordOnGameLaunch: v })}
+                  ariaLabel="Auto-start recording on game launch"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] text-xs text-[#E4E4E7]">
+                <span>Auto-stop &amp; save when game closes</span>
+                <ToggleSwitch
+                  checked={settings.autoRecordStopOnGameExit}
+                  onChange={(v) => onUpdateSettings({ autoRecordStopOnGameExit: v })}
+                  ariaLabel="Auto-stop and save recording when game closes"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] text-xs text-[#E4E4E7]">
+                <span>Auto-switch to Gameplay scene</span>
+                <ToggleSwitch
+                  checked={settings.autoSwitchGameplayScene}
+                  onChange={(v) => onUpdateSettings({ autoSwitchGameplayScene: v })}
+                  ariaLabel="Auto-switch to Gameplay scene on game launch"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] text-xs text-[#E4E4E7]">
+                <span>Auto-arm Replay Buffer on game launch</span>
+                <ToggleSwitch
+                  checked={settings.autoRecordReplayBuffer}
+                  onChange={(v) => onUpdateSettings({ autoRecordReplayBuffer: v })}
+                  ariaLabel="Auto-arm Replay Buffer on game launch"
+                />
+              </div>
+            </div>
+          </div>
         </section>
 
         {/* 3. Private Non-Recorded In-Game HUD Overlay */}
@@ -903,6 +1040,160 @@ export function SettingsView({
             </div>
           </div>
 
+          {/* Smart Audio: Voice Auto-Ducking & Split Track Recording */}
+          <div
+            data-testid="smart-audio-settings-panel"
+            className="pt-4 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <Mic className="w-4 h-4 text-[#93C5FD]" aria-hidden="true" />
+              <h3 className="text-xs font-semibold text-[#FAFAFA]">
+                Smart Audio: Voice Auto-Ducking &amp; Split Track Recording
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">Voice Auto-Ducking</div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Lowers loud game/desktop audio smoothly whenever you speak into your mic.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.audioDuckingEnabled}
+                    onChange={(v) => onUpdateSettings({ audioDuckingEnabled: v })}
+                    ariaLabel="Enable Voice Auto-Ducking"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <label htmlFor="set-ducking-db" className="text-[#A1A1AA]">
+                      Ducking Attenuation
+                    </label>
+                    <span className="font-mono text-[#FAFAFA]">
+                      -{Math.abs(settings.audioDuckingAmountDb)} dB
+                    </span>
+                  </div>
+                  <input
+                    id="set-ducking-db"
+                    data-testid="ducking-amount-slider"
+                    type="range"
+                    min={3}
+                    max={18}
+                    step={1}
+                    disabled={!settings.audioDuckingEnabled}
+                    value={Math.min(18, Math.max(3, Math.abs(settings.audioDuckingAmountDb)))}
+                    onChange={(e) =>
+                      onUpdateSettings({ audioDuckingAmountDb: -Math.abs(Number(e.target.value)) })
+                    }
+                    className="studio-slider w-full disabled:opacity-40"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">
+                      Record Isolated Microphone Stem (.webm)
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Captures a clean, separate 320 kbps voice-only track alongside your video so you can edit mic volume independently in Premiere or DaVinci Resolve.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.splitAudioTracksEnabled}
+                    onChange={(v) => onUpdateSettings({ splitAudioTracksEnabled: v })}
+                    ariaLabel="Record isolated microphone stem track"
+                  />
+                </div>
+                <div className="text-[11px] font-mono text-[#71717A]">
+                  Output: <span className="text-[#D4D4D8]">[Recording]_MicTrack.webm</span>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">
+                      Audio-Spike Auto-Highlights
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Automatically drops a Hype Highlight chapter marker whenever your mic spikes during clutch moments.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.autoHighlightOnAudioSpike}
+                    onChange={(v) => onUpdateSettings({ autoHighlightOnAudioSpike: v })}
+                    ariaLabel="Enable Audio-Spike Auto-Highlights"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <label htmlFor="set-spike-threshold" className="text-[#A1A1AA]">
+                      Spike Trigger Threshold
+                    </label>
+                    <span className="font-mono text-[#FAFAFA]">
+                      {Math.round((settings.audioSpikeThreshold ?? 0.74) * 100)}% peak
+                    </span>
+                  </div>
+                  <input
+                    id="set-spike-threshold"
+                    type="range"
+                    min={45}
+                    max={95}
+                    step={5}
+                    disabled={!settings.autoHighlightOnAudioSpike}
+                    value={Math.round((settings.audioSpikeThreshold ?? 0.74) * 100)}
+                    onChange={(e) =>
+                      onUpdateSettings({ audioSpikeThreshold: Number(e.target.value) / 100 })
+                    }
+                    className="studio-slider w-full disabled:opacity-40"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">
+                      Simultaneous Dual-Canvas (16:9 + 9:16)
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Records a ready-to-post 9:16 Vertical Short at the exact same time as your 16:9 landscape master.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.dualCanvasVerticalEnabled}
+                    onChange={(v) => onUpdateSettings({ dualCanvasVerticalEnabled: v })}
+                    ariaLabel="Enable simultaneous Dual-Canvas 16:9 and 9:16 recording"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="set-dual-framing" className="block text-[11px] text-[#A1A1AA] mb-1">
+                    Vertical 9:16 Layout
+                  </label>
+                  <select
+                    id="set-dual-framing"
+                    disabled={!settings.dualCanvasVerticalEnabled}
+                    value={settings.dualCanvasFraming || 'split-cam'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        dualCanvasFraming: e.target.value as StudioSettings['dualCanvasFraming'],
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#16161B] border border-white/[0.1] text-xs text-[#FAFAFA] focus:outline-none disabled:opacity-40"
+                  >
+                    <option value="split-cam">Split Cam (Facecam Top + Gameplay Bottom)</option>
+                    <option value="center">Center Crop (9:16)</option>
+                    <option value="gameplay-focus">Action Zoom (Crosshair Focus)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-6 text-xs text-[#E4E4E7]">
             <div className="inline-flex items-center gap-2.5">
               <ToggleSwitch
@@ -1029,6 +1320,192 @@ export function SettingsView({
               </button>
             </div>
           </div>
+
+          {/* GitHub Releases & Hardware NVENC/AMF/QSV Build Pipeline */}
+          <div
+            data-testid="github-release-pipeline-panel"
+            className="pt-4 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-[#FAFAFA]">
+                  GitHub Releases Auto-Updater &amp; Hardware NVENC Desktop Pipeline
+                </h3>
+              </div>
+              <span className="font-mono text-[11px] text-[#A1A1AA]">
+                .github/workflows/release-kexo-desktop.yml
+              </span>
+            </div>
+            <p className="text-[11px] text-[#A1A1AA]">
+              Connect your GitHub repository so the built-in Auto-Updater pulls signed Windows NSIS, macOS DMG, and Linux AppImage installers automatically whenever you push a release tag.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <label htmlFor="set-github-repo" className="text-[#A1A1AA]">
+                    GitHub Repository (owner/repo)
+                  </label>
+                  {settings.githubReleaseRepo.trim() && (
+                    <span
+                      className={`font-mono ${
+                        sanitizeGitHubRepoSlug(settings.githubReleaseRepo)
+                          ? 'text-[#34D399]'
+                          : 'text-[#FB7185]'
+                      }`}
+                    >
+                      {sanitizeGitHubRepoSlug(settings.githubReleaseRepo)
+                        ? 'Live GitHub Feed Ready'
+                        : 'Use owner/repo format'}
+                    </span>
+                  )}
+                </div>
+                <input
+                  id="set-github-repo"
+                  data-testid="github-repo-input"
+                  type="text"
+                  value={settings.githubReleaseRepo}
+                  onChange={(e) => onUpdateSettings({ githubReleaseRepo: e.target.value })}
+                  placeholder="e.g. trgvc/kexo-studio"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="download-gh-workflow-btn"
+                  onClick={() =>
+                    triggerTextDownload(
+                      'release-kexo-desktop.yml',
+                      generateGitHubReleaseWorkflowYaml(settings.githubReleaseRepo),
+                      'text/yaml'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                  <span>Download CI Workflow</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="copy-release-tag-btn"
+                  onClick={() => {
+                    const cmd = `git tag v${KEXO_APP_VERSION} && git push origin v${KEXO_APP_VERSION}`;
+                    navigator.clipboard?.writeText(cmd).catch(() => {});
+                    setCopiedTagCmd(true);
+                    window.setTimeout(() => setCopiedTagCmd(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/30 text-xs font-mono text-[#34D399] transition-colors whitespace-nowrap"
+                >
+                  {copiedTagCmd ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copied v{KEXO_APP_VERSION} tag cmd</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copy Release Tag Cmd</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 7. Cloud Studio Backup & Multi-PC Profile Sync */}
+        <section
+          data-testid="cloud-backup-panel"
+          className="rounded-2xl kexo-panel p-6 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                  Cloud Studio Backup &amp; Multi-PC Profile Sync
+                </h2>
+              </div>
+              <p className="text-xs text-[#A1A1AA] mt-1">
+                Sync your recording encoder, hotkeys, audio levels, stream widgets, and caption preferences across your gaming PC and laptop — or export a portable JSON backup.
+              </p>
+            </div>
+            <span className="font-mono text-[11px] text-[#A1A1AA] px-2.5 py-1 rounded-lg bg-[#0D0D10] border border-white/[0.08] self-start sm:self-auto shrink-0">
+              {authUserEmail ? `Cloud: ${authUserEmail}` : 'Local Mode (Sign in on Friends for Cloud)'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={!authUserEmail || cloudSyncBusy}
+              data-testid="cloud-backup-save-btn"
+              onClick={() => {
+                void onSaveCloudBackup?.();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] disabled:opacity-40 transition-colors"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span>{cloudSyncBusy ? 'Syncing...' : 'Save Studio to Cloud'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!authUserEmail || cloudSyncBusy}
+              data-testid="cloud-backup-restore-btn"
+              onClick={() => {
+                void onRestoreCloudBackup?.();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] disabled:opacity-40 transition-colors"
+            >
+              <CloudDownload className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <span>Restore from Cloud</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="local-backup-export-btn"
+              onClick={() => onExportLocalBackup?.()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>Export .JSON</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="local-backup-import-btn"
+              onClick={() => importFileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#FBBF24]" />
+              <span>Import .JSON</span>
+            </button>
+
+            <input
+              ref={importFileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                file.text().then((txt) => {
+                  onImportLocalBackup?.(txt);
+                }).catch(() => {});
+                e.currentTarget.value = '';
+              }}
+            />
+          </div>
+
+          {lastCloudSyncLabel && (
+            <p className="font-mono text-[11px] text-[#34D399]">
+              Last synced: {lastCloudSyncLabel}
+            </p>
+          )}
         </section>
       </div>
     </main>

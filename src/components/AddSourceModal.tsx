@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Camera, Clapperboard, Globe, Image as ImageIcon, Monitor, Palette, Type, X } from 'lucide-react';
-import { SourceKind, TrgvcMotionVariant } from '../types/studio';
+import { Camera, Clapperboard, Globe, Image as ImageIcon, Monitor, Palette, Type, Users, X } from 'lucide-react';
+import { CameraSlot, SourceKind, TrgvcMotionVariant } from '../types/studio';
 import { TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 
 interface AddSourceModalProps {
@@ -9,7 +9,13 @@ interface AddSourceModalProps {
   onAdd: (
     kind: SourceKind,
     name: string,
-    extra?: { text?: string; url?: string; color?: string; motionVariant?: TrgvcMotionVariant }
+    extra?: {
+      text?: string;
+      url?: string;
+      color?: string;
+      motionVariant?: TrgvcMotionVariant;
+      cameraSlot?: CameraSlot;
+    }
   ) => void;
 }
 
@@ -29,10 +35,17 @@ const SOURCE_OPTIONS: {
   },
   {
     kind: 'camera',
-    label: 'Camera / Video Device',
+    label: 'Camera / Hand Cam',
     obsId: 'dshow_input',
-    desc: 'Webcam or capture card PiP with rounded mask & chroma key.',
+    desc: 'Primary or 2nd webcam with Circle/Hex frames, Neon Ring & Chroma Key.',
     icon: Camera,
+  },
+  {
+    kind: 'guest',
+    label: 'Co-Stream Guest Cam',
+    obsId: 'kexo_webrtc_guest',
+    desc: 'Built-in VDO.Ninja-style live teammate camera & voice via invite link.',
+    icon: Users,
   },
   {
     kind: 'browser',
@@ -78,6 +91,7 @@ export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
   const [urlValue, setUrlValue] = useState('https://obs.local/widgets/alerts');
   const [colorValue, setColorValue] = useState('#141418');
   const [motionVariant, setMotionVariant] = useState<TrgvcMotionVariant>('starting-soon');
+  const [cameraSlot, setCameraSlot] = useState<CameraSlot>('primary');
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -94,6 +108,7 @@ export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
       url: urlValue.trim(),
       color: colorValue,
       motionVariant,
+      cameraSlot: selectedKind === 'camera' ? cameraSlot : undefined,
     });
     setName('');
     setTextValue('');
@@ -171,6 +186,33 @@ export function AddSourceModal({ open, onClose, onAdd }: AddSourceModalProps) {
               />
               {error && <p className="mt-1.5 text-xs text-[#FB7185]">{error}</p>}
             </div>
+
+            {selectedKind === 'camera' && (
+              <div>
+                <span className="block text-xs font-medium text-[#D4D4D8] mb-1.5">Camera Feed Slot</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'primary', label: 'Primary Facecam' },
+                      { id: 'secondary', label: '2nd Cam / Hand Cam' },
+                    ] as const
+                  ).map((slot) => (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => setCameraSlot(slot.id)}
+                      className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                        cameraSlot === slot.id
+                          ? 'bg-[#E11D48]/15 border-[#E11D48]/40 text-[#FAFAFA]'
+                          : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                      }`}
+                    >
+                      {slot.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {selectedKind === 'text' && (
               <div>

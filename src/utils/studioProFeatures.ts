@@ -1,0 +1,573 @@
+import {
+  CaptionCue,
+  CaptionStyleId,
+  LiveCaptionsConfig,
+  StreamWidgetsConfig,
+  StudioState,
+} from '../types/studio';
+
+import {
+  DEFAULT_STREAM_TICKER,
+  DEFAULT_STREAM_TIMER,
+} from './studioV26Features';
+
+export type RemoteCommandType =
+  | 'idle'
+  | 'toggle_record'
+  | 'toggle_pause'
+  | 'save_replay'
+  | 'instant_replay'
+  | 'toggle_mic_mute'
+  | 'toggle_privacy'
+  | 'screenshot'
+  | 'switch_scene'
+  | 'play_sfx'
+  | 'trigger_alert'
+  | 'inc_win'
+  | 'inc_kill'
+  | 'inc_death'
+  | 'toggle_timer'
+  | 'reset_timer';
+
+export interface RemoteDeckCommandMessage {
+  type: 'command';
+  sessionId: string;
+  command: RemoteCommandType;
+  arg: string;
+  nonce: number;
+}
+
+export interface RemoteDeckStateSnapshot {
+  isRecording: boolean;
+  isPaused: boolean;
+  micMuted: boolean;
+  privacyShield: boolean;
+  replayBufferActive: boolean;
+  activeSceneId: string;
+  activeSceneName: string;
+  recordDurationSec: number;
+  scenes: { id: string; name: string }[];
+  soundPads: { id: string; label: string; accent: string }[];
+  wins: number;
+  kills: number;
+  deaths: number;
+  timerRunning?: boolean;
+  timerRemainingSec?: number;
+}
+
+export const DEFAULT_LIVE_CAPTIONS: LiveCaptionsConfig = {
+  enabled: false,
+  style: 'cinematic',
+  language: 'en-US',
+  fontSize: 34,
+  autoExportSrt: true,
+};
+
+export const DEFAULT_STREAM_WIDGETS: StreamWidgetsConfig = {
+  goal: {
+    enabled: false,
+    label: 'Follower Goal',
+    current: 84,
+    target: 100,
+    accent: '#E11D48',
+  },
+  poll: {
+    enabled: false,
+    question: 'Next Ranked Match Map?',
+    accent: '#3B82F6',
+    options: [
+      { id: 'opt-1', label: 'Ascent', votes: 14 },
+      { id: 'opt-2', label: 'Bind', votes: 9 },
+      { id: 'opt-3', label: 'Split', votes: 6 },
+    ],
+  },
+  counter: {
+    enabled: false,
+    label: 'Ranked Session',
+    wins: 3,
+    kills: 24,
+    deaths: 8,
+    accent: '#10B981',
+  },
+  ticker: {
+    ...DEFAULT_STREAM_TICKER,
+    items: DEFAULT_STREAM_TICKER.items.map((item) => ({ ...item })),
+  },
+  timer: {
+    ...DEFAULT_STREAM_TIMER,
+  },
+};
+
+/**
+ * Formats seconds into standard SubRip (.srt) timestamp format `HH:MM:SS,mmm`.
+ */
+export function formatSrtTimestamp(totalSeconds: number): string {
+  const safe = Math.max(0, Number.isFinite(totalSeconds) ? totalSeconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalWholeSec = Math.floor(totalMs / 1000);
+  const secs = totalWholeSec % 60;
+  const mins = Math.floor(totalWholeSec / 60) % 60;
+  const hrs = Math.floor(totalWholeSec / 3600);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+/**
+ * Converts recorded live caption cues into a clean, standards-compliant `.srt` subtitle file.
+ */
+export function buildSrtDocument(cues: CaptionCue[]): string {
+  const cleaned = cues
+    .map((c) => ({
+      ...c,
+      text: (c.text || '').replace(/\r?\n+/g, ' ').trim(),
+      startSec: Math.max(0, Number.isFinite(c.startSec) ? c.startSec : 0),
+      endSec: Math.max(0, Number.isFinite(c.endSec) ? c.endSec : 0),
+    }))
+    .filter((c) => c.text.length > 0);
+
+  if (cleaned.length === 0) return '';
+
+  return (
+    cleaned
+      .map((cue, idx) => {
+        const end = Math.max(cue.startSec + 0.6, cue.endSec);
+        return `${idx + 1}\n${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(end)}\n${cue.text}`;
+      })
+      .join('\n\n') + '\n'
+  );
+}
+
+/**
+ * Wraps live caption text cleanly into at most `maxLines` lines (tail-preserving for live speech).
+ */
+export function wrapCaptionLines(
+  text: string,
+  maxCharsPerLine = 46,
+  maxLines = 2
+): string[] {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (current.length + 1 + word.length <= maxCharsPerLine) {
+      current += ` ${word}`;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(-Math.max(1, maxLines));
+}
+
+export function computeGoalProgress(
+  current: number,
+  target: number
+): { pct: number; ratio: number; label: string } {
+  const safeTarget = Math.max(1, Math.round(Number(target) || 1));
+  const safeCurrent = Math.max(0, Math.round(Number(current) || 0));
+  const ratio = Math.min(1, safeCurrent / safeTarget);
+  const pct = Math.round(ratio * 100);
+  return {
+    pct,
+    ratio,
+    label: `${safeCurrent} / ${safeTarget} (${pct}%)`,
+  };
+}
+
+export function computePollBreakdown(
+  options: { id: string; label: string; votes: number }[]
+): { id: string; label: string; votes: number; pct: number; isLeader: boolean }[] {
+  const safeOpts = options.map((o) => ({
+    ...o,
+    votes: Math.max(0, Math.round(Number(o.votes) || 0)),
+  }));
+  const total = safeOpts.reduce((acc, o) => acc + o.votes, 0);
+  const maxVotes = safeOpts.reduce((m, o) => Math.max(m, o.votes), 0);
+  return safeOpts.map((o) => ({
+    ...o,
+    pct: total > 0 ? Math.round((o.votes / total) * 100) : 0,
+    isLeader: total > 0 && o.votes === maxVotes,
+  }));
+}
+
+export function computeKdRatio(kills: number, deaths: number): string {
+  const k = Math.max(0, Math.round(Number(kills) || 0));
+  const d = Math.max(0, Math.round(Number(deaths) || 0));
+  if (d === 0) return k.toFixed(2);
+  return (k / d).toFixed(2);
+}
+
+export function generateRemoteSessionId(): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  const time = Date.now().toString(36).slice(-4);
+  return `kexo_${time}${rand}`;
+}
+
+export function buildRemoteDeckUrl(
+  origin: string,
+  sessionId: string,
+  uid?: string | null
+): string {
+  const base = (origin || 'https://kexo.trgvc.club').replace(/\/+$/, '');
+  const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, '') || 'kexo_local';
+  const params = new URLSearchParams({ remote: '1', session: safeSession });
+  if (uid && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    params.set('uid', uid);
+  }
+  return `${base}/?${params.toString()}`;
+}
+
+export function parseRemoteRouteParams(search: string): {
+  isRemote: boolean;
+  sessionId: string;
+  uid: string | null;
+} {
+  const params = new URLSearchParams(search || '');
+  const isRemote = params.get('remote') === '1';
+  const rawSession = (params.get('session') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const rawUid = (params.get('uid') || '').trim();
+  const uid = rawUid && /^[a-zA-Z0-9_-]{1,128}$/.test(rawUid) ? rawUid : null;
+  return {
+    isRemote,
+    sessionId: rawSession || 'kexo_local',
+    uid,
+  };
+}
+
+export type ThumbnailLayoutId = 'impact-left' | 'bold-bottom' | 'esports-split';
+
+export interface ThumbnailStyleConfig {
+  headline: string;
+  badgeText: string;
+  subtext: string;
+  accent: string;
+  layout: ThumbnailLayoutId;
+  glowIntensity: number; // 0..100
+  darkenBg: number; // 0..70
+}
+
+export const DEFAULT_THUMBNAIL_STYLE: ThumbnailStyleConfig = {
+  headline: 'INSANE 1V5 CLUTCH!',
+  badgeText: '2K 60FPS',
+  subtext: 'RANKED HIGHLIGHTS',
+  accent: '#E11D48',
+  layout: 'impact-left',
+  glowIntensity: 60,
+  darkenBg: 32,
+};
+
+/**
+ * Renders a high-impact 1280x720 YouTube thumbnail directly onto a 2D canvas.
+ */
+export function renderThumbnailToCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  media: HTMLVideoElement | HTMLImageElement | null,
+  config: ThumbnailStyleConfig
+): void {
+  ctx.save();
+  ctx.fillStyle = '#09090B';
+  ctx.fillRect(0, 0, width, height);
+
+  if (media) {
+    const mw = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+    const mh = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+    if (mw > 0 && mh > 0) {
+      const scale = Math.max(width / mw, height / mh);
+      const dw = mw * scale;
+      const dh = mh * scale;
+      ctx.drawImage(media, (width - dw) / 2, (height - dh) / 2, dw, dh);
+    }
+  } else {
+    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+    bgGrad.addColorStop(0, '#18181D');
+    bgGrad.addColorStop(1, '#09090B');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Contrast gradient overlay for legible typography
+  const darkAlpha = Math.max(0, Math.min(0.75, config.darkenBg / 100));
+  if (config.layout === 'impact-left') {
+    const g = ctx.createLinearGradient(0, 0, width * 0.72, 0);
+    g.addColorStop(0, `rgba(9, 9, 11, ${Math.min(0.92, darkAlpha + 0.45)})`);
+    g.addColorStop(0.65, `rgba(9, 9, 11, ${darkAlpha})`);
+    g.addColorStop(1, 'rgba(9, 9, 11, 0.08)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const g = ctx.createLinearGradient(0, height * 0.25, 0, height);
+    g.addColorStop(0, `rgba(9, 9, 11, ${darkAlpha * 0.4})`);
+    g.addColorStop(1, `rgba(9, 9, 11, ${Math.min(0.94, darkAlpha + 0.52)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Accent edge glow
+  const glowRatio = Math.max(0, Math.min(1, config.glowIntensity / 100));
+  if (glowRatio > 0.05) {
+    ctx.strokeStyle = config.accent;
+    ctx.lineWidth = 10;
+    ctx.shadowColor = config.accent;
+    ctx.shadowBlur = 32 * glowRatio;
+    ctx.strokeRect(5, 5, width - 10, height - 10);
+    ctx.shadowBlur = 0;
+  }
+
+  // Badge pill
+  const badge = (config.badgeText || '').trim().toUpperCase().slice(0, 22);
+  if (badge) {
+    ctx.font = '800 26px "JetBrains Mono", monospace';
+    const bw = Math.ceil(ctx.measureText(badge).width) + 36;
+    const bx = config.layout === 'bold-bottom' ? (width - bw) / 2 : 56;
+    const by = config.layout === 'bold-bottom' ? height - 246 : 64;
+    ctx.fillStyle = config.accent;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, 48, 10);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badge, bx + bw / 2, by + 25);
+  }
+
+  // Bold Headline (wrapped cleanly up to 3 lines)
+  const headline = (config.headline || '').trim().toUpperCase().slice(0, 56);
+  const maxChars = config.layout === 'impact-left' ? 14 : 24;
+  const lines = wrapCaptionLines(headline, maxChars, 3);
+  const fontSize = config.layout === 'impact-left' ? 92 : 84;
+  ctx.font = `900 ${fontSize}px "Outfit", sans-serif`;
+  ctx.textAlign = config.layout === 'bold-bottom' ? 'center' : 'left';
+  ctx.textBaseline = 'top';
+  ctx.lineJoin = 'round';
+
+  const startX = config.layout === 'bold-bottom' ? width / 2 : 56;
+  const totalTextH = lines.length * (fontSize * 1.05);
+  const startY =
+    config.layout === 'bold-bottom'
+      ? height - totalTextH - 96
+      : config.layout === 'esports-split'
+        ? height - totalTextH - 110
+        : 146;
+
+  lines.forEach((line, idx) => {
+    const ly = startY + idx * (fontSize * 1.04);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+    ctx.lineWidth = 14;
+    ctx.strokeText(line, startX, ly);
+    ctx.fillStyle = idx === lines.length - 1 && lines.length > 1 ? '#FDE047' : '#FFFFFF';
+    ctx.fillText(line, startX, ly);
+  });
+
+  // Subtitle / Game Tag
+  const sub = (config.subtext || '').trim().toUpperCase().slice(0, 44);
+  if (sub) {
+    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#E4E4E7';
+    ctx.textAlign = config.layout === 'bold-bottom' ? 'center' : 'left';
+    const subY = startY + totalTextH + 18;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.lineWidth = 7;
+    ctx.strokeText(sub, startX, subY);
+    ctx.fillText(sub, startX, subY);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Native Firestore Map/List schema for Cloud Studio Backup (`/users/{userId}/studioBackups/{profileId}`).
+ * Strictly avoids JSON strings per Firestore security rules architecture.
+ */
+export interface StudioCloudBackupPayload {
+  ownerUid: string;
+  profileName: string;
+  appVersion: string;
+  sceneCount: number;
+  sceneNames: string[];
+  settings: {
+    resolution: string;
+    fps: number;
+    format: string;
+    rateControl: string;
+    studioLayout: string;
+    dualCanvasVerticalEnabled: boolean;
+    autoHighlightOnAudioSpike: boolean;
+    audioDuckingEnabled: boolean;
+    audioDuckingAmountDb: number;
+    hotkeysEnabled: boolean;
+    activeGameName: string;
+  };
+  hotkeys: {
+    startRecord: string;
+    pauseResume: string;
+    stopRecord: string;
+    toggleHud: string;
+    privacyShield: string;
+    screenshot: string;
+    saveReplay: string;
+    toggleMuteMic: string;
+    transition: string;
+  };
+  audioLevels: {
+    micDb: number;
+    desktopDb: number;
+    mediaDb: number;
+  };
+  widgets: {
+    goalLabel: string;
+    goalCurrent: number;
+    goalTarget: number;
+    wins: number;
+    kills: number;
+    deaths: number;
+  };
+  captionsEnabled: boolean;
+  captionsStyle: CaptionStyleId;
+}
+
+export function buildCloudBackupPayload(
+  state: StudioState,
+  ownerUid: string,
+  profileName: string,
+  appVersion: string
+): StudioCloudBackupPayload {
+  const mic = state.audioChannels.find((c) => c.id === 'ch-mic');
+  const desktop = state.audioChannels.find((c) => c.id === 'ch-desktop');
+  const media = state.audioChannels.find((c) => c.id === 'ch-media');
+
+  const safeSceneNames = state.scenes
+    .map((s) => s.name.trim().slice(0, 48))
+    .filter(Boolean)
+    .slice(0, 24);
+  if (safeSceneNames.length === 0) safeSceneNames.push('Desktop + Webcam');
+
+  return {
+    ownerUid: ownerUid.trim().slice(0, 128),
+    profileName: (profileName || 'Main Studio').trim().slice(0, 48) || 'Main Studio',
+    appVersion: (appVersion || '2.5.0').trim().slice(0, 24),
+    sceneCount: Math.max(1, Math.min(32, state.scenes.length)),
+    sceneNames: safeSceneNames,
+    settings: {
+      resolution: state.settings.resolution,
+      fps: state.settings.fps,
+      format: state.settings.format,
+      rateControl: state.settings.rateControl,
+      studioLayout: state.settings.studioLayout,
+      dualCanvasVerticalEnabled: Boolean(state.settings.dualCanvasVerticalEnabled),
+      autoHighlightOnAudioSpike: Boolean(state.settings.autoHighlightOnAudioSpike),
+      audioDuckingEnabled: Boolean(state.settings.audioDuckingEnabled),
+      audioDuckingAmountDb: Math.max(-24, Math.min(0, Math.round(state.settings.audioDuckingAmountDb))),
+      hotkeysEnabled: Boolean(state.settings.hotkeysEnabled),
+      activeGameName: (state.settings.activeGameName || '').trim().slice(0, 60),
+    },
+    hotkeys: {
+      startRecord: state.settings.hotkeys.startRecord.slice(0, 32),
+      pauseResume: state.settings.hotkeys.pauseResume.slice(0, 32),
+      stopRecord: state.settings.hotkeys.stopRecord.slice(0, 32),
+      toggleHud: state.settings.hotkeys.toggleHud.slice(0, 32),
+      privacyShield: state.settings.hotkeys.privacyShield.slice(0, 32),
+      screenshot: state.settings.hotkeys.screenshot.slice(0, 32),
+      saveReplay: state.settings.hotkeys.saveReplay.slice(0, 32),
+      toggleMuteMic: state.settings.hotkeys.toggleMuteMic.slice(0, 32),
+      transition: state.settings.hotkeys.transition.slice(0, 32),
+    },
+    audioLevels: {
+      micDb: Math.max(-60, Math.min(6, Number(mic?.volumeDb ?? 0))),
+      desktopDb: Math.max(-60, Math.min(6, Number(desktop?.volumeDb ?? -4))),
+      mediaDb: Math.max(-60, Math.min(6, Number(media?.volumeDb ?? -10))),
+    },
+    widgets: {
+      goalLabel: (state.widgets.goal.label || 'Follower Goal').slice(0, 48),
+      goalCurrent: Math.max(0, Math.round(state.widgets.goal.current)),
+      goalTarget: Math.max(1, Math.round(state.widgets.goal.target)),
+      wins: Math.max(0, Math.round(state.widgets.counter.wins)),
+      kills: Math.max(0, Math.round(state.widgets.counter.kills)),
+      deaths: Math.max(0, Math.round(state.widgets.counter.deaths)),
+    },
+    captionsEnabled: Boolean(state.captions.enabled),
+    captionsStyle: state.captions.style,
+  };
+}
+
+export function applyCloudBackupToState(
+  current: StudioState,
+  backup: StudioCloudBackupPayload
+): StudioState {
+  return {
+    ...current,
+    settings: {
+      ...current.settings,
+      resolution: backup.settings.resolution as StudioState['settings']['resolution'],
+      fps: (backup.settings.fps === 30 || backup.settings.fps === 120
+        ? backup.settings.fps
+        : 60) as StudioState['settings']['fps'],
+      format: backup.settings.format as StudioState['settings']['format'],
+      rateControl: backup.settings.rateControl as StudioState['settings']['rateControl'],
+      studioLayout: backup.settings.studioLayout as StudioState['settings']['studioLayout'],
+      dualCanvasVerticalEnabled: backup.settings.dualCanvasVerticalEnabled,
+      autoHighlightOnAudioSpike: backup.settings.autoHighlightOnAudioSpike,
+      audioDuckingEnabled: backup.settings.audioDuckingEnabled,
+      audioDuckingAmountDb: backup.settings.audioDuckingAmountDb,
+      hotkeysEnabled: backup.settings.hotkeysEnabled,
+      activeGameName: backup.settings.activeGameName,
+      hotkeys: {
+        ...current.settings.hotkeys,
+        ...backup.hotkeys,
+      },
+    },
+    audioChannels: current.audioChannels.map((ch) => {
+      if (ch.id === 'ch-mic') return { ...ch, volumeDb: backup.audioLevels.micDb };
+      if (ch.id === 'ch-desktop') return { ...ch, volumeDb: backup.audioLevels.desktopDb };
+      if (ch.id === 'ch-media') return { ...ch, volumeDb: backup.audioLevels.mediaDb };
+      return ch;
+    }),
+    widgets: {
+      ...current.widgets,
+      goal: {
+        ...current.widgets.goal,
+        label: backup.widgets.goalLabel,
+        current: backup.widgets.goalCurrent,
+        target: backup.widgets.goalTarget,
+      },
+      counter: {
+        ...current.widgets.counter,
+        wins: backup.widgets.wins,
+        kills: backup.widgets.kills,
+        deaths: backup.widgets.deaths,
+      },
+    },
+    captions: {
+      ...current.captions,
+      enabled: backup.captionsEnabled,
+      style: backup.captionsStyle,
+    },
+  };
+}
+
+export function validateLocalBackupJson(
+  raw: string
+): { ok: true; state: Partial<StudioState> } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(raw) as Partial<StudioState>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'Backup file is empty or malformed.' };
+    }
+    if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+      return { ok: false, error: 'Backup file is missing Kexo scenes.' };
+    }
+    if (!parsed.settings || typeof parsed.settings !== 'object') {
+      return { ok: false, error: 'Backup file is missing studio settings.' };
+    }
+    return { ok: true, state: parsed };
+  } catch {
+    return { ok: false, error: 'Invalid JSON file. Choose a Kexo Studio backup (.json).' };
+  }
+}

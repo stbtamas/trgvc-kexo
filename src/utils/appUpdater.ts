@@ -19,6 +19,8 @@ export interface AppUpdateManifest {
   installerUrl: string;
   companionScriptUrl: string;
   highlights: string[];
+  source?: 'local' | 'github';
+  releaseUrl?: string;
 }
 
 export interface UpdaterPreferences {
@@ -38,10 +40,11 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  '100GB+ Direct-to-Disk Streaming Recorder with zero RAM ceiling and crash-safe segmenting',
-  'Built-in Auto-Updater for Web Studio builds and Windows Game Companion',
-  'Studio-grade 48 kHz / 320 kbps stereo audio with 80 Hz high-pass & master brickwall limiter',
-  'Windows Companion: auto game detection, click-through In-Game HUD, global F9/F10 hotkeys & sharing-bar hider',
+  'Live Co-Stream Guest Cam (built-in VDO.Ninja-style WebRTC invite link & QR — zero guest login)',
+  'Pro Facecam Frames (Circle, Squircle, Hex + Animated Neon Ring), Dual-Cam Hand Cam & Real-Time Chroma Key',
+  'Interactive Audio Waveform Timeline & 1-Click Auto-Cut Dead Air Exporter inside Clip Trimmer',
+  'Scrolling Socials & Sponsor Ticker + Interactive Countdown / Break Timer widgets on canvas & mobile deck',
+  '1-Click YouTube Chapters & Upload Description Packager + Stream Metadata Manager in Go Live',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {
@@ -146,6 +149,7 @@ export function buildServerUpdateManifest(
     installerUrl: `/api/download/${KEXO_SETUP_EXE_FILENAME}`,
     companionScriptUrl: '/api/download/KexoCompanion.ps1',
     highlights: KEXO_RELEASE_HIGHLIGHTS,
+    source: 'local',
   };
 }
 

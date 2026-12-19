@@ -1,4 +1,6 @@
-import { AudioChannel, RecordingFormatId, StudioSettings } from '../types/studio';
+import { AudioChannel, RecordingFormatId, SoundboardPad, StudioSettings } from '../types/studio';
+import { buildIsolatedMicTrackFilename, computeDuckingGainLinear } from '../utils/audioSmart';
+import { computeClipDrawPlan } from '../utils/clipTrimmer';
 import {
   buildStudioAudioConstraints,
   STUDIO_AUDIO_BITRATE_BPS,
@@ -19,7 +21,10 @@ import {
   getFormatSpec,
   RECORDING_FORMATS,
 } from '../utils/gameDetection';
+import { formatRecoveredOpfsName, RecoverableOpfsRecording } from '../utils/marathonSafety';
 import { dbToGain } from '../utils/studioLogic';
+
+const ACTIVE_OPFS_MARKER_KEY = 'kexo_active_opfs_recording_v1';
 
 // Minimal TypeScript declarations for File System Access API (Chrome/Edge/Brave/Opera)
 interface FsWritableStream {
@@ -37,6 +42,7 @@ interface FsDirectoryHandle {
   name: string;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FsFileHandle>;
   removeEntry?(name: string): Promise<void>;
+  entries?: () => AsyncIterableIterator<[string, FsFileHandle & { kind?: string }]>;
 }
 
 interface WindowWithFsAccess extends Window {
@@ -86,6 +92,11 @@ export interface StopRecordingResult {
   segmentCount: number;
   savedPathHint: string;
   filename: string;
+  micTrackBlob?: Blob | null;
+  micTrackFilename?: string;
+  verticalBlob?: Blob | null;
+  verticalFilename?: string;
+  verticalMimeType?: string;
 }
 
 /**
@@ -97,14 +108,24 @@ export interface StopRecordingResult {
 export class StudioMediaEngine {
   private displayStream: MediaStream | null = null;
   private cameraStream: MediaStream | null = null;
+  private secondaryCameraStream: MediaStream | null = null;
+  private guestStream: MediaStream | null = null;
   private micStream: MediaStream | null = null;
 
   public displayVideo: HTMLVideoElement;
   public cameraVideo: HTMLVideoElement;
+  public secondaryCameraVideo: HTMLVideoElement;
+  public guestVideo: HTMLVideoElement;
 
   private audioCtx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
   private mixDest: MediaStreamAudioDestinationNode | null = null;
+  private micOnlyDest: MediaStreamAudioDestinationNode | null = null;
+  private desktopDuckingGain: GainNode | null = null;
+  private duckingTimer: number | null = null;
+  private duckingEnabled = true;
+  private duckingAmountDb = -9;
+  private micMutedForDucking = false;
   private channelNodes = new Map<string, ChannelAudioNodes>();
 
   // Direct-to-Disk 100GB+ streaming target handles
@@ -113,6 +134,14 @@ export class StudioMediaEngine {
 
   // Active recording state
   private recorder: MediaRecorder | null = null;
+  private micSplitRecorder: MediaRecorder | null = null;
+  private micSplitChunks: Blob[] = [];
+  // Simultaneous Dual-Canvas 9:16 vertical recorder state
+  private verticalRecorder: MediaRecorder | null = null;
+  private verticalChunks: Blob[] = [];
+  private verticalRafId: number | null = null;
+  private verticalMimeType = 'video/webm';
+  private soundBufferCache = new Map<string, AudioBuffer>();
   private activeStorageMode: RecordingStorageMode = 'memory';
   private activeDestinationName = 'Browser Storage';
   private activeBaseFilename = 'Kexo_Recording.webm';
@@ -149,6 +178,16 @@ export class StudioMediaEngine {
     this.cameraVideo.muted = true;
     this.cameraVideo.playsInline = true;
     this.cameraVideo.autoplay = true;
+
+    this.secondaryCameraVideo = document.createElement('video');
+    this.secondaryCameraVideo.muted = true;
+    this.secondaryCameraVideo.playsInline = true;
+    this.secondaryCameraVideo.autoplay = true;
+
+    this.guestVideo = document.createElement('video');
+    this.guestVideo.muted = true;
+    this.guestVideo.playsInline = true;
+    this.guestVideo.autoplay = true;
   }
 
   public getDiskTargetInfo(): DiskTargetInfo {
@@ -276,12 +315,43 @@ export class StudioMediaEngine {
       this.masterLimiter = limiter;
 
       this.mixDest = this.audioCtx.createMediaStreamDestination();
+      this.micOnlyDest = this.audioCtx.createMediaStreamDestination();
+      this.desktopDuckingGain = this.audioCtx.createGain();
+      this.desktopDuckingGain.gain.value = 1.0;
+      this.desktopDuckingGain.connect(limiter);
       limiter.connect(this.mixDest);
+      this.startDuckingMonitor();
     }
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
+  }
+
+  private startDuckingMonitor() {
+    if (typeof window === 'undefined' || this.duckingTimer !== null) return;
+    this.duckingTimer = window.setInterval(() => {
+      if (!this.audioCtx || !this.desktopDuckingGain) return;
+      const micPeak = this.getLivePeakLevel('ch-mic') ?? 0;
+      const targetGain = computeDuckingGainLinear({
+        micPeak,
+        enabled: this.duckingEnabled,
+        duckAmountDb: this.duckingAmountDb,
+        micMuted: this.micMutedForDucking,
+      });
+      const currentGain = this.desktopDuckingGain.gain.value;
+      // Fast 45ms attack when speaking, smooth 280ms release when voice stops
+      const timeConst = targetGain < currentGain ? 0.045 : 0.28;
+      this.desktopDuckingGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, timeConst);
+    }, 50);
+  }
+
+  public configureAudioDucking(enabled: boolean, amountDb: number) {
+    this.duckingEnabled = enabled;
+    this.duckingAmountDb = amountDb;
+    if (!enabled && this.audioCtx && this.desktopDuckingGain) {
+      this.desktopDuckingGain.gain.setTargetAtTime(1.0, this.audioCtx.currentTime, 0.08);
+    }
   }
 
   private attachAudioStream(channelId: string, stream: MediaStream, channel?: AudioChannel) {
@@ -327,13 +397,25 @@ export class StudioMediaEngine {
     highPass.connect(compressor);
     compressor.connect(gain);
     gain.connect(analyser);
-    gain.connect(this.masterLimiter);
+
+    // Route Desktop Audio through the auto-ducking gain stage; route Mic to both Master + Isolated Mic Stem
+    if (channelId === 'ch-desktop' && this.desktopDuckingGain) {
+      gain.connect(this.desktopDuckingGain);
+    } else {
+      gain.connect(this.masterLimiter);
+      if (channelId === 'ch-mic' && this.micOnlyDest) {
+        gain.connect(this.micOnlyDest);
+      }
+    }
 
     this.channelNodes.set(channelId, { source, highPass, gain, compressor, analyser, dataArray });
   }
 
   public syncAudioChannels(channels: AudioChannel[]) {
     for (const ch of channels) {
+      if (ch.id === 'ch-mic') {
+        this.micMutedForDucking = ch.muted;
+      }
       const nodes = this.channelNodes.get(ch.id);
       if (!nodes || !this.audioCtx) continue;
       nodes.gain.gain.setTargetAtTime(dbToGain(ch.volumeDb, ch.muted), this.audioCtx.currentTime, 0.02);
@@ -365,6 +447,172 @@ export class StudioMediaEngine {
       if (dev > maxDev) maxDev = dev;
     }
     return Math.min(1, maxDev * 2.2);
+  }
+
+  /**
+   * Plays a Soundboard SFX pad (built-in Web Audio synthesizer or uploaded custom audio)
+   * directly into BOTH the recorded/broadcast master mix bus and local studio speakers.
+   */
+  public async playSoundboardPad(pad: SoundboardPad): Promise<boolean> {
+    const ctx = this.ensureAudioContext();
+    if (!ctx || !this.masterLimiter) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+    } catch {
+      // ignore resume errors in autoplay-restricted contexts
+    }
+
+    const outGain = ctx.createGain();
+    const vol = Math.max(0.05, Math.min(1, Number(pad.volume ?? 0.8)));
+    outGain.gain.value = vol;
+    outGain.connect(this.masterLimiter);
+    outGain.connect(ctx.destination);
+
+    if (pad.synthPreset === 'custom' && pad.customAudioUrl) {
+      try {
+        let buffer = this.soundBufferCache.get(pad.id);
+        if (!buffer) {
+          const resp = await fetch(pad.customAudioUrl);
+          const arr = await resp.arrayBuffer();
+          buffer = await ctx.decodeAudioData(arr);
+          this.soundBufferCache.set(pad.id, buffer);
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(outGain);
+        src.start();
+        return true;
+      } catch {
+        // Fallback to clean chime if custom file decode fails
+      }
+    }
+
+    const now = ctx.currentTime;
+    const preset = pad.synthPreset;
+
+    if (preset === 'airhorn') {
+      // Classic 3-voice detuned broadcast stadium horn
+      const freqs = [440, 554.37, 659.25];
+      freqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f * 0.94, now);
+        osc.frequency.exponentialRampToValueAtTime(f, now + 0.06);
+        osc.frequency.setValueAtTime(f, now + 0.42);
+        osc.detune.value = (idx - 1) * 14;
+
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.24, now + 0.03);
+        g.gain.setValueAtTime(0.22, now + 0.45);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 2600;
+
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(outGain);
+        osc.start(now);
+        osc.stop(now + 0.74);
+      });
+    } else if (preset === 'clutch-fanfare') {
+      // Triumphant brassy 4-note rising arpeggio
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => {
+        const start = now + i * 0.085;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n, start);
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.32, start + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+        osc.connect(g);
+        g.connect(outGain);
+        osc.start(start);
+        osc.stop(start + 0.45);
+      });
+    } else if (preset === 'bass-drop') {
+      // Deep cinematic sub-bass drop
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.85);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.65, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+      osc.connect(g);
+      g.connect(outGain);
+      osc.start(now);
+      osc.stop(now + 0.95);
+    } else if (preset === 'glitch-stinger') {
+      // Crisp cyberpunk sweep + digital chirp
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.exponentialRampToValueAtTime(1480, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.28);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.18, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1400;
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(outGain);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } else if (preset === 'crowd-cheer') {
+      // Filtered stereo noise swell simulating stadium applause/cheer
+      const dur = 1.1;
+      const sampleCount = Math.floor(ctx.sampleRate * dur);
+      const noiseBuf = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = (Math.random() * 2 - 1) * 0.7;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(900, now);
+      bp.frequency.exponentialRampToValueAtTime(2100, now + 0.45);
+      bp.Q.value = 0.9;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.38, now + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(outGain);
+      src.start(now);
+      src.stop(now + dur);
+    } else {
+      // victory-chime default: clean shimmering broadcast bell chord
+      const chord = [587.33, 880, 1174.66];
+      chord.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now + idx * 0.04);
+        g.gain.setValueAtTime(0.001, now + idx * 0.04);
+        g.gain.linearRampToValueAtTime(0.24, now + idx * 0.04 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.65);
+        osc.connect(g);
+        g.connect(outGain);
+        osc.start(now + idx * 0.04);
+        osc.stop(now + idx * 0.04 + 0.7);
+      });
+    }
+
+    return true;
   }
 
   public async startDisplayCapture(
@@ -448,6 +696,92 @@ export class StudioMediaEngine {
     }
   }
 
+  public async listVideoInputDevices(): Promise<{ deviceId: string; label: string }[]> {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'videoinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Camera ${idx + 1}`,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  public async startSecondaryCameraCapture(
+    preferredDeviceId?: string
+  ): Promise<{ ok: boolean; label?: string; error?: string }> {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return { ok: false, error: 'Secondary camera capture is unavailable in this browser.' };
+    }
+    try {
+      this.stopSecondaryCameraCapture();
+      let deviceId = preferredDeviceId;
+      if (!deviceId) {
+        const primaryId = this.cameraStream?.getVideoTracks()[0]?.getSettings?.().deviceId;
+        const cams = await this.listVideoInputDevices();
+        const other = cams.find((c) => c.deviceId && c.deviceId !== primaryId);
+        if (other) deviceId = other.deviceId;
+      }
+
+      const videoConstraints: MediaTrackConstraints = deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        : { width: { ideal: 1280 }, height: { ideal: 720 } };
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false,
+      });
+      this.secondaryCameraStream = stream;
+      this.secondaryCameraVideo.srcObject = stream;
+      await this.secondaryCameraVideo.play().catch(() => {});
+      const label = stream.getVideoTracks()[0]?.label || 'Secondary / Hand Cam';
+      return { ok: true, label };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Secondary camera access denied or unavailable.';
+      return { ok: false, error: msg };
+    }
+  }
+
+  public stopSecondaryCameraCapture() {
+    if (this.secondaryCameraStream) {
+      this.secondaryCameraStream.getTracks().forEach((t) => t.stop());
+      this.secondaryCameraStream = null;
+      this.secondaryCameraVideo.srcObject = null;
+    }
+  }
+
+  public setGuestStream(stream: MediaStream | null) {
+    if (this.guestStream && this.guestStream !== stream) {
+      const existing = this.channelNodes.get('ch-guest');
+      if (existing?.source) {
+        try {
+          existing.source.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      this.channelNodes.delete('ch-guest');
+    }
+    this.guestStream = stream;
+    this.guestVideo.srcObject = stream;
+    if (stream) {
+      this.guestVideo.play().catch(() => {});
+      if (stream.getAudioTracks().length > 0) {
+        this.attachAudioStream('ch-guest', stream);
+      }
+    }
+  }
+
+  public stopGuestStream() {
+    this.setGuestStream(null);
+  }
+
   public async startMicCapture(micChannel?: AudioChannel): Promise<{ ok: boolean; label?: string; error?: string }> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       return { ok: false, error: 'Microphone capture is unavailable in this browser.' };
@@ -488,6 +822,22 @@ export class StudioMediaEngine {
       this.cameraStream &&
         this.cameraVideo.readyState >= 2 &&
         this.cameraStream.getVideoTracks().some((t) => t.readyState === 'live')
+    );
+  }
+
+  public isSecondaryCameraLive(): boolean {
+    return Boolean(
+      this.secondaryCameraStream &&
+        this.secondaryCameraVideo.readyState >= 2 &&
+        this.secondaryCameraStream.getVideoTracks().some((t) => t.readyState === 'live')
+    );
+  }
+
+  public isGuestLive(): boolean {
+    return Boolean(
+      this.guestStream &&
+        this.guestVideo.readyState >= 2 &&
+        this.guestStream.getVideoTracks().some((t) => t.readyState === 'live')
     );
   }
 
@@ -621,6 +971,11 @@ export class StudioMediaEngine {
           this.opfsFileName = safeName;
           this.activeStorageMode = 'opfs';
           this.activeDestinationName = 'OPFS Zero-RAM Disk';
+          try {
+            window.localStorage.setItem(ACTIVE_OPFS_MARKER_KEY, safeName);
+          } catch {
+            // ignore
+          }
           return;
         }
       } catch {
@@ -768,6 +1123,97 @@ export class StudioMediaEngine {
 
       recorder.start(capacity.recommendedTimesliceMs);
       this.recorder = recorder;
+
+      // Optional Split Audio Track: record an isolated 320 kbps Microphone-only stem
+      this.micSplitChunks = [];
+      this.micSplitRecorder = null;
+      if (
+        settings.splitAudioTracksEnabled &&
+        this.micOnlyDest &&
+        this.micOnlyDest.stream.getAudioTracks().length > 0 &&
+        this.micStream
+      ) {
+        try {
+          const micMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : 'audio/webm';
+          const micRec = new MediaRecorder(this.micOnlyDest.stream, {
+            mimeType: micMime,
+            audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
+          });
+          micRec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              this.micSplitChunks.push(ev.data);
+            }
+          };
+          micRec.start(1000);
+          this.micSplitRecorder = micRec;
+        } catch {
+          this.micSplitRecorder = null;
+        }
+      }
+
+      // Optional Simultaneous Dual-Canvas 9:16 Vertical Recorder (records 16:9 + 9:16 at the exact same time!)
+      this.stopVerticalDualRecorderCleanup();
+      if (settings.dualCanvasVerticalEnabled && canvas.width >= canvas.height) {
+        try {
+          const vCanvas = document.createElement('canvas');
+          vCanvas.width = 720;
+          vCanvas.height = 1280;
+          const vCtx = vCanvas.getContext('2d', { alpha: false });
+          if (vCtx) {
+            const framing = settings.dualCanvasFraming || 'split-cam';
+            const drawVerticalFrame = () => {
+              if (!this.verticalRecorder || this.verticalRecorder.state === 'inactive') return;
+              const plan = computeClipDrawPlan(
+                canvas.width || 1280,
+                canvas.height || 720,
+                'vertical-9-16',
+                framing
+              );
+              vCtx.fillStyle = '#09090B';
+              vCtx.fillRect(0, 0, vCanvas.width, vCanvas.height);
+              for (const layer of plan.layers) {
+                vCtx.drawImage(
+                  canvas,
+                  layer.sx,
+                  layer.sy,
+                  layer.sw,
+                  layer.sh,
+                  layer.dx,
+                  layer.dy,
+                  layer.dw,
+                  layer.dh
+                );
+              }
+              this.verticalRafId = window.requestAnimationFrame(drawVerticalFrame);
+            };
+
+            const vStream = this.buildCompositeStream(vCanvas, Math.min(30, settings.fps));
+            const vMime =
+              ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) =>
+                MediaRecorder.isTypeSupported(m)
+              ) || 'video/webm';
+            this.verticalMimeType = vMime;
+            const vRec = new MediaRecorder(vStream, {
+              mimeType: vMime,
+              videoBitsPerSecond: 6_500_000,
+              audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
+            });
+            vRec.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) {
+                this.verticalChunks.push(ev.data);
+              }
+            };
+            this.verticalRecorder = vRec;
+            vRec.start(1000);
+            this.verticalRafId = window.requestAnimationFrame(drawVerticalFrame);
+          }
+        } catch {
+          this.stopVerticalDualRecorderCleanup();
+        }
+      }
+
       this.emitTelemetry();
 
       return {
@@ -787,12 +1233,49 @@ export class StudioMediaEngine {
     if (this.recorder && this.recorder.state === 'recording') {
       this.recorder.pause();
     }
+    if (this.micSplitRecorder && this.micSplitRecorder.state === 'recording') {
+      try {
+        this.micSplitRecorder.pause();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.verticalRecorder && this.verticalRecorder.state === 'recording') {
+      try {
+        this.verticalRecorder.pause();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   public resumeRecording() {
     if (this.recorder && this.recorder.state === 'paused') {
       this.recorder.resume();
     }
+    if (this.micSplitRecorder && this.micSplitRecorder.state === 'paused') {
+      try {
+        this.micSplitRecorder.resume();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.verticalRecorder && this.verticalRecorder.state === 'paused') {
+      try {
+        this.verticalRecorder.resume();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private stopVerticalDualRecorderCleanup() {
+    if (this.verticalRafId !== null) {
+      window.cancelAnimationFrame(this.verticalRafId);
+      this.verticalRafId = null;
+    }
+    this.verticalRecorder = null;
+    this.verticalChunks = [];
   }
 
   public async stopRecording(): Promise<StopRecordingResult | null> {
@@ -846,6 +1329,69 @@ export class StudioMediaEngine {
       resultBlob = new Blob(this.recordedChunks, { type: mimeType });
     }
 
+    // Stop optional isolated mic stem recorder cleanly
+    let micTrackBlob: Blob | null = null;
+    if (this.micSplitRecorder) {
+      const mRec = this.micSplitRecorder;
+      await new Promise<void>((resolve) => {
+        if (mRec.state === 'inactive') {
+          resolve();
+          return;
+        }
+        mRec.onstop = () => resolve();
+        try {
+          mRec.stop();
+        } catch {
+          resolve();
+        }
+      });
+      if (this.micSplitChunks.length > 0) {
+        micTrackBlob = new Blob(this.micSplitChunks, { type: 'audio/webm;codecs=opus' });
+      }
+      this.micSplitRecorder = null;
+      this.micSplitChunks = [];
+    }
+
+    // Stop optional simultaneous 9:16 Vertical Dual-Canvas recorder cleanly
+    let verticalBlob: Blob | null = null;
+    const verticalMimeType = this.verticalMimeType || 'video/webm';
+    if (this.verticalRecorder) {
+      const vRec = this.verticalRecorder;
+      if (this.verticalRafId !== null) {
+        window.cancelAnimationFrame(this.verticalRafId);
+        this.verticalRafId = null;
+      }
+      await new Promise<void>((resolve) => {
+        if (vRec.state === 'inactive') {
+          resolve();
+          return;
+        }
+        vRec.onstop = () => resolve();
+        try {
+          vRec.requestData();
+        } catch {
+          // ignore
+        }
+        try {
+          vRec.stop();
+        } catch {
+          resolve();
+        }
+      });
+      if (this.verticalChunks.length > 0) {
+        verticalBlob = new Blob(this.verticalChunks, { type: verticalMimeType });
+      }
+      this.verticalRecorder = null;
+      this.verticalChunks = [];
+    }
+
+    // Clear active crash-recovery marker since recording finalized cleanly
+    try {
+      window.localStorage.removeItem(ACTIVE_OPFS_MARKER_KEY);
+    } catch {
+      // ignore
+    }
+
     this.activeWritable = null;
     this.activeFileHandle = null;
     this.recordedChunks = [];
@@ -855,6 +1401,7 @@ export class StudioMediaEngine {
     this.recorder = null;
     this.activeTelemetryCb = null;
 
+    const baseWithoutExt = filename.replace(/\.[^.]+$/, '');
     return {
       blob: resultBlob,
       mimeType,
@@ -863,7 +1410,84 @@ export class StudioMediaEngine {
       segmentCount,
       savedPathHint,
       filename,
+      micTrackBlob,
+      micTrackFilename: micTrackBlob ? buildIsolatedMicTrackFilename(filename) : undefined,
+      verticalBlob,
+      verticalFilename: verticalBlob ? `${baseWithoutExt}_9x16_Dual.webm` : undefined,
+      verticalMimeType: verticalBlob ? verticalMimeType : undefined,
     };
+  }
+
+  /**
+   * Scans OPFS for any interrupted/unfinalized recording sessions left over from a crash or tab close.
+   */
+  public async scanRecoverableOpfsSessions(): Promise<RecoverableOpfsRecording[]> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.getDirectory !== 'function'
+    ) {
+      return [];
+    }
+    try {
+      const pendingMarker = window.localStorage.getItem(ACTIVE_OPFS_MARKER_KEY);
+      if (!pendingMarker) return [];
+      const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
+      const fh = await root.getFileHandle(pendingMarker, { create: false });
+      const file = await fh.getFile();
+      if (!file || file.size <= 0) {
+        window.localStorage.removeItem(ACTIVE_OPFS_MARKER_KEY);
+        return [];
+      }
+      return [
+        {
+          opfsFilename: pendingMarker,
+          displayName: formatRecoveredOpfsName(pendingMarker),
+          sizeBytes: file.size,
+          lastModified: file.lastModified || Date.now(),
+        },
+      ];
+    } catch {
+      try {
+        window.localStorage.removeItem(ACTIVE_OPFS_MARKER_KEY);
+      } catch {
+        // ignore
+      }
+      return [];
+    }
+  }
+
+  public async recoverOpfsSession(opfsFilename: string): Promise<File | null> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.getDirectory !== 'function'
+    ) {
+      return null;
+    }
+    try {
+      const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
+      const fh = await root.getFileHandle(opfsFilename, { create: false });
+      const file = await fh.getFile();
+      window.localStorage.removeItem(ACTIVE_OPFS_MARKER_KEY);
+      return file;
+    } catch {
+      return null;
+    }
+  }
+
+  public async discardOpfsSession(opfsFilename: string): Promise<void> {
+    try {
+      window.localStorage.removeItem(ACTIVE_OPFS_MARKER_KEY);
+      if (navigator.storage && typeof navigator.storage.getDirectory === 'function') {
+        const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
+        if (typeof root.removeEntry === 'function') {
+          await root.removeEntry(opfsFilename);
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
 
   public startReplayBuffer(canvas: HTMLCanvasElement, settings: StudioSettings): boolean {
@@ -955,6 +1579,25 @@ export class StudioMediaEngine {
         // ignore
       }
     }
+    if (this.duckingTimer !== null) {
+      window.clearInterval(this.duckingTimer);
+      this.duckingTimer = null;
+    }
+    if (this.micSplitRecorder && this.micSplitRecorder.state !== 'inactive') {
+      try {
+        this.micSplitRecorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.verticalRecorder && this.verticalRecorder.state !== 'inactive') {
+      try {
+        this.verticalRecorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    this.stopVerticalDualRecorderCleanup();
     if (this.activeWritable) {
       this.activeWritable.close().catch(() => {});
       this.activeWritable = null;

@@ -31,11 +31,16 @@ export interface AutomationMacro {
 export type SourceKind =
   | 'display'
   | 'camera'
+  | 'guest'
   | 'browser'
   | 'text'
   | 'image'
   | 'color'
   | 'motion';
+
+export type FacecamShape = 'rect' | 'circle' | 'squircle' | 'hex';
+export type FacecamBorderStyle = 'none' | 'solid' | 'neon-ring';
+export type CameraSlot = 'primary' | 'secondary';
 
 export type TrgvcMotionVariant =
   | 'starting-soon'
@@ -90,16 +95,156 @@ export interface SourceTransform {
   rotation: number;
 }
 
+export type VirtualBgMode = 'off' | 'blur' | 'spotlight' | 'cutout';
+
 export interface SourceFilters {
   chromaKeyEnabled: boolean;
   chromaKeyColor: string;
   chromaKeySimilarity: number; // 0-100
+  chromaKeySmoothness?: number; // 0-50
   brightness: number; // 50-150 (%)
   contrast: number; // 50-150 (%)
   saturation: number; // 0-200 (%)
   blur: number; // 0-20 (px)
   borderWidth: number; // 0-12
   borderColor: string;
+  virtualBgMode?: VirtualBgMode;
+  virtualBgBlurPx?: number; // 4-24
+  virtualBgFeather?: number; // 10-60 (%)
+  virtualBgColor?: string;
+  autoFaceCenter?: boolean;
+}
+
+export type SoundboardSynthPreset =
+  | 'airhorn'
+  | 'clutch-fanfare'
+  | 'victory-chime'
+  | 'bass-drop'
+  | 'glitch-stinger'
+  | 'crowd-cheer'
+  | 'custom';
+
+export interface SoundboardPad {
+  id: string;
+  label: string;
+  hotkey: string;
+  accent: string;
+  volume: number; // 0..1
+  synthPreset: SoundboardSynthPreset;
+  customAudioUrl?: string;
+}
+
+export type StreamAlertKind = 'follower' | 'subscriber' | 'donation' | 'raid' | 'clutch';
+
+export interface StreamAlertEvent {
+  id: string;
+  kind: StreamAlertKind;
+  badgeText: string;
+  headline: string;
+  subtext: string;
+  accent: string;
+  createdAtMs: number;
+  durationMs: number;
+}
+
+export interface InstantReplayOverlayState {
+  active: boolean;
+  url: string;
+  slowMo: boolean;
+  durationSec: number;
+  startedAtMs: number;
+}
+
+export interface SquadClipDoc {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorTag: string;
+  title: string;
+  gameName: string;
+  durationSec: number;
+  aspect: '16:9' | '9:16';
+  resolution: string;
+  posterDataUrl: string;
+  shareUrl: string;
+  likesCount: number;
+  visibility: 'squad';
+  createdAt?: { seconds: number; nanoseconds: number } | null;
+}
+
+export type CaptionStyleId = 'cinematic' | 'shorts-pop' | 'minimal-pill';
+
+export interface CaptionCue {
+  index: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface LiveCaptionsConfig {
+  enabled: boolean;
+  style: CaptionStyleId;
+  language: string;
+  fontSize: number;
+  autoExportSrt: boolean;
+}
+
+export interface StreamPollOption {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export type StreamTickerNetwork = 'youtube' | 'twitch' | 'discord' | 'x' | 'sponsor';
+
+export interface StreamTickerItem {
+  id: string;
+  network: StreamTickerNetwork;
+  handle: string;
+}
+
+export interface StreamTickerConfig {
+  enabled: boolean;
+  accent: string;
+  speedPxPerSec: number;
+  position: 'bottom' | 'top';
+  items: StreamTickerItem[];
+}
+
+export interface StreamTimerConfig {
+  enabled: boolean;
+  label: string;
+  durationSec: number;
+  remainingSec: number;
+  running: boolean;
+  accent: string;
+  endMessage: string;
+}
+
+export interface StreamWidgetsConfig {
+  goal: {
+    enabled: boolean;
+    label: string;
+    current: number;
+    target: number;
+    accent: string;
+  };
+  poll: {
+    enabled: boolean;
+    question: string;
+    accent: string;
+    options: StreamPollOption[];
+  };
+  counter: {
+    enabled: boolean;
+    label: string;
+    wins: number;
+    kills: number;
+    deaths: number;
+    accent: string;
+  };
+  ticker: StreamTickerConfig;
+  timer: StreamTimerConfig;
 }
 
 export interface ImportedObsFilterRecord {
@@ -121,8 +266,13 @@ export interface SceneSource {
   obsFilters?: ImportedObsFilterRecord[];
   /** Kind-specific settings */
   settings: {
-    // Display / Camera
+    // Display / Camera / Guest Cam
     demoMode?: 'code-editor' | 'presentation' | 'webcam-photo' | 'backdrop';
+    cameraSlot?: CameraSlot;
+    cameraShape?: FacecamShape;
+    cameraBorderStyle?: FacecamBorderStyle;
+    cameraBorderColor?: string;
+    guestLabel?: string;
     // Text
     text?: string;
     subtitle?: string;
@@ -230,6 +380,12 @@ export interface RecordingItem {
   storageMode?: 'direct-disk' | 'opfs' | 'memory';
   segmentCount?: number;
   savedPathHint?: string;
+  micTrackUrl?: string;
+  micTrackFilename?: string;
+  srtUrl?: string;
+  srtFilename?: string;
+  isClip?: boolean;
+  clipAspect?: '16:9' | '9:16';
 }
 
 export interface StudioSettings {
@@ -249,6 +405,19 @@ export interface StudioSettings {
   diskSegmentStrategy: 'unlimited-single' | 'safe-10gb' | 'safe-25gb' | 'safe-50gb' | 'fat32-4gb';
   gameModePriority: boolean;
   audioDuckingEnabled: boolean;
+  audioDuckingAmountDb: number;
+  splitAudioTracksEnabled: boolean;
+  autoHighlightOnAudioSpike: boolean;
+  audioSpikeThreshold: number; // 0.45..0.95
+  dualCanvasVerticalEnabled: boolean;
+  dualCanvasFraming: 'split-cam' | 'center' | 'gameplay-focus';
+  lowDiskWarningGb: number;
+  autoPauseOnLowDisk: boolean;
+  autoRecordOnGameLaunch: boolean;
+  autoRecordStopOnGameExit: boolean;
+  autoSwitchGameplayScene: boolean;
+  autoRecordReplayBuffer: boolean;
+  githubReleaseRepo: string;
   zeroCopyCapture: boolean;
   replayBufferSeconds: 15 | 30 | 60;
   audioSampleRate: 48000 | 44100;
@@ -258,6 +427,9 @@ export interface StudioSettings {
   studioLayout: 'auto' | 'vertical' | 'widescreen';
   autoDetectGame: boolean;
   activeGameName: string;
+  streamTitle?: string;
+  streamCategory?: string;
+  streamTags?: string;
   privateHud: PrivateHudConfig;
   hotkeysEnabled: boolean;
   hotkeys: {
@@ -285,6 +457,9 @@ export interface StudioState {
   plugins: StudioPlugin[];
   customPresets: RecordingPreset[];
   macros: AutomationMacro[];
+  soundboardPads: SoundboardPad[];
+  captions: LiveCaptionsConfig;
+  widgets: StreamWidgetsConfig;
   settings: StudioSettings;
 }
 

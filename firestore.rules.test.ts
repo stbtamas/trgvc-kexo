@@ -12,16 +12,19 @@ test('firestore.rules starts with rules_version 2 and default-deny catch-all', (
 
 test('all blueprint collections are explicitly matched and secured in firestore.rules', () => {
   const paths = Object.keys(blueprint.firestore);
-  assert.equal(paths.length, 8);
+  assert.equal(paths.length, 11);
   for (const collectionPath of [
     'match /users/{userId}',
     'match /friends/{friendUid}',
+    'match /studioBackups/{profileId}',
+    'match /remoteDecks/{sessionId}',
     'match /profiles/{userId}',
     'match /tagDirectory/{tagKey}',
     'match /friendRequests/{requestId}',
     'match /squadInvites/{inviteId}',
     'match /chatRooms/{roomId}',
     'match /messages/{messageId}',
+    'match /squadClips/{clipId}',
   ]) {
     assert.ok(rules.includes(collectionPath), `Missing match block: ${collectionPath}`);
   }
@@ -61,4 +64,16 @@ test('Dirty Dozen security invariants are strictly enforced in rules', () => {
   // 9. Chat room master gate & host-role anti-spoofing
   assert.ok(rules.includes('exists(/databases/$(database)/documents/chatRooms/$(roomId))'));
   assert.ok(rules.includes("incoming().role == 'host'"));
+
+  // 10. Cloud Squad Clip Vault 65KB poster cap, visibility filter & +1 Hype increment lock
+  assert.ok(rules.includes('isValidSquadClip(incoming())'));
+  assert.ok(rules.includes('data.posterDataUrl.size() <= 65000'));
+  assert.ok(rules.includes("resource.data.visibility == 'squad'"));
+  assert.ok(rules.includes('incoming().likesCount == existing().likesCount + 1'));
+
+  // 11. Owner-only Cloud Studio Backup & Remote Deck sessions with native Maps/Lists (no JSON strings) and no list
+  assert.ok(rules.includes('isValidStudioBackup(incoming(), userId)'));
+  assert.ok(rules.includes('isValidRemoteDeckSession(incoming(), userId, sessionId)'));
+  assert.match(rules, /match \/studioBackups\/\{profileId\}[\s\S]*?allow list: if false;/);
+  assert.match(rules, /match \/remoteDecks\/\{sessionId\}[\s\S]*?allow list: if false;/);
 });

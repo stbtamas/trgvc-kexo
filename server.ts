@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
-import { buildServerUpdateManifest } from './src/utils/appUpdater.ts';
+import { type AppUpdateManifest, buildServerUpdateManifest, KEXO_RELEASE_HIGHLIGHTS } from './src/utils/appUpdater.ts';
 import {
   buildWindowsCompanionScript,
   generateWindowsSetupExe,
@@ -17,6 +17,34 @@ import {
   sanitizeViewerTarget,
   type ViewerPlatform,
 } from './src/utils/liveViewers.ts';
+import { sanitizeGitHubRepoSlug } from './src/utils/marathonSafety.ts';
+import { GUEST_ROOM_REGEX } from './src/utils/studioV26Features.ts';
+
+interface GuestSignalEnvelope {
+  seq: number;
+  from: 'host' | 'guest';
+  type: 'offer' | 'answer' | 'ice' | 'leave';
+  payload: unknown;
+  createdAt: number;
+}
+
+interface GuestSignalRoom {
+  updatedAt: number;
+  nextSeq: number;
+  messages: GuestSignalEnvelope[];
+}
+
+const guestSignalRooms = new Map<string, GuestSignalRoom>();
+const GUEST_ROOM_TTL_MS = 15 * 60 * 1000;
+
+function pruneExpiredGuestRooms() {
+  const now = Date.now();
+  for (const [id, room] of guestSignalRooms.entries()) {
+    if (now - room.updatedAt > GUEST_ROOM_TTL_MS) {
+      guestSignalRooms.delete(id);
+    }
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,6 +89,95 @@ interface CachedViewerResponse {
 }
 
 const viewerCache = new Map<string, CachedViewerResponse>();
+
+interface CachedGitHubManifest {
+  expiresAt: number;
+  manifest: AppUpdateManifest;
+}
+
+const githubReleaseCache = new Map<string, CachedGitHubManifest>();
+
+async function fetchGitHubReleaseManifest(
+  repoSlug: string,
+  channel: 'stable' | 'beta'
+): Promise<AppUpdateManifest | null> {
+  const cacheKey = `${repoSlug}:${channel}`;
+  const cached = githubReleaseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.manifest;
+  }
+
+  try {
+    const endpoint =
+      channel === 'beta'
+        ? `https://api.github.com/repos/${repoSlug}/releases?per_page=5`
+        : `https://api.github.com/repos/${repoSlug}/releases/latest`;
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': `KexoStudio/${KEXO_APP_VERSION}`,
+    };
+    if (process.env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    }
+
+    const res = await fetch(endpoint, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+
+    type GhAsset = { name?: string; browser_download_url?: string };
+    type GhRelease = {
+      tag_name?: string;
+      published_at?: string;
+      html_url?: string;
+      body?: string;
+      prerelease?: boolean;
+      assets?: GhAsset[];
+    };
+
+    const raw = (await res.json()) as GhRelease | GhRelease[];
+    const release = Array.isArray(raw)
+      ? raw.find((r) => (channel === 'beta' ? true : !r.prerelease)) ?? raw[0]
+      : raw;
+    if (!release || !release.tag_name) return null;
+
+    const cleanVersion = release.tag_name.trim().replace(/^v/i, '') || KEXO_APP_VERSION;
+    const exeAsset = (release.assets || []).find(
+      (a) =>
+        typeof a.name === 'string' &&
+        /\.exe$/i.test(a.name) &&
+        typeof a.browser_download_url === 'string'
+    );
+
+    const parsedBullets = (release.body || '')
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+      .filter((line) => line.length >= 6 && !line.startsWith('#'))
+      .slice(0, 6);
+
+    const manifest: AppUpdateManifest = {
+      version: cleanVersion,
+      buildId: `gh-${repoSlug}-${cleanVersion}`,
+      channel,
+      releasedAt: release.published_at || SERVER_RELEASED_AT,
+      installerFilename: exeAsset?.name || KEXO_SETUP_EXE_FILENAME,
+      installerUrl: exeAsset?.browser_download_url || `/api/download/${KEXO_SETUP_EXE_FILENAME}`,
+      companionScriptUrl: '/api/download/KexoCompanion.ps1',
+      highlights: parsedBullets.length > 0 ? parsedBullets : KEXO_RELEASE_HIGHLIGHTS,
+      source: 'github',
+      releaseUrl: release.html_url,
+    };
+
+    githubReleaseCache.set(cacheKey, {
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      manifest,
+    });
+    return manifest;
+  } catch {
+    return null;
+  }
+}
 
 async function fetchPlatformViewers(platform: ViewerPlatform, target: string) {
   const cacheKey = `${platform}:${target}`;
@@ -157,6 +274,84 @@ async function fetchPlatformViewers(platform: ViewerPlatform, target: string) {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use('/api/guest', express.json({ limit: '128kb' }));
+
+  // Built-in WebRTC Co-Stream Guest Cam signaling (zero-account room relay, 15-min TTL)
+  app.post('/api/guest/signal', (req, res) => {
+    pruneExpiredGuestRooms();
+    const body = (req.body || {}) as {
+      roomId?: unknown;
+      from?: unknown;
+      type?: unknown;
+      payload?: unknown;
+    };
+    const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+    const from = body.from === 'host' || body.from === 'guest' ? body.from : null;
+    const type =
+      body.type === 'offer' ||
+      body.type === 'answer' ||
+      body.type === 'ice' ||
+      body.type === 'leave'
+        ? body.type
+        : null;
+
+    if (!GUEST_ROOM_REGEX.test(roomId) || !from || !type) {
+      res.status(400).json({ ok: false, error: 'Invalid guest signal payload.' });
+      return;
+    }
+
+    let room = guestSignalRooms.get(roomId);
+    if (!room) {
+      if (guestSignalRooms.size >= 250) {
+        // Evict oldest room to keep memory strictly bounded
+        const oldestKey = guestSignalRooms.keys().next().value;
+        if (oldestKey) guestSignalRooms.delete(oldestKey);
+      }
+      room = { updatedAt: Date.now(), nextSeq: 1, messages: [] };
+      guestSignalRooms.set(roomId, room);
+    }
+
+    const msg: GuestSignalEnvelope = {
+      seq: room.nextSeq++,
+      from,
+      type,
+      payload: body.payload ?? null,
+      createdAt: Date.now(),
+    };
+    room.updatedAt = msg.createdAt;
+    room.messages.push(msg);
+    if (room.messages.length > 100) {
+      room.messages = room.messages.slice(-100);
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, seq: msg.seq });
+  });
+
+  app.get('/api/guest/signal', (req, res) => {
+    pruneExpiredGuestRooms();
+    const roomId = String(req.query.roomId || '').trim();
+    const recipient = String(req.query.for || '').trim();
+    const since = Math.max(0, Number.parseInt(String(req.query.since || '0'), 10) || 0);
+
+    if (!GUEST_ROOM_REGEX.test(roomId) || (recipient !== 'host' && recipient !== 'guest')) {
+      res.status(400).json({ ok: false, error: 'Invalid roomId or recipient.' });
+      return;
+    }
+
+    const room = guestSignalRooms.get(roomId);
+    if (!room) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, messages: [] });
+      return;
+    }
+
+    room.updatedAt = Date.now();
+    const senderFilter = recipient === 'host' ? 'guest' : 'host';
+    const messages = room.messages.filter((m) => m.from === senderFilter && m.seq > since);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, messages });
+  });
 
   // SSRF-hardened real-time live viewer count endpoint
   app.get('/api/live-viewers', async (req, res) => {
@@ -210,9 +405,19 @@ async function startServer() {
     res.status(200).send(Buffer.from(artifact.bytes));
   };
 
-  // Built-in In-App Auto-Updater Release Feed
-  app.get('/api/updates/latest', (req, res) => {
+  // Built-in In-App Auto-Updater Release Feed (supports optional live GitHub Releases)
+  app.get('/api/updates/latest', async (req, res) => {
     const channel = String(req.query.channel || 'stable').toLowerCase() === 'beta' ? 'beta' : 'stable';
+    const requestedRepo = String(req.query.repo || process.env.KEXO_GITHUB_REPO || '');
+    const cleanRepo = sanitizeGitHubRepoSlug(requestedRepo);
+    if (cleanRepo) {
+      const ghManifest = await fetchGitHubReleaseManifest(cleanRepo, channel);
+      if (ghManifest) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(ghManifest);
+        return;
+      }
+    }
     const manifest = buildServerUpdateManifest(SERVER_BUILD_ID, channel, SERVER_RELEASED_AT);
     res.setHeader('Cache-Control', 'no-store');
     res.json(manifest);

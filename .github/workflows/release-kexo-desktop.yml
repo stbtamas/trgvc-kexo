@@ -1,0 +1,68 @@
+# Kexo Studio — Native Hardware-Accelerated Desktop Release Pipeline
+# Builds Windows NSIS (.exe), macOS (.dmg), and Linux (.AppImage) with Tauri v2 + NVENC/AMF/QSV hardware encoding
+# Trigger: git tag v2.3.0 && git push origin v2.3.0
+name: Release Kexo Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            bundle: dmg
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundle: appimage
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout Kexo Studio
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux Tauri system libraries
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install dependencies & build Kexo frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Tauri v2 Native Installer & Publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Kexo Studio ${{ github.ref_name }}"
+          releaseBody: "Native desktop installer with DirectX/Vulkan capture, NVENC/AMF/QSV hardware encoding, 100GB+ Direct-to-Disk streaming, and Windows Game Companion."
+          releaseDraft: false
+          prerelease: false
+          args: --bundles ${{ matrix.bundle }}

@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Film,
+  Flame,
   Gamepad2,
   LogIn,
   LogOut,
   Radio,
   Send,
+  Share2,
   Shield,
+  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -48,6 +52,8 @@ import {
   SquadInviteDoc,
   SquadInviteMode,
 } from '../utils/friendsLogic';
+import { SquadClipDoc } from '../types/studio';
+import { formatTimecode } from '../utils/studioLogic';
 
 interface FriendsViewProps {
   user: User | null;
@@ -103,6 +109,9 @@ export function FriendsView({
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestDoc[]>([]);
   const [incomingInvites, setIncomingInvites] = useState<SquadInviteDoc[]>([]);
   const [inviteMode, setInviteMode] = useState<SquadInviteMode>('co-stream');
+  const [squadClips, setSquadClips] = useState<SquadClipDoc[]>([]);
+  const [clipGameFilter, setClipGameFilter] = useState<string>('all');
+  const [hypedClipIds, setHypedClipIds] = useState<Record<string, boolean>>({});
 
   // Auto-provision or load user account + PII-free gamer profile
   useEffect(() => {
@@ -114,6 +123,7 @@ export function FriendsView({
       setIncomingRequests([]);
       setOutgoingRequests([]);
       setIncomingInvites([]);
+      setSquadClips([]);
       return;
     }
 
@@ -279,11 +289,30 @@ export function FriendsView({
       }
     );
 
+    const squadClipsQuery = query(
+      collection(db, 'squadClips'),
+      where('visibility', '==', 'squad'),
+      limit(24)
+    );
+    const unsubSquadClips = onSnapshot(
+      squadClipsQuery,
+      (snap) => {
+        const list: SquadClipDoc[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<SquadClipDoc, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+        setSquadClips(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'squadClips');
+      }
+    );
+
     return () => {
       unsubFriends();
       unsubIncomingReq();
       unsubOutgoingReq();
       unsubInvites();
+      unsubSquadClips();
     };
   }, [authReady, profileReady, user]);
 
@@ -590,6 +619,58 @@ export function FriendsView({
       // ignore
     }
   };
+
+  const handleHypeClip = async (clip: SquadClipDoc) => {
+    if (!user || hypedClipIds[clip.id]) return;
+    setHypedClipIds((prev) => ({ ...prev, [clip.id]: true }));
+    try {
+      await updateDoc(doc(db, 'squadClips', clip.id), {
+        likesCount: (clip.likesCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+      onStatusNotice(`Hyped "${clip.title}"!`);
+    } catch (err) {
+      setHypedClipIds((prev) => ({ ...prev, [clip.id]: false }));
+      handleFirestoreError(err, OperationType.UPDATE, `squadClips/${clip.id}`);
+    }
+  };
+
+  const handleDeleteSquadClip = async (clip: SquadClipDoc) => {
+    if (!user || clip.authorUid !== user.uid) return;
+    try {
+      await deleteDoc(doc(db, 'squadClips', clip.id));
+      onStatusNotice(`Removed "${clip.title}" from Squad Clip Vault`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `squadClips/${clip.id}`);
+    }
+  };
+
+  const handleCopyClipSummary = async (clip: SquadClipDoc) => {
+    const summary = `[Kexo Clip] ${clip.title} (${clip.gameName} · ${formatTimecode(
+      clip.durationSec
+    )} · ${clip.aspect}) by ${clip.authorName} (${clip.authorTag})${
+      clip.shareUrl ? ` — ${clip.shareUrl}` : ''
+    }`;
+    try {
+      await navigator.clipboard.writeText(summary);
+      onStatusNotice('Copied clip summary to clipboard');
+    } catch {
+      onStatusNotice(summary);
+    }
+  };
+
+  const clipGames = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of squadClips) {
+      if (c.gameName) set.add(c.gameName);
+    }
+    return Array.from(set).sort();
+  }, [squadClips]);
+
+  const filteredSquadClips = useMemo(() => {
+    if (clipGameFilter === 'all') return squadClips;
+    return squadClips.filter((c) => c.gameName === clipGameFilter);
+  }, [clipGameFilter, squadClips]);
 
   return (
     <main className="flex-1 overflow-y-auto bg-[#09090B]">
@@ -1049,6 +1130,158 @@ export function FriendsView({
             </div>
           </div>
         )}
+
+        {/* Cloud Squad Clip Vault */}
+        <section
+          data-testid="squad-clip-vault"
+          className="rounded-2xl kexo-panel p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#E11D48]/15 border border-[#E11D48]/30 flex items-center justify-center text-[#FB7185] shrink-0">
+                <Film className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#FAFAFA]">
+                  Cloud Squad Clip Vault
+                </h2>
+                <p className="text-xs text-[#A1A1AA]">
+                  Share highlights &amp; 9:16 Vertical Shorts directly from Recordings with lightweight cloud posters and Hype reactions.
+                </p>
+              </div>
+            </div>
+
+            {user && clipGames.length > 0 && (
+              <select
+                value={clipGameFilter}
+                onChange={(e) => setClipGameFilter(e.target.value)}
+                aria-label="Filter squad clips by game"
+                className="px-3 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
+              >
+                <option value="all">All Games ({squadClips.length})</option>
+                {clipGames.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {!user ? (
+            <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-[#FAFAFA]">
+                  Sign in to browse &amp; publish Squad Clips
+                </div>
+                <p className="text-xs text-[#A1A1AA] max-w-xl">
+                  Use the &ldquo;Share to Squad&rdquo; button on any recording or 9:16 Short in the Recordings tab to publish its poster frame, game tag, and duration to your squad feed.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignIn}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            </div>
+          ) : filteredSquadClips.length === 0 ? (
+            <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-8 text-center space-y-2">
+              <Share2 className="w-5 h-5 text-[#52525B] mx-auto" />
+              <p className="text-xs text-[#A1A1AA] max-w-md mx-auto">
+                No squad clips published yet. Open <strong className="text-[#FAFAFA]">Recordings</strong> and click <strong className="text-[#38BDF8]">Share to Squad</strong> on any capture or 9:16 Short to post it here.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredSquadClips.map((clip) => (
+                <article
+                  key={clip.id}
+                  className="rounded-xl bg-[#0D0D10] border border-white/[0.07] overflow-hidden flex flex-col"
+                >
+                  <div className="aspect-video bg-[#09090B] relative border-b border-white/[0.06] flex items-center justify-center overflow-hidden">
+                    {clip.posterDataUrl ? (
+                      <img
+                        src={clip.posterDataUrl}
+                        alt={clip.title}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1.5 text-[#52525B]">
+                        <Film className="w-6 h-6" />
+                        <span className="font-mono text-[10px] uppercase">{clip.gameName}</span>
+                      </div>
+                    )}
+                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.1] font-mono text-[10px] text-[#E4E4E7]">
+                      {formatTimecode(clip.durationSec)}
+                    </span>
+                    {clip.aspect === '9:16' && (
+                      <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#E11D48] font-mono text-[10px] font-semibold text-white">
+                        9:16 Short
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                    <div className="space-y-1">
+                      <h3 className="text-xs font-semibold text-[#FAFAFA] truncate" title={clip.title}>
+                        {clip.title}
+                      </h3>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#A1A1AA]">
+                        <span className="truncate">{clip.gameName}</span>
+                        <span className="font-mono text-[#71717A] shrink-0">{clip.resolution}</span>
+                      </div>
+                      <div className="text-[11px] text-[#71717A] truncate">
+                        by <span className="text-[#D4D4D8]">{clip.authorName}</span>{' '}
+                        <span className="font-mono">({clip.authorTag})</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleHypeClip(clip)}
+                          disabled={Boolean(hypedClipIds[clip.id])}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                            hypedClipIds[clip.id]
+                              ? 'bg-[#E11D48]/20 border border-[#E11D48]/40 text-[#FDA4AF]'
+                              : 'bg-[#18181D] hover:bg-[#222229] border border-white/[0.08] text-[#FAFAFA]'
+                          }`}
+                        >
+                          <Flame className="w-3 h-3 text-[#FB7185]" />
+                          <span className="font-mono">{clip.likesCount || 0}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyClipSummary(clip)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.08] text-[11px] text-[#D4D4D8]"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+
+                      {clip.authorUid === user.uid && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSquadClip(clip)}
+                          aria-label={`Delete shared clip ${clip.title}`}
+                          className="p-1 rounded-lg text-[#71717A] hover:text-[#FB7185] hover:bg-white/[0.05]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

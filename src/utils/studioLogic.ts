@@ -131,7 +131,23 @@ export function createSource(kind: SourceKind, name: string, existingCount: numb
         locked: false,
         transform: { x: 1380 - offset, y: 680 - offset, width: 460, height: 320, opacity: 1, cornerRadius: 20, rotation: 0 },
         filters: { ...DEFAULT_FILTERS, borderWidth: 2, borderColor: '#334155' },
-        settings: { demoMode: 'webcam-photo' },
+        settings: { demoMode: 'webcam-photo', cameraSlot: 'primary', cameraShape: 'rect', cameraBorderStyle: 'none', cameraBorderColor: '#E11D48' },
+      };
+    case 'guest':
+      return {
+        id,
+        name: name.trim() || 'Co-Stream Guest Cam',
+        kind,
+        visible: true,
+        locked: false,
+        transform: { x: 64 + offset, y: 680 - offset, width: 460, height: 320, opacity: 1, cornerRadius: 20, rotation: 0 },
+        filters: { ...DEFAULT_FILTERS, borderWidth: 2, borderColor: '#E11D48' },
+        settings: {
+          guestLabel: name.trim() || 'Co-Stream Guest',
+          cameraShape: 'squircle',
+          cameraBorderStyle: 'solid',
+          cameraBorderColor: '#E11D48',
+        },
       };
     case 'browser':
       return {

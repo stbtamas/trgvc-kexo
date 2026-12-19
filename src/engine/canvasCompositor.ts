@@ -4,10 +4,105 @@ import {
   STUDIO_BACKDROP_ASSET,
   STUDIO_WEBCAM_ASSET,
 } from '../data/defaultStudio';
-import { Scene, SceneSource, StudioPlugin, TransitionKind } from '../types/studio';
+import {
+  LiveCaptionsConfig,
+  Scene,
+  SceneSource,
+  StreamAlertEvent,
+  StreamWidgetsConfig,
+  StudioPlugin,
+  TransitionKind,
+} from '../types/studio';
+import {
+  computeAlertBannerProgress,
+  computeInstantReplayProgress,
+  computeVirtualCamFraming,
+} from '../utils/broadcastFx';
 import { PinnedChatOverlay } from '../utils/liveChat';
+import {
+  computeGoalProgress,
+  computeKdRatio,
+  computePollBreakdown,
+  wrapCaptionLines,
+} from '../utils/studioProFeatures';
+import {
+  computeChromaKeyAlpha,
+  formatCountdownTimer,
+  parseHexRgb,
+} from '../utils/studioV26Features';
 import { StudioMediaEngine } from './mediaEngine';
 import { drawTrgvcMotionSource } from './trgvcMotionRenderer';
+
+// Reusable offscreen buffer for zero-GC 60fps real-time Chroma Key pixel alpha removal
+let chromaCanvas: HTMLCanvasElement | null = null;
+let chromaCtx: CanvasRenderingContext2D | null = null;
+
+function drawWithRealChromaKey(
+  ctx: CanvasRenderingContext2D,
+  media: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  keyColorHex: string,
+  similarityPct: number,
+  smoothnessPct = 18
+) {
+  if (typeof document === 'undefined' || dw <= 0 || dh <= 0) {
+    ctx.drawImage(media, dx, dy, dw, dh);
+    return;
+  }
+  const aspect = dw / Math.max(1, dh);
+  const procW = Math.max(64, Math.min(360, Math.round(dw)));
+  const procH = Math.max(64, Math.min(240, Math.round(procW / Math.max(0.25, aspect))));
+
+  if (!chromaCanvas) {
+    chromaCanvas = document.createElement('canvas');
+    chromaCtx = chromaCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!chromaCanvas || !chromaCtx) {
+    ctx.drawImage(media, dx, dy, dw, dh);
+    return;
+  }
+  if (chromaCanvas.width !== procW || chromaCanvas.height !== procH) {
+    chromaCanvas.width = procW;
+    chromaCanvas.height = procH;
+  }
+
+  try {
+    chromaCtx.clearRect(0, 0, procW, procH);
+    chromaCtx.drawImage(media, 0, 0, procW, procH);
+    const frame = chromaCtx.getImageData(0, 0, procW, procH);
+    const data = frame.data;
+    const [kr, kg, kb] = parseHexRgb(keyColorHex);
+    for (let i = 0; i < data.length; i += 4) {
+      const a = computeChromaKeyAlpha(
+        data[i],
+        data[i + 1],
+        data[i + 2],
+        kr,
+        kg,
+        kb,
+        similarityPct,
+        smoothnessPct
+      );
+      if (a < data[i + 3]) {
+        data[i + 3] = a;
+      }
+    }
+    chromaCtx.putImageData(frame, 0, 0);
+    ctx.drawImage(chromaCanvas, dx, dy, dw, dh);
+  } catch {
+    // Graceful fallback if cross-origin image taints getImageData
+    ctx.drawImage(media, dx, dy, dw, dh);
+  }
+}
+
+export interface LiveInstantReplayFeed {
+  video: HTMLVideoElement;
+  slowMo: boolean;
+  durationSec: number;
+}
 
 export interface RenderSceneOptions {
   ctx: CanvasRenderingContext2D;
@@ -23,6 +118,11 @@ export interface RenderSceneOptions {
   audioPeak?: number;
   privacyShieldActive?: boolean;
   pinnedChat?: PinnedChatOverlay | null;
+  activeAlert?: StreamAlertEvent | null;
+  instantReplay?: LiveInstantReplayFeed | null;
+  widgets?: StreamWidgetsConfig | null;
+  captionsConfig?: LiveCaptionsConfig | null;
+  liveCaptionText?: string;
 }
 
 export interface TransitionState {
@@ -314,6 +414,22 @@ function drawMaskPath(
     ctx.closePath();
     return;
   }
+  if (maskShape === 'hex') {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const rx = w / 2;
+    const ry = h / 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = (Math.PI / 3) * i - Math.PI / 6;
+      const px = cx + rx * Math.cos(angle);
+      const py = cy + ry * Math.sin(angle);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    return;
+  }
   if (maskShape === 'squircle') {
     drawRoundedRectPath(ctx, x, y, w, h, Math.min(w, h) * 0.24);
     return;
@@ -350,19 +466,31 @@ function drawSingleSource(
   );
   const focusZoom = plugins.find((p) => p.id === 'obs-source-clone' && p.installed && p.enabled);
 
+  const isCamLike = source.kind === 'camera' || source.kind === 'guest';
+  const explicitShape =
+    isCamLike && source.settings.cameraShape && source.settings.cameraShape !== 'rect'
+      ? source.settings.cameraShape
+      : undefined;
   const maskShape =
-    source.kind === 'camera' && advMasks ? String(advMasks.config.maskShape || 'squircle') : undefined;
+    explicitShape ||
+    (isCamLike && advMasks ? String(advMasks.config.maskShape || 'squircle') : undefined);
 
-  // Draw optional Stroke Glow Shadow outer accent behind floating camera sources using a
+  // Draw optional Stroke Glow Shadow outer accent behind floating camera/guest sources using a
   // zero-lag translucent ring (avoids CPU-blocking Chromium software ctx.shadowBlur).
-  if (strokeGlow && source.kind === 'camera') {
-    const glowBlur = Number(strokeGlow.config.glowBlur ?? 18);
-    const glowColor = String(strokeGlow.config.glowColor || '#3B82F6');
+  if ((strokeGlow || source.settings.cameraBorderStyle === 'neon-ring') && isCamLike) {
+    const glowBlur =
+      source.settings.cameraBorderStyle === 'neon-ring'
+        ? 22
+        : Number(strokeGlow?.config.glowBlur ?? 18);
+    const glowColor =
+      source.settings.cameraBorderStyle === 'neon-ring'
+        ? source.settings.cameraBorderColor || '#E11D48'
+        : String(strokeGlow?.config.glowColor || '#3B82F6');
     if (glowBlur > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(0.26, opacity * 0.26));
+      ctx.globalAlpha = Math.max(0, Math.min(0.28, opacity * 0.28));
       ctx.strokeStyle = glowColor;
-      ctx.lineWidth = Math.min(18, Math.max(4, glowBlur * 0.65));
+      ctx.lineWidth = Math.min(20, Math.max(5, glowBlur * 0.7));
       drawMaskPath(ctx, x, y, w, h, cornerRadius, maskShape);
       ctx.stroke();
       ctx.restore();
@@ -398,7 +526,21 @@ function drawSingleSource(
         ctx.translate(-cx, -cy);
       }
       if (mediaEngine.isDisplayLive()) {
-        ctx.drawImage(mediaEngine.displayVideo, x, y, w, h);
+        if (f.chromaKeyEnabled) {
+          drawWithRealChromaKey(
+            ctx,
+            mediaEngine.displayVideo,
+            x,
+            y,
+            w,
+            h,
+            f.chromaKeyColor,
+            f.chromaKeySimilarity,
+            f.chromaKeySmoothness ?? 18
+          );
+        } else {
+          ctx.drawImage(mediaEngine.displayVideo, x, y, w, h);
+        }
       } else if (source.settings.demoMode === 'presentation') {
         drawDemoPresentation(ctx, x, y, w, h);
       } else {
@@ -407,32 +549,243 @@ function drawSingleSource(
       break;
     }
 
-    case 'camera': {
-      if (mediaEngine.isCameraLive()) {
-        ctx.drawImage(mediaEngine.cameraVideo, x, y, w, h);
-      } else {
-        const img = getLoadedImage(STUDIO_WEBCAM_ASSET);
-        if (img) {
-          // Cover crop
-          const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-          const sw = img.naturalWidth * scale;
-          const sh = img.naturalHeight * scale;
-          ctx.drawImage(img, x + (w - sw) / 2, y + (h - sh) / 2, sw, sh);
+    case 'guest': {
+      if (mediaEngine.isGuestLive()) {
+        if (f.chromaKeyEnabled) {
+          drawWithRealChromaKey(
+            ctx,
+            mediaEngine.guestVideo,
+            x,
+            y,
+            w,
+            h,
+            f.chromaKeyColor,
+            f.chromaKeySimilarity,
+            f.chromaKeySmoothness ?? 18
+          );
         } else {
-          ctx.fillStyle = '#1E293B';
-          ctx.fillRect(x, y, w, h);
-          ctx.fillStyle = '#CBD5E1';
-          ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText('Camera Preview', x + 28, y + h / 2);
+          ctx.drawImage(mediaEngine.guestVideo, x, y, w, h);
         }
-      }
-      // Subtle chroma-key simulation tint cue if enabled on demo feed
-      if (f.chromaKeyEnabled) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      } else {
+        const gGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+        gGrad.addColorStop(0, '#12131A');
+        gGrad.addColorStop(1, '#1B1424');
+        ctx.fillStyle = gGrad;
         ctx.fillRect(x, y, w, h);
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+
+        const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.004);
+        ctx.beginPath();
+        ctx.arc(x + w / 2, y + h / 2 - 22, 34, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(225, 29, 72, ${0.14 + pulse * 0.14})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(251, 113, 133, ${0.4 + pulse * 0.4})`;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FAFAFA';
+        ctx.font = '700 22px "Outfit", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(source.settings.guestLabel || source.name || 'Co-Stream Guest', x + w / 2, y + h / 2 + 42);
+        ctx.fillStyle = '#A1A1AA';
         ctx.font = '500 14px "JetBrains Mono", monospace';
-        ctx.fillText(`Chroma Key ${f.chromaKeySimilarity}%`, x + 16, y + 28);
+        ctx.fillText('WAITING FOR GUEST LINK · WEBRTC', x + w / 2, y + h / 2 + 68);
+        ctx.textAlign = 'left';
+      }
+      break;
+    }
+
+    case 'camera': {
+      const isSecondary = source.settings.cameraSlot === 'secondary';
+      const drawCamFeed = (dx: number, dy: number, dw: number, dh: number) => {
+        if (isSecondary) {
+          if (mediaEngine.isSecondaryCameraLive()) {
+            if (f.chromaKeyEnabled) {
+              drawWithRealChromaKey(
+                ctx,
+                mediaEngine.secondaryCameraVideo,
+                dx,
+                dy,
+                dw,
+                dh,
+                f.chromaKeyColor,
+                f.chromaKeySimilarity,
+                f.chromaKeySmoothness ?? 18
+              );
+            } else {
+              ctx.drawImage(mediaEngine.secondaryCameraVideo, dx, dy, dw, dh);
+            }
+            return;
+          }
+          // Clean Hand / Controller Cam standby visual
+          const sGrad = ctx.createLinearGradient(dx, dy, dx + dw, dy + dh);
+          sGrad.addColorStop(0, '#0E121A');
+          sGrad.addColorStop(1, '#181C26');
+          ctx.fillStyle = sGrad;
+          ctx.fillRect(dx, dy, dw, dh);
+          ctx.fillStyle = '#38BDF8';
+          ctx.font = '700 14px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('DUAL-CAM SLOT 2 · HAND / CONTROLLER CAM', dx + dw / 2, dy + dh / 2 - 10);
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '500 15px "Manrope", sans-serif';
+          ctx.fillText('Click "Start 2nd Cam" in Source Inspector', dx + dw / 2, dy + dh / 2 + 18);
+          ctx.textAlign = 'left';
+          return;
+        }
+
+        if (mediaEngine.isCameraLive()) {
+          if (f.chromaKeyEnabled) {
+            drawWithRealChromaKey(
+              ctx,
+              mediaEngine.cameraVideo,
+              dx,
+              dy,
+              dw,
+              dh,
+              f.chromaKeyColor,
+              f.chromaKeySimilarity,
+              f.chromaKeySmoothness ?? 18
+            );
+          } else {
+            ctx.drawImage(mediaEngine.cameraVideo, dx, dy, dw, dh);
+          }
+        } else {
+          const img = getLoadedImage(STUDIO_WEBCAM_ASSET);
+          if (img) {
+            const scale = Math.max(dw / img.naturalWidth, dh / img.naturalHeight);
+            const sw = img.naturalWidth * scale;
+            const sh = img.naturalHeight * scale;
+            if (f.chromaKeyEnabled) {
+              drawWithRealChromaKey(
+                ctx,
+                img,
+                dx + (dw - sw) / 2,
+                dy + (dh - sh) / 2,
+                sw,
+                sh,
+                f.chromaKeyColor,
+                f.chromaKeySimilarity,
+                f.chromaKeySmoothness ?? 18
+              );
+            } else {
+              ctx.drawImage(img, dx + (dw - sw) / 2, dy + (dh - sh) / 2, sw, sh);
+            }
+          } else {
+            ctx.fillStyle = '#1E293B';
+            ctx.fillRect(dx, dy, dw, dh);
+            ctx.fillStyle = '#CBD5E1';
+            ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText('Camera Preview', dx + 28, dy + dh / 2);
+          }
+        }
+      };
+
+      const vcam = computeVirtualCamFraming(x, y, w, h, {
+        mode: f.virtualBgMode,
+        blurPx: f.virtualBgBlurPx,
+        featherPct: f.virtualBgFeather,
+        autoFaceCenter: f.autoFaceCenter,
+      });
+
+      if (vcam.mode === 'blur') {
+        // Pass 1: Soft studio bokeh blurred backdrop
+        ctx.save();
+        ctx.filter = `${filterParts.join(' ')} blur(${vcam.blurPx}px)`.trim();
+        drawCamFeed(vcam.drawX - 12, vcam.drawY - 12, vcam.drawW + 24, vcam.drawH + 24);
+        ctx.restore();
+
+        // Pass 2: Sharp centered portrait region
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          vcam.portraitRx,
+          vcam.portraitRy,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.clip();
+        drawCamFeed(vcam.drawX, vcam.drawY, vcam.drawW, vcam.drawH);
+        ctx.restore();
+
+        // Soft optical vignette rim to blend portrait seamlessly into bokeh backdrop
+        const rimGrad = ctx.createRadialGradient(
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.min(vcam.portraitRx, vcam.portraitRy) * (1 - vcam.featherRatio),
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.max(w, h) * 0.65
+        );
+        rimGrad.addColorStop(0, 'rgba(9, 9, 11, 0)');
+        rimGrad.addColorStop(1, 'rgba(9, 9, 11, 0.36)');
+        ctx.fillStyle = rimGrad;
+        ctx.fillRect(x, y, w, h);
+      } else if (vcam.mode === 'spotlight') {
+        drawCamFeed(vcam.drawX, vcam.drawY, vcam.drawW, vcam.drawH);
+        const spotGrad = ctx.createRadialGradient(
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.min(vcam.portraitRx, vcam.portraitRy) * (0.92 - vcam.featherRatio * 0.5),
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.max(w, h) * 0.62
+        );
+        spotGrad.addColorStop(0, 'rgba(7, 9, 14, 0)');
+        spotGrad.addColorStop(0.65, 'rgba(7, 9, 14, 0.58)');
+        spotGrad.addColorStop(1, 'rgba(7, 9, 14, 0.92)');
+        ctx.fillStyle = spotGrad;
+        ctx.fillRect(x, y, w, h);
+      } else if (vcam.mode === 'cutout') {
+        const bgColor = f.virtualBgColor || '#111827';
+        const bgGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+        bgGrad.addColorStop(0, bgColor);
+        bgGrad.addColorStop(1, '#09090B');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(x, y, w, h);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          vcam.portraitRx * 1.06,
+          vcam.portraitRy * 1.04,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.clip();
+        drawCamFeed(vcam.drawX, vcam.drawY, vcam.drawW, vcam.drawH);
+        ctx.restore();
+
+        // Feathered edge transition into the virtual backdrop color
+        const edgeGrad = ctx.createRadialGradient(
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.min(vcam.portraitRx, vcam.portraitRy) * (0.85 - vcam.featherRatio * 0.45),
+          vcam.portraitCenterX,
+          vcam.portraitCenterY,
+          Math.max(vcam.portraitRx, vcam.portraitRy) * 1.12
+        );
+        edgeGrad.addColorStop(0, 'rgba(9, 9, 11, 0)');
+        edgeGrad.addColorStop(1, bgColor);
+        ctx.fillStyle = edgeGrad;
+        ctx.fillRect(x, y, w, h);
+      } else {
+        drawCamFeed(vcam.drawX, vcam.drawY, vcam.drawW, vcam.drawH);
+      }
+
+      // Subtle Chroma Key active HUD pill in bottom-left when keying is on
+      if (f.chromaKeyEnabled) {
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.72)';
+        drawRoundedRectPath(ctx, x + 12, y + 12, 166, 26, 6);
+        ctx.fill();
+        ctx.fillStyle = '#4ADE80';
+        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.fillText(`KEY ${f.chromaKeySimilarity}% · LIVE`, x + 22, y + 29);
       }
       break;
     }
@@ -510,18 +863,44 @@ function drawSingleSource(
 
   ctx.restore();
 
-  // Draw crisp source border + optional Stroke Glow Shadow accent outside clip
+  // Draw Pro Facecam Border (None / Solid / Animated Rotating Neon Ring) or Stroke Glow Shadow
+  const camBorderStyle = isCamLike ? source.settings.cameraBorderStyle : undefined;
   const pluginStrokeW =
-    strokeGlow && source.kind === 'camera' ? Number(strokeGlow.config.strokeWidth ?? 3) : 0;
-  const effectiveBorderW = Math.max(f.borderWidth, pluginStrokeW);
+    strokeGlow && isCamLike ? Number(strokeGlow.config.strokeWidth ?? 3) : 0;
+  const explicitBorderW =
+    camBorderStyle === 'neon-ring' ? 5 : camBorderStyle === 'solid' ? Math.max(4, f.borderWidth) : 0;
+  const effectiveBorderW =
+    camBorderStyle === 'none' ? 0 : Math.max(f.borderWidth, pluginStrokeW, explicitBorderW);
+
   if (effectiveBorderW > 0) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
-    ctx.strokeStyle =
-      pluginStrokeW > 0
-        ? String(strokeGlow?.config.glowColor || '#3B82F6')
-        : f.borderColor || '#334155';
-    ctx.lineWidth = effectiveBorderW * 2;
+    if (camBorderStyle === 'neon-ring') {
+      const baseColor = source.settings.cameraBorderColor || '#E11D48';
+      const angle = (timeMs * 0.0018) % (Math.PI * 2);
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const rad = Math.max(w, h) * 0.6;
+      const grad = ctx.createLinearGradient(
+        cx + Math.cos(angle) * rad,
+        cy + Math.sin(angle) * rad,
+        cx - Math.cos(angle) * rad,
+        cy - Math.sin(angle) * rad
+      );
+      grad.addColorStop(0, baseColor);
+      grad.addColorStop(0.5, '#38BDF8');
+      grad.addColorStop(1, '#F472B6');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = effectiveBorderW * 2;
+    } else {
+      ctx.strokeStyle =
+        camBorderStyle === 'solid'
+          ? source.settings.cameraBorderColor || f.borderColor || '#E11D48'
+          : pluginStrokeW > 0
+            ? String(strokeGlow?.config.glowColor || '#3B82F6')
+            : f.borderColor || '#334155';
+      ctx.lineWidth = effectiveBorderW * 2;
+    }
     drawMaskPath(ctx, x, y, w, h, cornerRadius, maskShape);
     ctx.stroke();
     ctx.restore();
@@ -753,6 +1132,11 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
     audioPeak = 0.25,
     privacyShieldActive = false,
     pinnedChat = null,
+    activeAlert = null,
+    instantReplay = null,
+    widgets = null,
+    captionsConfig = null,
+    liveCaptionText = '',
   } = options;
 
   const cw = ctx.canvas.width;
@@ -897,6 +1281,432 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
         : pinnedChat.text;
     ctx.fillText(displayMsg, cardX + 28, cardY + 92);
     ctx.restore();
+  }
+
+  // On-Stream Instant Replay PiP frame (plays rolling replay buffer right on top of the live scene)
+  if (instantReplay && instantReplay.video.readyState >= 2) {
+    ctx.save();
+    const rw = 640;
+    const rh = 360;
+    const rx = BASE_WIDTH - rw - 48;
+    const ry = 48;
+    const info = computeInstantReplayProgress(
+      instantReplay.video.currentTime,
+      instantReplay.video.duration || instantReplay.durationSec,
+      instantReplay.slowMo ? 0.5 : 1.0
+    );
+
+    // Subtle crimson outer broadcast frame
+    drawRoundedRectPath(ctx, rx - 4, ry - 4, rw + 8, rh + 8, 18);
+    ctx.fillStyle = 'rgba(225, 29, 72, 0.35)';
+    ctx.fill();
+
+    ctx.save();
+    drawRoundedRectPath(ctx, rx, ry, rw, rh, 14);
+    ctx.clip();
+    ctx.fillStyle = '#09090B';
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.drawImage(instantReplay.video, rx, ry, rw, rh);
+
+    // Top badge bar
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.86)';
+    drawRoundedRectPath(ctx, rx + 16, ry + 16, 268, 36, 8);
+    ctx.fill();
+    ctx.fillStyle = '#E11D48';
+    ctx.beginPath();
+    ctx.arc(rx + 34, ry + 34, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FAFAFA';
+    ctx.font = '700 15px "JetBrains Mono", monospace';
+    ctx.fillText(`INSTANT REPLAY · ${info.speedLabel}`, rx + 48, ry + 39);
+
+    // Bottom progress bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.fillRect(rx, ry + rh - 8, rw, 8);
+    ctx.fillStyle = '#E11D48';
+    ctx.fillRect(rx, ry + rh - 8, Math.round(rw * info.progress), 8);
+    ctx.restore();
+
+    drawRoundedRectPath(ctx, rx, ry, rw, rh, 14);
+    ctx.strokeStyle = '#FB7185';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Animated Stream Alert Banner (slide-in/hold/slide-out rendered directly onto Program canvas)
+  if (activeAlert) {
+    const anim = computeAlertBannerProgress(activeAlert, Date.now());
+    if (anim.visible) {
+      ctx.save();
+      ctx.globalAlpha = anim.alpha;
+      const aw = 700;
+      const ah = 112;
+      const ax = Math.round((BASE_WIDTH - aw) / 2);
+      const ay = 44 + anim.slideOffsetY;
+
+      drawRoundedRectPath(ctx, ax, ay, aw, ah, 18);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = activeAlert.accent || '#E11D48';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Left accent emblem bar
+      drawRoundedRectPath(ctx, ax + 14, ay + 16, 84, ah - 32, 12);
+      ctx.fillStyle = activeAlert.accent || '#E11D48';
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(activeAlert.badgeText || 'ALERT', ax + 56, ay + ah / 2);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      // Headline & Subtext
+      ctx.fillStyle = '#FAFAFA';
+      ctx.font = '700 28px "Outfit", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(activeAlert.headline, ax + 118, ay + 50);
+
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '500 20px "Manrope", "DM Sans", sans-serif';
+      ctx.fillText(activeAlert.subtext, ax + 118, ay + 84);
+
+      // Remaining duration bar
+      const barW = Math.max(0, Math.round((aw - 36) * (1 - anim.progress)));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(ax + 18, ay + ah - 8, aw - 36, 4);
+      ctx.fillStyle = activeAlert.accent || '#E11D48';
+      ctx.fillRect(ax + 18, ay + ah - 8, barW, 4);
+      ctx.restore();
+    }
+  }
+
+  // Built-In Stream Widgets (Goal Bar, Session K/D Win Counter, Live Poll — baked onto canvas!)
+  if (widgets) {
+    let leftStackY = 44;
+
+    if (widgets.goal.enabled) {
+      ctx.save();
+      const gw = 430;
+      const gh = 72;
+      const gx = 56;
+      const gy = leftStackY;
+      const goalInfo = computeGoalProgress(widgets.goal.current, widgets.goal.target);
+
+      drawRoundedRectPath(ctx, gx, gy, gw, gh, 14);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#FAFAFA';
+      ctx.font = '700 20px "Outfit", sans-serif';
+      ctx.fillText(widgets.goal.label.slice(0, 26), gx + 18, gy + 30);
+
+      ctx.fillStyle = '#D4D4D8';
+      ctx.font = '700 17px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(goalInfo.label, gx + gw - 18, gy + 30);
+      ctx.textAlign = 'left';
+
+      // Progress track
+      const trackX = gx + 18;
+      const trackY = gy + 45;
+      const trackW = gw - 36;
+      drawRoundedRectPath(ctx, trackX, trackY, trackW, 12, 6);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.fill();
+
+      const fillW = Math.max(12, Math.round(trackW * goalInfo.ratio));
+      drawRoundedRectPath(ctx, trackX, trackY, fillW, 12, 6);
+      ctx.fillStyle = widgets.goal.accent || '#E11D48';
+      ctx.fill();
+      ctx.restore();
+
+      leftStackY += gh + 14;
+    }
+
+    if (widgets.counter.enabled) {
+      ctx.save();
+      const cw2 = 430;
+      const ch2 = 74;
+      const cx2 = 56;
+      const cy2 = leftStackY;
+      const kd = computeKdRatio(widgets.counter.kills, widgets.counter.deaths);
+
+      drawRoundedRectPath(ctx, cx2, cy2, cw2, ch2, 14);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Left accent stripe
+      drawRoundedRectPath(ctx, cx2, cy2, 7, ch2, 3);
+      ctx.fillStyle = widgets.counter.accent || '#10B981';
+      ctx.fill();
+
+      ctx.fillStyle = '#A1A1AA';
+      ctx.font = '600 13px "JetBrains Mono", monospace';
+      ctx.fillText((widgets.counter.label || 'SESSION').toUpperCase().slice(0, 22), cx2 + 20, cy2 + 23);
+
+      const cols = [
+        { k: 'WINS', v: String(widgets.counter.wins), color: '#34D399' },
+        { k: 'KILLS', v: String(widgets.counter.kills), color: '#FAFAFA' },
+        { k: 'DEATHS', v: String(widgets.counter.deaths), color: '#FB7185' },
+        { k: 'K/D', v: kd, color: '#FDE047' },
+      ];
+      cols.forEach((col, i) => {
+        const bx = cx2 + 20 + i * 100;
+        ctx.fillStyle = col.color;
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.fillText(col.v, bx, cy2 + 54);
+        ctx.fillStyle = '#71717A';
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.fillText(col.k, bx + 48, cy2 + 52);
+      });
+      ctx.restore();
+    }
+
+    if (widgets.poll.enabled && widgets.poll.options.length > 0) {
+      ctx.save();
+      const breakdown = computePollBreakdown(widgets.poll.options);
+      const pw = 410;
+      const rowH = 44;
+      const ph = 66 + breakdown.length * rowH;
+      const px = BASE_WIDTH - pw - 56;
+      const py = 126;
+
+      drawRoundedRectPath(ctx, px, py, pw, ph, 16);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = widgets.poll.accent || '#3B82F6';
+      ctx.font = '700 13px "JetBrains Mono", monospace';
+      ctx.fillText('LIVE POLL', px + 18, py + 24);
+
+      ctx.fillStyle = '#FAFAFA';
+      ctx.font = '700 20px "Outfit", sans-serif';
+      ctx.fillText(widgets.poll.question.slice(0, 32), px + 18, py + 50);
+
+      breakdown.forEach((opt, idx) => {
+        const oy = py + 62 + idx * rowH;
+        const barW = pw - 36;
+        drawRoundedRectPath(ctx, px + 18, oy, barW, 34, 8);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.fill();
+
+        const filled = Math.max(opt.pct > 0 ? 12 : 0, Math.round((barW * opt.pct) / 100));
+        if (filled > 0) {
+          drawRoundedRectPath(ctx, px + 18, oy, filled, 34, 8);
+          ctx.fillStyle = opt.isLeader
+            ? (widgets.poll.accent || '#3B82F6')
+            : 'rgba(255, 255, 255, 0.18)';
+          ctx.fill();
+        }
+
+        ctx.fillStyle = '#FAFAFA';
+        ctx.font = '600 16px "Manrope", sans-serif';
+        ctx.fillText(opt.label.slice(0, 22), px + 30, oy + 22);
+
+        ctx.textAlign = 'right';
+        ctx.font = '700 15px "JetBrains Mono", monospace';
+        ctx.fillText(`${opt.pct}%`, px + pw - 28, oy + 22);
+        ctx.textAlign = 'left';
+      });
+      ctx.restore();
+    }
+
+    // Interactive Countdown / Break Timer Widget
+    if (widgets.timer?.enabled) {
+      ctx.save();
+      const tw = 340;
+      const th = 96;
+      const tx = Math.round((BASE_WIDTH - tw) / 2);
+      const ty = widgets.ticker?.enabled && widgets.ticker.position === 'top' ? 62 : 34;
+      const done = widgets.timer.remainingSec <= 0;
+      const accent = widgets.timer.accent || '#3B82F6';
+
+      drawRoundedRectPath(ctx, tx, ty, tw, th, 16);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = done ? '#10B981' : accent;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Accent left indicator bar
+      drawRoundedRectPath(ctx, tx, ty, 8, th, 4);
+      ctx.fillStyle = done ? '#10B981' : accent;
+      ctx.fill();
+
+      ctx.fillStyle = '#A1A1AA';
+      ctx.font = '700 14px "JetBrains Mono", monospace';
+      ctx.fillText(
+        (widgets.timer.label || 'COUNTDOWN').toUpperCase().slice(0, 24),
+        tx + 24,
+        ty + 30
+      );
+
+      // Live/Paused dot
+      ctx.beginPath();
+      ctx.arc(tx + tw - 24, ty + 24, 5, 0, Math.PI * 2);
+      ctx.fillStyle = done ? '#10B981' : widgets.timer.running ? '#E11D48' : '#71717A';
+      ctx.fill();
+
+      ctx.fillStyle = done ? '#34D399' : '#FAFAFA';
+      ctx.font = done
+        ? '800 28px "Outfit", sans-serif'
+        : '800 42px "JetBrains Mono", monospace';
+      ctx.fillText(
+        done
+          ? (widgets.timer.endMessage || 'WE ARE LIVE!').slice(0, 18)
+          : formatCountdownTimer(widgets.timer.remainingSec),
+        tx + 24,
+        ty + 76
+      );
+      ctx.restore();
+    }
+
+    // Smooth Scrolling Socials & Sponsor Ticker Bar
+    if (widgets.ticker?.enabled && widgets.ticker.items.length > 0) {
+      const validItems = widgets.ticker.items.filter((i) => i.handle.trim().length > 0);
+      if (validItems.length > 0) {
+        ctx.save();
+        const barH = 48;
+        const barY = widgets.ticker.position === 'top' ? 0 : BASE_HEIGHT - barH;
+        const accent = widgets.ticker.accent || '#E11D48';
+
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.92)';
+        ctx.fillRect(0, barY, BASE_WIDTH, barH);
+        ctx.fillStyle = accent;
+        ctx.fillRect(0, widgets.ticker.position === 'top' ? barH - 3 : barY, BASE_WIDTH, 3);
+
+        // Clip scrolling lane
+        ctx.beginPath();
+        ctx.rect(0, barY, BASE_WIDTH, barH);
+        ctx.clip();
+
+        ctx.font = '700 20px "Outfit", "Manrope", sans-serif';
+        const segments = validItems.map((item) => {
+          const badge =
+            item.network === 'youtube'
+              ? 'YT'
+              : item.network === 'twitch'
+                ? 'TWITCH'
+                : item.network === 'discord'
+                  ? 'DISCORD'
+                  : item.network === 'x'
+                    ? 'X'
+                    : 'SPONSOR';
+          const badgeColor =
+            item.network === 'youtube'
+              ? '#EF4444'
+              : item.network === 'twitch'
+                ? '#A855F7'
+                : item.network === 'discord'
+                  ? '#6366F1'
+                  : item.network === 'x'
+                    ? '#38BDF8'
+                    : '#F59E0B';
+          const handleText = item.handle.trim();
+          const badgeW = Math.ceil(ctx.measureText(badge).width) + 22;
+          const handleW = Math.ceil(ctx.measureText(handleText).width);
+          return { badge, badgeColor, handleText, badgeW, totalW: badgeW + handleW + 58 };
+        });
+
+        const loopW = Math.max(
+          BASE_WIDTH * 0.6,
+          segments.reduce((acc, s) => acc + s.totalW, 0)
+        );
+        const speed = Math.max(30, Math.min(240, widgets.ticker.speedPxPerSec || 90));
+        const offset = ((timeMs / 1000) * speed) % loopW;
+
+        for (let repeat = -1; repeat <= Math.ceil(BASE_WIDTH / loopW) + 1; repeat++) {
+          let cursorX = repeat * loopW - offset;
+          for (const seg of segments) {
+            if (cursorX + seg.totalW >= -40 && cursorX <= BASE_WIDTH + 40) {
+              // Network badge pill
+              drawRoundedRectPath(ctx, cursorX, barY + 11, seg.badgeW, 26, 6);
+              ctx.fillStyle = seg.badgeColor;
+              ctx.fill();
+
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = '800 13px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(seg.badge, cursorX + seg.badgeW / 2, barY + 29);
+              ctx.textAlign = 'left';
+
+              ctx.fillStyle = '#F4F4F5';
+              ctx.font = '600 20px "Manrope", sans-serif';
+              ctx.fillText(seg.handleText, cursorX + seg.badgeW + 12, barY + 31);
+            }
+            cursorX += seg.totalW;
+          }
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // Real-Time Live Captions / Subtitles Overlay (burned into streams, 16:9 & 9:16 Dual Shorts!)
+  if (captionsConfig?.enabled && liveCaptionText.trim()) {
+    const isShortsPop = captionsConfig.style === 'shorts-pop';
+    const fontSize = Math.max(24, Math.min(54, captionsConfig.fontSize || 34));
+    const lines = wrapCaptionLines(
+      isShortsPop ? liveCaptionText.toUpperCase() : liveCaptionText,
+      isShortsPop ? 26 : 48,
+      2
+    );
+
+    if (lines.length > 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `${isShortsPop ? 900 : 700} ${fontSize}px "Outfit", "Manrope", sans-serif`;
+
+      const lineHeight = Math.round(fontSize * 1.28);
+      const maxLineW = lines.reduce((m, l) => Math.max(m, ctx.measureText(l).width), 0);
+      const boxW = Math.min(BASE_WIDTH - 160, Math.ceil(maxLineW) + 56);
+      const boxH = lines.length * lineHeight + 26;
+      const boxX = Math.round((BASE_WIDTH - boxW) / 2);
+      const boxY = isShortsPop ? BASE_HEIGHT - boxH - 180 : BASE_HEIGHT - boxH - 54;
+
+      if (captionsConfig.style === 'cinematic') {
+        drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 12);
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.86)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (captionsConfig.style === 'minimal-pill') {
+        drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 999);
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.fill();
+      }
+
+      lines.forEach((line, idx) => {
+        const ty = boxY + 13 + lineHeight * (idx + 0.5);
+        if (isShortsPop) {
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
+          ctx.lineWidth = 10;
+          ctx.strokeText(line, BASE_WIDTH / 2, ty);
+          ctx.fillStyle = idx === lines.length - 1 ? '#FDE047' : '#FFFFFF';
+          ctx.fillText(line, BASE_WIDTH / 2, ty);
+        } else {
+          ctx.fillStyle = '#FAFAFA';
+          ctx.fillText(line, BASE_WIDTH / 2, ty);
+        }
+      });
+      ctx.restore();
+    }
   }
 
   // Optional settings safe margins

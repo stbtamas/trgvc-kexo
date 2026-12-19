@@ -340,10 +340,22 @@ export function AutoUpdaterModal({
               <div className="text-xs font-semibold text-[#FAFAFA]">
                 What&apos;s New in v{latestVersion}
               </div>
-              <span className="inline-flex items-center gap-1 text-[11px] text-[#34D399]">
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Verified Feed</span>
-              </span>
+              <div className="flex items-center gap-2">
+                {manifest?.releaseUrl && (
+                  <a
+                    href={manifest.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-medium text-[#93C5FD] hover:underline"
+                  >
+                    GitHub Release ↗
+                  </a>
+                )}
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#34D399]">
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{manifest?.source === 'github' ? 'GitHub Feed' : 'Verified Feed'}</span>
+                </span>
+              </div>
             </div>
             <ul className="space-y-1.5 text-xs text-[#D4D4D8]">
               {highlights.map((item, idx) => (

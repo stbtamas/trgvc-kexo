@@ -1,7 +1,8 @@
-import { Eye, EyeOff, HardDrive } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, HardDrive } from 'lucide-react';
 import { PrivateHudConfig } from '../types/studio';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
+import { DiskSpaceHealth } from '../utils/marathonSafety';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface PrivateGameHudProps {
@@ -19,6 +20,8 @@ interface PrivateGameHudProps {
   isLive?: boolean;
   viewerSnapshot?: LiveViewerSnapshot | null;
   diskTelemetry?: DiskWriteTelemetry | null;
+  diskSpaceHealth?: DiskSpaceHealth | null;
+  audioDuckingEnabled?: boolean;
   hotkeyStart?: string;
   hotkeyPause?: string;
 }
@@ -49,6 +52,8 @@ export function PrivateGameHud({
   isLive = false,
   viewerSnapshot = null,
   diskTelemetry = null,
+  diskSpaceHealth = null,
+  audioDuckingEnabled = false,
   hotkeyStart = 'F9',
   hotkeyPause = 'F10',
 }: PrivateGameHudProps) {
@@ -153,9 +158,9 @@ export function PrivateGameHud({
           </div>
 
           {/* Core Metrics */}
-          <div className="grid grid-cols-3 gap-2.5 text-[11px] pt-1 border-t border-white/[0.06]">
+          <div className="grid grid-cols-[auto_1fr_auto] gap-3.5 text-[11px] pt-1 border-t border-white/[0.06]">
             {config.showFps && (
-              <div>
+              <div className="whitespace-nowrap">
                 <div className="text-[10px] text-[#71717A]">FPS</div>
                 <div className="font-mono font-semibold text-[#34D399] mt-0.5 tabular-nums">
                   {liveFps}
@@ -163,13 +168,15 @@ export function PrivateGameHud({
               </div>
             )}
 
-            <div>
-              <div className="text-[10px] text-[#71717A]">Audio</div>
+            <div className="whitespace-nowrap">
+              <div className="text-[10px] text-[#71717A]">
+                {audioDuckingEnabled ? 'Audio · Duck' : 'Audio'}
+              </div>
               <div className="font-mono font-semibold text-[#E4E4E7] mt-0.5">48k · 320k</div>
             </div>
 
             {config.showStorage && (
-              <div>
+              <div className="whitespace-nowrap text-right">
                 <div className="text-[10px] text-[#71717A]">
                   {isRecording ? 'Written' : 'Est. Rate'}
                 </div>
@@ -186,7 +193,11 @@ export function PrivateGameHud({
               data-testid="hud-disk-stream"
               className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-[#A1A1AA]"
             >
-              <span className="inline-flex items-center gap-1 text-[#34D399]">
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  diskTelemetry.health === 'optimal' ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                }`}
+              >
                 <HardDrive className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>
                   {storageModeShort}
@@ -196,6 +207,27 @@ export function PrivateGameHud({
               <span className="tabular-nums">{diskTelemetry.writeRateMBps.toFixed(1)} MB/s</span>
             </div>
           )}
+
+          {/* Marathon Safety Alert: Low Disk Space or Write Backpressure */}
+          {isRecording &&
+            ((diskSpaceHealth && diskSpaceHealth.severity !== 'healthy') ||
+              (diskTelemetry && diskTelemetry.health === 'warning')) && (
+              <div
+                data-testid="hud-safety-warning"
+                className={`px-2 py-1 rounded-md border flex items-center gap-1.5 text-[10px] font-medium ${
+                  diskSpaceHealth?.severity === 'critical'
+                    ? 'bg-[#E11D48]/20 border-[#E11D48]/45 text-[#FDA4AF]'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {diskSpaceHealth && diskSpaceHealth.severity !== 'healthy'
+                    ? diskSpaceHealth.message
+                    : diskTelemetry?.healthNote || 'Disk write queue busy'}
+                </span>
+              </div>
+            )}
 
           {/* Live Viewers Row */}
           {showViewersRow && (

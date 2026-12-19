@@ -16,6 +16,7 @@ import {
   Sliders,
   Type,
   Upload,
+  Users,
 } from 'lucide-react';
 import { SAMPLE_OBS_SCENE_COLLECTION } from '../data/defaultStudio';
 import { Scene, SourceKind, TransitionKind } from '../types/studio';
@@ -43,6 +44,8 @@ function KindBadgeIcon({ kind }: { kind: SourceKind }) {
       return <Monitor className={cls} />;
     case 'camera':
       return <Camera className={cls} />;
+    case 'guest':
+      return <Users className={cls} />;
     case 'browser':
       return <Globe className={cls} />;
     case 'text':

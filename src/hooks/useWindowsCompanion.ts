@@ -15,6 +15,7 @@ interface UseWindowsCompanionOptions {
   autoDetectGame: boolean;
   syncState: CompanionStateSyncPayload;
   onGameDetected: (gameName: string, processName: string | null) => void;
+  onGameExited?: (previousGameName: string) => void;
   onHotkeyAction: (action: CompanionHotkeyAction) => void;
   onNotice?: (message: string) => void;
 }
@@ -37,6 +38,7 @@ export function useWindowsCompanion({
   autoDetectGame,
   syncState,
   onGameDetected,
+  onGameExited,
   onHotkeyAction,
   onNotice,
 }: UseWindowsCompanionOptions) {
@@ -51,8 +53,20 @@ export function useWindowsCompanion({
   const lastReportedGameRef = useRef<string | null>(null);
   const syncStateRef = useRef(syncState);
   syncStateRef.current = syncState;
-  const callbacksRef = useRef({ onGameDetected, onHotkeyAction, onNotice, autoDetectGame });
-  callbacksRef.current = { onGameDetected, onHotkeyAction, onNotice, autoDetectGame };
+  const callbacksRef = useRef({
+    onGameDetected,
+    onGameExited,
+    onHotkeyAction,
+    onNotice,
+    autoDetectGame,
+  });
+  callbacksRef.current = {
+    onGameDetected,
+    onGameExited,
+    onHotkeyAction,
+    onNotice,
+    autoDetectGame,
+  };
 
   const pushStateToCompanion = useCallback(async () => {
     if (!connected) return;
@@ -97,6 +111,11 @@ export function useWindowsCompanion({
           lastReportedGameRef.current = resolvedGame;
           callbacksRef.current.onGameDetected(resolvedGame, data.processName || null);
         }
+      } else if (!resolvedGame && lastReportedGameRef.current) {
+        const exitedGame = lastReportedGameRef.current;
+        lastReportedGameRef.current = null;
+        setLastDetectedGame(null);
+        callbacksRef.current.onGameExited?.(exitedGame);
       }
 
       if (Array.isArray(data.events) && data.events.length > 0) {
