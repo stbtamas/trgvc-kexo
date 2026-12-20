@@ -60,7 +60,7 @@ jobs:
         run: npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
 
       - name: Inject built-in Auto-Updater feed config
-        run: node -e "const fs=require('fs');const pkg=require('./desktop/package.json');fs.writeFileSync('desktop/release-config.json', JSON.stringify({githubRepo: process.env.GITHUB_REPOSITORY || '', version: pkg.version, builtAt: new Date().toISOString()}, null, 2));"
+        run: node desktop/scripts/write-release-config.cjs
 
       - name: Package native installer (${{ matrix.os_label }})
         run: ${{ matrix.package_cmd }}

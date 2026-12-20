@@ -273,6 +273,52 @@ function handleEmbeddedApi(req, res, reqUrl) {
     return true;
   }
 
+  if (pathname === '/api/updates/latest' && req.method === 'GET') {
+    const channel = reqUrl.searchParams.get('channel') === 'beta' ? 'beta' : 'stable';
+    const repo = reqUrl.searchParams.get('repo') || '';
+    checkNativeReleaseUpdate({ channel, repo })
+      .then((info) => {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            version: info.latestVersion || APP_VERSION,
+            buildId: `native-${info.latestVersion || APP_VERSION}`,
+            channel,
+            releasedAt: info.publishedAt || new Date().toISOString(),
+            installerFilename: info.assetName || `Kexo-Studio-Setup-${APP_VERSION}.exe`,
+            installerUrl: info.downloadUrl || '',
+            companionScriptUrl: '/api/download/KexoCompanion.ps1',
+            highlights: Array.isArray(info.highlights) ? info.highlights : [],
+            source: info.configuredRepo ? 'github' : 'local',
+            releaseUrl: info.releaseUrl || undefined,
+          })
+        );
+      })
+      .catch(() => {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            version: APP_VERSION,
+            buildId: `native-${APP_VERSION}`,
+            channel,
+            releasedAt: new Date().toISOString(),
+            installerFilename: `Kexo-Studio-Setup-${APP_VERSION}.exe`,
+            installerUrl: '',
+            companionScriptUrl: '/api/download/KexoCompanion.ps1',
+            highlights: [],
+            source: 'local',
+          })
+        );
+      });
+    return true;
+  }
+
   const remoteMatch = pathname.match(/^\/api\/remote\/([^/]+)\/(state|command|commands|events)$/);
   if (!remoteMatch) return false;
 

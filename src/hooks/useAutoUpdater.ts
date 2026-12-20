@@ -357,6 +357,10 @@ export function useAutoUpdater({
         if (!res.ok) {
           throw new Error(`Update server returned HTTP ${res.status}`);
         }
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          throw new Error('Update feed unavailable in offline web preview.');
+        }
         const data = (await res.json()) as AppUpdateManifest;
         if (!initialBuildIdRef.current && data.buildId) {
           initialBuildIdRef.current = data.buildId;
