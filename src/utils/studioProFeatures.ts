@@ -440,6 +440,43 @@ export interface StudioCloudBackupPayload {
   };
   captionsEnabled: boolean;
   captionsStyle: CaptionStyleId;
+  /** Full serialized snapshot of all settings, hotkeys, HUD prefs, custom presets, audio mixer & macros */
+  fullSettingsJson?: string;
+}
+
+const MAX_FULL_SETTINGS_JSON_CHARS = 48000;
+
+function serializeFullCloudSettings(state: StudioState): string {
+  const snapshot = {
+    settings: state.settings,
+    audioChannels: state.audioChannels,
+    customPresets: state.customPresets.slice(0, 24),
+    macros: state.macros.slice(0, 32),
+    soundboardHotkeys: state.soundboardPads.slice(0, 24).map((p) => ({
+      id: p.id,
+      hotkey: p.hotkey,
+      volume: p.volume,
+    })),
+    transitionKind: state.transitionKind,
+    transitionDurationMs: state.transitionDurationMs,
+    studioMode: state.studioMode,
+    captions: state.captions,
+    widgets: state.widgets,
+  };
+  const encoded = JSON.stringify(snapshot);
+  if (encoded.length <= MAX_FULL_SETTINGS_JSON_CHARS) {
+    return encoded;
+  }
+  // Fallback: prioritize complete settings, hotkeys, HUD, audioChannels, and customPresets
+  const compact = JSON.stringify({
+    settings: state.settings,
+    audioChannels: state.audioChannels,
+    customPresets: state.customPresets.slice(0, 12),
+    transitionKind: state.transitionKind,
+    transitionDurationMs: state.transitionDurationMs,
+    captions: state.captions,
+  });
+  return compact.length <= MAX_FULL_SETTINGS_JSON_CHARS ? compact : '';
 }
 
 export function buildCloudBackupPayload(
@@ -476,7 +513,7 @@ export function buildCloudBackupPayload(
   return {
     ownerUid: ownerUid.trim().slice(0, 128),
     profileName: (profileName || 'Main Studio').trim().slice(0, 48) || 'Main Studio',
-    appVersion: (appVersion || '2.8.0').trim().slice(0, 24),
+    appVersion: (appVersion || '2.9.0').trim().slice(0, 24),
     sceneCount: Math.max(1, Math.min(32, state.scenes.length)),
     sceneNames: safeSceneNames,
     settings: {
@@ -527,6 +564,7 @@ export function buildCloudBackupPayload(
     },
     captionsEnabled: Boolean(state.captions.enabled),
     captionsStyle: state.captions.style,
+    fullSettingsJson: serializeFullCloudSettings(state),
   };
 }
 
@@ -542,6 +580,7 @@ export function computeCloudBackupSignature(payload: StudioCloudBackupPayload): 
     widgets: payload.widgets,
     captionsEnabled: payload.captionsEnabled,
     captionsStyle: payload.captionsStyle,
+    fullSettingsJson: payload.fullSettingsJson || '',
   });
 }
 
@@ -549,73 +588,150 @@ export function applyCloudBackupToState(
   current: StudioState,
   backup: StudioCloudBackupPayload
 ): StudioState {
+  let fullSnapshot: {
+    settings?: Partial<StudioState['settings']>;
+    audioChannels?: StudioState['audioChannels'];
+    customPresets?: StudioState['customPresets'];
+    macros?: StudioState['macros'];
+    soundboardHotkeys?: Array<{ id: string; hotkey: string; volume: number }>;
+    transitionKind?: StudioState['transitionKind'];
+    transitionDurationMs?: number;
+    studioMode?: boolean;
+    captions?: Partial<StudioState['captions']>;
+    widgets?: Partial<StudioState['widgets']>;
+  } | null = null;
+
+  if (typeof backup.fullSettingsJson === 'string' && backup.fullSettingsJson.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(backup.fullSettingsJson);
+      if (parsed && typeof parsed === 'object') {
+        fullSnapshot = parsed;
+      }
+    } catch {
+      fullSnapshot = null;
+    }
+  }
+
   const safeFps = Math.max(
     15,
     Math.min(240, Math.round(Number(backup.settings.fps) || current.settings.fps))
   );
+
+  const mergedSettings: StudioState['settings'] = {
+    ...current.settings,
+    ...(fullSnapshot?.settings || {}),
+    resolution: backup.settings.resolution as StudioState['settings']['resolution'],
+    fps: safeFps,
+    format: backup.settings.format as StudioState['settings']['format'],
+    rateControl: backup.settings.rateControl as StudioState['settings']['rateControl'],
+    studioLayout: backup.settings.studioLayout as StudioState['settings']['studioLayout'],
+    dualCanvasVerticalEnabled: backup.settings.dualCanvasVerticalEnabled,
+    autoHighlightOnAudioSpike: backup.settings.autoHighlightOnAudioSpike,
+    audioDuckingEnabled: backup.settings.audioDuckingEnabled,
+    audioDuckingAmountDb: backup.settings.audioDuckingAmountDb,
+    hotkeysEnabled: backup.settings.hotkeysEnabled,
+    activeGameName: backup.settings.activeGameName,
+    videoBitrateKbps:
+      typeof backup.settings.videoBitrateKbps === 'number'
+        ? Math.max(2000, Math.min(250000, Math.round(backup.settings.videoBitrateKbps)))
+        : current.settings.videoBitrateKbps,
+    customWidth:
+      typeof backup.settings.customWidth === 'number'
+        ? Math.max(320, Math.min(7680, Math.round(backup.settings.customWidth)))
+        : current.settings.customWidth,
+    customHeight:
+      typeof backup.settings.customHeight === 'number'
+        ? Math.max(320, Math.min(7680, Math.round(backup.settings.customHeight)))
+        : current.settings.customHeight,
+    cqLevel:
+      typeof backup.settings.cqLevel === 'number'
+        ? Math.max(14, Math.min(28, Math.round(backup.settings.cqLevel)))
+        : current.settings.cqLevel,
+    downscaleFilter: backup.settings.downscaleFilter ?? current.settings.downscaleFilter,
+    hardwareEncoder: backup.settings.hardwareEncoder ?? current.settings.hardwareEncoder,
+    storagePreset: backup.settings.storagePreset ?? current.settings.storagePreset,
+    privateHud: {
+      ...current.settings.privateHud,
+      ...(fullSnapshot?.settings?.privateHud || {}),
+      enabled:
+        typeof backup.settings.hudEnabled === 'boolean'
+          ? backup.settings.hudEnabled
+          : current.settings.privateHud.enabled,
+      corner: backup.settings.hudCorner ?? current.settings.privateHud.corner,
+    },
+    hotkeys: {
+      ...current.settings.hotkeys,
+      ...(fullSnapshot?.settings?.hotkeys || {}),
+      ...backup.hotkeys,
+    },
+  };
+
+  const restoredAudioChannels =
+    Array.isArray(fullSnapshot?.audioChannels) && fullSnapshot.audioChannels.length > 0
+      ? current.audioChannels.map((ch) => {
+          const saved = fullSnapshot!.audioChannels!.find((s) => s.id === ch.id);
+          if (!saved) return ch;
+          return {
+            ...ch,
+            volumeDb: Math.max(-60, Math.min(6, Number(saved.volumeDb ?? ch.volumeDb))),
+            muted: Boolean(saved.muted),
+            monitoring: Boolean(saved.monitoring),
+            filters: {
+              ...ch.filters,
+              ...(saved.filters || {}),
+            },
+          };
+        })
+      : current.audioChannels.map((ch) => {
+          if (ch.id === 'ch-mic') return { ...ch, volumeDb: backup.audioLevels.micDb };
+          if (ch.id === 'ch-desktop') return { ...ch, volumeDb: backup.audioLevels.desktopDb };
+          if (ch.id === 'ch-media') return { ...ch, volumeDb: backup.audioLevels.mediaDb };
+          return ch;
+        });
+
+  const restoredSoundboard =
+    Array.isArray(fullSnapshot?.soundboardHotkeys) && fullSnapshot.soundboardHotkeys.length > 0
+      ? current.soundboardPads.map((pad) => {
+          const saved = fullSnapshot!.soundboardHotkeys!.find((s) => s.id === pad.id);
+          return saved
+            ? {
+                ...pad,
+                hotkey: typeof saved.hotkey === 'string' ? saved.hotkey : pad.hotkey,
+                volume: typeof saved.volume === 'number' ? saved.volume : pad.volume,
+              }
+            : pad;
+        })
+      : current.soundboardPads;
+
   return {
     ...current,
-    settings: {
-      ...current.settings,
-      resolution: backup.settings.resolution as StudioState['settings']['resolution'],
-      fps: safeFps,
-      format: backup.settings.format as StudioState['settings']['format'],
-      rateControl: backup.settings.rateControl as StudioState['settings']['rateControl'],
-      studioLayout: backup.settings.studioLayout as StudioState['settings']['studioLayout'],
-      dualCanvasVerticalEnabled: backup.settings.dualCanvasVerticalEnabled,
-      autoHighlightOnAudioSpike: backup.settings.autoHighlightOnAudioSpike,
-      audioDuckingEnabled: backup.settings.audioDuckingEnabled,
-      audioDuckingAmountDb: backup.settings.audioDuckingAmountDb,
-      hotkeysEnabled: backup.settings.hotkeysEnabled,
-      activeGameName: backup.settings.activeGameName,
-      videoBitrateKbps:
-        typeof backup.settings.videoBitrateKbps === 'number'
-          ? Math.max(2000, Math.min(120000, Math.round(backup.settings.videoBitrateKbps)))
-          : current.settings.videoBitrateKbps,
-      customWidth:
-        typeof backup.settings.customWidth === 'number'
-          ? Math.max(320, Math.min(7680, Math.round(backup.settings.customWidth)))
-          : current.settings.customWidth,
-      customHeight:
-        typeof backup.settings.customHeight === 'number'
-          ? Math.max(320, Math.min(7680, Math.round(backup.settings.customHeight)))
-          : current.settings.customHeight,
-      cqLevel:
-        typeof backup.settings.cqLevel === 'number'
-          ? Math.max(14, Math.min(28, Math.round(backup.settings.cqLevel)))
-          : current.settings.cqLevel,
-      downscaleFilter: backup.settings.downscaleFilter ?? current.settings.downscaleFilter,
-      hardwareEncoder: backup.settings.hardwareEncoder ?? current.settings.hardwareEncoder,
-      storagePreset: backup.settings.storagePreset ?? current.settings.storagePreset,
-      privateHud: {
-        ...current.settings.privateHud,
-        enabled:
-          typeof backup.settings.hudEnabled === 'boolean'
-            ? backup.settings.hudEnabled
-            : current.settings.privateHud.enabled,
-        corner: backup.settings.hudCorner ?? current.settings.privateHud.corner,
-      },
-      hotkeys: {
-        ...current.settings.hotkeys,
-        ...backup.hotkeys,
-      },
-    },
-    audioChannels: current.audioChannels.map((ch) => {
-      if (ch.id === 'ch-mic') return { ...ch, volumeDb: backup.audioLevels.micDb };
-      if (ch.id === 'ch-desktop') return { ...ch, volumeDb: backup.audioLevels.desktopDb };
-      if (ch.id === 'ch-media') return { ...ch, volumeDb: backup.audioLevels.mediaDb };
-      return ch;
-    }),
+    studioMode:
+      typeof fullSnapshot?.studioMode === 'boolean' ? fullSnapshot.studioMode : current.studioMode,
+    transitionKind: fullSnapshot?.transitionKind ?? current.transitionKind,
+    transitionDurationMs:
+      typeof fullSnapshot?.transitionDurationMs === 'number'
+        ? Math.max(100, Math.min(2000, Math.round(fullSnapshot.transitionDurationMs)))
+        : current.transitionDurationMs,
+    customPresets: Array.isArray(fullSnapshot?.customPresets)
+      ? fullSnapshot.customPresets
+      : current.customPresets,
+    macros: Array.isArray(fullSnapshot?.macros) ? fullSnapshot.macros : current.macros,
+    soundboardPads: restoredSoundboard,
+    settings: mergedSettings,
+    audioChannels: restoredAudioChannels,
     widgets: {
       ...current.widgets,
+      ...(fullSnapshot?.widgets || {}),
       goal: {
         ...current.widgets.goal,
+        ...(fullSnapshot?.widgets?.goal || {}),
         label: backup.widgets.goalLabel,
         current: backup.widgets.goalCurrent,
         target: backup.widgets.goalTarget,
       },
       counter: {
         ...current.widgets.counter,
+        ...(fullSnapshot?.widgets?.counter || {}),
         wins: backup.widgets.wins,
         kills: backup.widgets.kills,
         deaths: backup.widgets.deaths,
@@ -623,6 +739,7 @@ export function applyCloudBackupToState(
     },
     captions: {
       ...current.captions,
+      ...(fullSnapshot?.captions || {}),
       enabled: backup.captionsEnabled,
       style: backup.captionsStyle,
     },

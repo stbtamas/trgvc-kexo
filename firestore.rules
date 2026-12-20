@@ -278,7 +278,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'profileName', 'appVersion', 'sceneCount', 'sceneNames',
           'settings', 'hotkeys', 'audioLevels', 'widgets',
-          'captionsEnabled', 'captionsStyle', 'createdAt', 'updatedAt'
+          'captionsEnabled', 'captionsStyle', 'fullSettingsJson', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.ownerUid == expectedOwnerUid
@@ -293,6 +293,7 @@ service cloud.firestore {
         && isValidBackupWidgets(data.widgets)
         && data.captionsEnabled is bool
         && data.captionsStyle in ['cinematic', 'shorts-pop', 'minimal-pill']
+        && (!('fullSettingsJson' in data) || (data.fullSettingsJson is string && data.fullSettingsJson.size() <= 48000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -425,7 +426,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'profileName', 'appVersion', 'sceneCount', 'sceneNames',
             'settings', 'hotkeys', 'audioLevels', 'widgets',
-            'captionsEnabled', 'captionsStyle', 'updatedAt'
+            'captionsEnabled', 'captionsStyle', 'fullSettingsJson', 'updatedAt'
           ]);
 
         allow delete: if isVerifiedUser()

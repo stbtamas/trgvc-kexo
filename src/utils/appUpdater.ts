@@ -40,11 +40,10 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  'Zero-Config Built-In Native Auto-Updater: checks, downloads, and installs new releases automatically inside the app with no GitHub link required',
-  'Crash-Proof Direct-to-Disk Recording Engine: low-level FileHandle writer with 5-second fsync flush, strict backpressure, and automatic GPU/renderer recovery so footage is never lost',
-  'Hardware-Accelerated H.264 MP4 Default (avc1 High Profile L5.1) replacing software CPU AV1 to prevent 10-minute RAM/encoder stalls at 1440p60 & 4K60',
-  'Windows Win32 Tray Handle Leak Fix & Direct-to-Disk Secondary Mic/Vertical Streaming for multi-hour marathon recordings',
-  '1-Click Open Recordings Folder in Studio & System Tray plus Live Co-Stream Guest Cam, Dual-Cam Facecam Frames & Auto-Cut Dead Air',
+  'Invisible Click-Through In-Game HUD: 100% transparent background with crisp drop-shadowed text, true OS click-through, only visible in-game or while recording, and closes cleanly with the app',
+  'Full Cloud Sync for All Settings & Shortcuts: sign in once to automatically save and restore custom hotkeys, HUD preferences, audio mixer filters, custom presets, widgets, macros, and stream metadata',
+  'Redesigned Clean Promo Landing Page: distraction-free product introduction with direct Windows, macOS, and Linux downloads',
+  'Crash-Proof Direct-to-Disk Recording & Built-In Auto-Updater: low-level file writer with 5-second fsync flush and 1-click in-app updates',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {

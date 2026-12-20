@@ -10,96 +10,101 @@
         margin: 0;
         padding: 0;
         user-select: none;
+        pointer-events: none !important;
       }
       html,
       body {
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: transparent;
+        background: transparent !important;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
       .hud {
         width: 100%;
         height: 100%;
-        padding: 10px 14px;
-        border-radius: 12px;
-        background: rgba(9, 9, 11, 0.92);
-        border: 1px solid rgba(255, 255, 255, 0.16);
+        padding: 6px 10px;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
         display: flex;
         flex-direction: column;
         justify-content: center;
-        gap: 5px;
-      }
-      .hud.rec {
-        border-color: rgba(225, 29, 72, 0.55);
-      }
-      .hud.paused {
-        border-color: rgba(245, 158, 11, 0.55);
+        gap: 3px;
+        text-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.98),
+          0 0 6px rgba(0, 0, 0, 0.92),
+          0 0 12px rgba(0, 0, 0, 0.72);
       }
       .row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
+        gap: 10px;
       }
       .status {
         display: inline-flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
         font-size: 12px;
         font-weight: 800;
         letter-spacing: 0.05em;
-        color: #d4d4d8;
+        color: #f4f4f5;
       }
       .dot {
         width: 8px;
         height: 8px;
         border-radius: 999px;
-        background: #71717a;
+        background: #a1a1aa;
+        box-shadow: 0 0 6px rgba(0, 0, 0, 0.95);
         flex-shrink: 0;
       }
       .rec .status {
         color: #fda4af;
       }
       .rec .dot {
-        background: #e11d48;
+        background: #f43f5e;
+        box-shadow: 0 0 8px rgba(244, 63, 94, 0.85);
       }
       .paused .status {
         color: #fde68a;
       }
       .paused .dot {
-        background: #f59e0b;
+        background: #fbbf24;
       }
       .timer {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 13px;
-        font-weight: 700;
-        color: #fafafa;
+        font-weight: 800;
+        color: #ffffff;
+        font-variant-numeric: tabular-nums;
       }
       .meta {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px;
+        font-weight: 600;
+        color: #f4f4f5;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+      .sub {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
+        font-weight: 600;
         color: #e4e4e7;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .sub {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 10px;
-        color: #a1a1aa;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
       .mic-muted {
-        color: #f87171;
-        font-weight: 700;
+        color: #fb7185;
+        font-weight: 800;
       }
       .mic-live {
         color: #34d399;
-        font-weight: 700;
+        font-weight: 800;
       }
       .hidden {
         display: none;
@@ -112,9 +117,9 @@
         <span class="status"><span class="dot"></span><span id="label">READY</span></span>
         <span id="timer" class="timer">00:00:00</span>
       </div>
-      <div id="meta" class="meta">1920×1080 · 60 FPS · 16.0 Mbps</div>
+      <div id="meta" class="meta">2560×1440 · 60 FPS · 20.0 Mbps</div>
       <div class="row">
-        <span id="game" class="sub">Kexo Native HUD</span>
+        <span id="game" class="sub">In-Game HUD</span>
         <span id="mic" class="sub mic-live">MIC ON</span>
       </div>
     </div>
@@ -135,8 +140,8 @@
           const game = document.getElementById('game');
           const mic = document.getElementById('mic');
 
-          const opacity = typeof st.hudOpacity === 'number' ? Math.max(0.3, Math.min(1, st.hudOpacity)) : 0.92;
-          el.style.background = 'rgba(9, 9, 11, ' + opacity.toFixed(2) + ')';
+          const opacity = typeof st.hudOpacity === 'number' ? Math.max(0.35, Math.min(1, st.hudOpacity)) : 0.92;
+          el.style.opacity = opacity.toFixed(2);
 
           el.className = 'hud';
           if (st.privacyShieldActive) {
@@ -152,7 +157,7 @@
             el.classList.add('rec');
             label.textContent = 'ON AIR';
           } else {
-            label.textContent = 'READY · ' + (st.hotkeyStart || 'F9');
+            label.textContent = 'IN GAME · ' + (st.hotkeyStart || 'F9');
           }
 
           if (st.hudShowTimer === false) {
@@ -167,12 +172,13 @@
           if (st.hudShowFps !== false) parts.push((st.liveFps || 60) + ' FPS');
           if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
           if (st.codecLabel) parts.push(st.codecLabel);
-          meta.textContent = parts.join(' · ') || 'Kexo Native Recorder';
+          meta.textContent = parts.join(' · ') || 'Kexo Studio';
 
+          const detectedLabel = st.gameName || st.detectedGameTitle || '';
           if (st.hudShowGameName === false) {
             game.textContent = (st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause';
           } else {
-            game.textContent = st.gameName || ((st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause');
+            game.textContent = detectedLabel || ((st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause');
           }
 
           if (st.micMuted) {

@@ -57,7 +57,8 @@ export function PrivateGameHud({
   hotkeyStart = 'F9',
   hotkeyPause = 'F10',
 }: PrivateGameHudProps) {
-  if (!config.enabled) return null;
+  const isInGameOrActive = Boolean(isRecording || isLive || (gameName && gameName.trim().length > 0));
+  if (!config.enabled || !isInGameOrActive) return null;
 
   const showViewersRow = isLive || Boolean(viewerSnapshot?.isLive);
   const effectiveViewerCount = viewerSnapshot?.isLive
@@ -75,15 +76,15 @@ export function PrivateGameHud({
       ? 'PAUSED'
       : isLive
         ? 'LIVE ON AIR'
-        : 'NOT RECORDING';
+        : 'IN GAME';
 
   const statusBannerClass = isActiveRec
-    ? 'bg-[#E11D48]/25 border-[#E11D48]/55 text-[#FFE4E6]'
+    ? 'text-[#FFE4E6]'
     : isRecording && isPaused
-      ? 'bg-[#F59E0B]/20 border-[#F59E0B]/50 text-[#FEF3C7]'
+      ? 'text-[#FEF3C7]'
       : isLive
-        ? 'bg-[#E11D48]/20 border-[#E11D48]/45 text-[#FDA4AF]'
-        : 'bg-white/[0.05] border-white/[0.1] text-[#A1A1AA]';
+        ? 'text-[#FDA4AF]'
+        : 'text-[#E4E4E7]';
 
   const dotClass = isActiveRec
     ? 'bg-[#E11D48] animate-pulse'
@@ -91,7 +92,7 @@ export function PrivateGameHud({
       ? 'bg-[#F59E0B]'
       : isLive
         ? 'bg-[#FB7185] animate-pulse'
-        : 'bg-[#52525B]';
+        : 'bg-[#34D399]';
 
   const storageModeShort =
     diskTelemetry?.storageMode === 'direct-disk'
@@ -107,9 +108,12 @@ export function PrivateGameHud({
         isActiveRec ? 'recording' : isRecording && isPaused ? 'paused' : isLive ? 'live' : 'idle'
       }
       aria-label="Private game overlay (not recorded)"
-      style={{ opacity: Math.max(0.55, Math.min(1, config.opacity / 100)) }}
-      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} rounded-xl border border-white/[0.16] bg-[#09090B]/95 shadow-[0_16px_38px_rgba(0,0,0,0.82)] transition-opacity duration-150 ${
-        config.compact ? 'px-3.5 py-1.5' : 'px-3.5 py-2.5 min-w-[280px]'
+      style={{
+        opacity: Math.max(0.45, Math.min(1, config.opacity / 100)),
+        textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.88)',
+      }}
+      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} bg-transparent transition-opacity duration-150 ${
+        config.compact ? 'px-2 py-1' : 'px-2 py-1.5 min-w-[240px]'
       }`}
     >
       {config.compact ? (

@@ -18,9 +18,9 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -60,6 +60,8 @@ const RELEASE_CONFIG = loadReleaseConfig();
 let mainWindow = null;
 let hudWindow = null;
 let hudTopmostTimer = null;
+let gameDetectTimer = null;
+let detectedGameTitle = '';
 let tray = null;
 let lastTrayMenuSignature = '';
 let staticServer = null;
@@ -69,6 +71,46 @@ let isQuitting = false;
 let lastCrashRecovery = null;
 let latestNativeUpdate = null;
 let updateDownloadInProgress = false;
+
+const GAME_PROCESS_MAP = {
+  'valorant-win64-shipping.exe': 'Valorant',
+  'cs2.exe': 'Counter-Strike 2',
+  'csgo.exe': 'Counter-Strike',
+  'fortniteclient-win64-shipping.exe': 'Fortnite',
+  'r5apex.exe': 'Apex Legends',
+  'league of legends.exe': 'League of Legends',
+  'dota2.exe': 'Dota 2',
+  'overwatch.exe': 'Overwatch 2',
+  'cod.exe': 'Call of Duty',
+  'gta5.exe': 'Grand Theft Auto V',
+  'fivem.exe': 'FiveM',
+  'eldenring.exe': 'Elden Ring',
+  'cyberpunk2077.exe': 'Cyberpunk 2077',
+  'rocketleague.exe': 'Rocket League',
+  'rainbowsix.exe': 'Rainbow Six Siege',
+  'javaw.exe': 'Minecraft',
+  'minecraft.windows.exe': 'Minecraft',
+  'robloxplayerbeta.exe': 'Roblox',
+  'escapefromtarkov.exe': 'Escape from Tarkov',
+  'helldivers2.exe': 'Helldivers 2',
+  'marvel-win64-shipping.exe': 'Marvel Rivals',
+  'deadlock.exe': 'Deadlock',
+  'rustclient.exe': 'Rust',
+  'tslgame.exe': 'PUBG: Battlegrounds',
+  'dayz_x64.exe': 'DayZ',
+  'bg3.exe': 'Baldur\'s Gate 3',
+  'bg3_dx11.exe': 'Baldur\'s Gate 3',
+  'genshinimpact.exe': 'Genshin Impact',
+  'diablo iv.exe': 'Diablo IV',
+  'pathofexile_x64.exe': 'Path of Exile',
+  'wow.exe': 'World of Warcraft',
+  'destiny2.exe': 'Destiny 2',
+  'warframe.x64.exe': 'Warframe',
+  'forzahorizon5.exe': 'Forza Horizon 5',
+  'fc24.exe': 'EA Sports FC 24',
+  'fc25.exe': 'EA Sports FC 25',
+  'fc26.exe': 'EA Sports FC 26',
+};
 
 /** Active native Node.js FileHandle disk writers for 100GB+ zero-RAM crash-proof recording */
 const activeDiskStreams = new Map();
@@ -521,9 +563,9 @@ function positionHudWindow() {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const display = screen.getPrimaryDisplay();
   const { x, y, width, height } = display.bounds;
-  const hudW = 324;
-  const hudH = 92;
-  const margin = 18;
+  const hudW = 312;
+  const hudH = 74;
+  const margin = 16;
   const corner = String(liveState.hudCorner || 'top-right');
   const targetX = corner.includes('left') ? x + margin : x + width - hudW - margin;
   const targetY = corner.includes('bottom') ? y + height - hudH - margin : y + margin;
@@ -535,6 +577,7 @@ function startHudTopmostHeartbeat() {
   hudTopmostTimer = setInterval(() => {
     if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
       hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+      hudWindow.setIgnoreMouseEvents(true);
     }
   }, 4000);
 }
@@ -546,13 +589,66 @@ function stopHudTopmostHeartbeat() {
   }
 }
 
+function destroyHudWindow() {
+  stopHudTopmostHeartbeat();
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    try {
+      hudWindow.hide();
+      hudWindow.destroy();
+    } catch {
+      // ignore already destroyed
+    }
+  }
+  hudWindow = null;
+}
+
+function startGameDetectionLoop() {
+  if (!IS_WIN || gameDetectTimer) return;
+  const scan = () => {
+    if (isQuitting) return;
+    execFile(
+      'tasklist',
+      ['/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 3000, maxBuffer: 2 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) return;
+        let found = '';
+        const lines = stdout.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const m = lines[i].match(/^"([^"]+)"/);
+          if (!m) continue;
+          const proc = m[1].toLowerCase();
+          if (GAME_PROCESS_MAP[proc]) {
+            found = GAME_PROCESS_MAP[proc];
+            break;
+          }
+        }
+        if (found !== detectedGameTitle) {
+          detectedGameTitle = found;
+          syncHudWindow();
+        }
+      }
+    );
+  };
+  scan();
+  gameDetectTimer = setInterval(scan, 4000);
+}
+
+function stopGameDetectionLoop() {
+  if (gameDetectTimer) {
+    clearInterval(gameDetectTimer);
+    gameDetectTimer = null;
+  }
+}
+
 function ensureHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) return hudWindow;
   hudWindow = new BrowserWindow({
-    width: 324,
-    height: 92,
+    width: 312,
+    height: 74,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
     focusable: false,
@@ -568,13 +664,18 @@ function ensureHudWindow() {
     },
   });
 
-  // Hide HUD from screen capture on Windows & macOS so recordings stay clean
+  // Hide HUD from screen capture and enforce 100% native OS click-through (WS_EX_TRANSPARENT)
   hudWindow.setContentProtection(true);
-  hudWindow.setIgnoreMouseEvents(true, { forward: true });
+  hudWindow.setIgnoreMouseEvents(true);
   hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
   hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   positionHudWindow();
   hudWindow.loadFile(path.join(__dirname, 'hud.html'));
+  hudWindow.on('show', () => {
+    if (hudWindow && !hudWindow.isDestroyed()) {
+      hudWindow.setIgnoreMouseEvents(true);
+    }
+  });
   hudWindow.on('closed', () => {
     hudWindow = null;
     stopHudTopmostHeartbeat();
@@ -583,8 +684,18 @@ function ensureHudWindow() {
 }
 
 function syncHudWindow() {
-  // Show HUD whenever explicitly enabled OR while actively recording/live if HUD is not disabled
-  const shouldShow = Boolean(liveState.hudEnabled);
+  if (isQuitting) {
+    destroyHudWindow();
+    return;
+  }
+  // Show HUD ONLY when enabled AND the user is actively recording, live, or in a game
+  const isInGameOrActive = Boolean(
+    liveState.isRecording ||
+      liveState.isLive ||
+      (liveState.gameName && String(liveState.gameName).trim().length > 0) ||
+      detectedGameTitle
+  );
+  const shouldShow = Boolean(liveState.hudEnabled && isInGameOrActive);
   if (!shouldShow) {
     stopHudTopmostHeartbeat();
     if (hudWindow && !hudWindow.isDestroyed()) {
@@ -594,17 +705,23 @@ function syncHudWindow() {
   }
   const win = ensureHudWindow();
   positionHudWindow();
+  win.setIgnoreMouseEvents(true);
   win.setAlwaysOnTop(true, 'screen-saver', 1);
   if (!win.isVisible()) {
     win.showInactive();
+    win.setIgnoreMouseEvents(true);
   }
   startHudTopmostHeartbeat();
+  const hudPayload = {
+    ...liveState,
+    detectedGameTitle,
+  };
   if (!win.webContents.isLoading()) {
-    win.webContents.send('kexo:hud-state', liveState);
+    win.webContents.send('kexo:hud-state', hudPayload);
   } else {
     win.webContents.once('did-finish-load', () => {
       if (!win.isDestroyed()) {
-        win.webContents.send('kexo:hud-state', liveState);
+        win.webContents.send('kexo:hud-state', hudPayload);
       }
     });
   }
@@ -978,11 +1095,22 @@ async function createMainWindow() {
     if (!isQuitting && tray && liveState.isRecording) {
       event.preventDefault();
       mainWindow?.hide();
+      return;
     }
+    // Closing the Studio window while not recording cleanly tears down the HUD & exits
+    isQuitting = true;
+    destroyHudWindow();
+    stopGameDetectionLoop();
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    destroyHudWindow();
+    stopGameDetectionLoop();
+    if (!IS_MAC) {
+      isQuitting = true;
+      app.quit();
+    }
   });
 
   await mainWindow.loadURL(localAppOrigin);
@@ -1568,6 +1696,7 @@ if (!gotLock) {
     }
 
     registerDynamicGlobalHotkeys(activeHotkeysConfig);
+    startGameDetectionLoop();
     await createMainWindow();
 
     // Silent background auto-update check 6s after launch (never requires a manual GitHub URL!)
@@ -1592,17 +1721,31 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    destroyHudWindow();
+    stopGameDetectionLoop();
     void flushAllDiskStreams('before-quit');
   });
 
   app.on('will-quit', () => {
-    stopHudTopmostHeartbeat();
+    isQuitting = true;
+    destroyHudWindow();
+    stopGameDetectionLoop();
     globalShortcut.unregisterAll();
     void flushAllDiskStreams('will-quit');
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {
+        // ignore
+      }
+      tray = null;
+    }
     staticServer?.close();
   });
 
   app.on('window-all-closed', () => {
+    destroyHudWindow();
+    stopGameDetectionLoop();
     if (!IS_MAC) {
       app.quit();
     }

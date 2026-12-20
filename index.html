@@ -7,41 +7,37 @@
     <title>Kexo Studio — Native 8K Gameplay Recorder &amp; Broadcast Studio</title>
     <meta
       name="description"
-      content="Record 100GB+ 2K/8K gameplay direct to disk in a clean, menu-organized studio. Host WebRTC Co-Stream Guests, cut dead air on a waveform timeline, and download the native Windows setup.exe, macOS, and Linux app."
-    />
-    <meta
-      name="keywords"
-      content="Kexo Studio, TRGVC, setup.exe, 8K gameplay recorder, 100GB direct to disk recording, livestream studio, OBS JSON import, native Windows macOS Linux recorder, auto-cut dead air"
+      content="Direct-to-disk 8K gameplay recording, an invisible click-through HUD, cloud-synced settings, and live co-streaming in one clean native desktop app."
     />
     <meta name="author" content="TRGVC" />
     <meta name="application-name" content="Kexo Studio" />
     <meta name="robots" content="index, follow" />
 
-    <!-- OpenGraph / Discord / Slack / Social Preview -->
+    <!-- OpenGraph -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Kexo Studio · TRGVC" />
+    <meta property="og:site_name" content="Kexo Studio" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Kexo Studio — Native 8K Gameplay Recorder &amp; Broadcast Studio" />
+    <meta property="og:title" content="Kexo Studio — Capture Every Frame. Stream Like a Studio." />
     <meta
       property="og:description"
-      content="Distraction-free 8K gameplay recorder and broadcast studio with organized menus, 100GB+ direct-to-disk capture, Co-Stream Guest Cam, and native Windows setup.exe, macOS, and Linux apps."
+      content="Direct-to-disk 8K gameplay recording, an invisible in-game HUD, and cloud-synced settings for Windows, macOS, and Linux."
     />
     <meta property="og:image" content="/pwa-512x512.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="512" />
     <meta property="og:image:height" content="512" />
-    <meta property="og:image:alt" content="Kexo Studio Broadcast Emblem" />
+    <meta property="og:image:alt" content="Kexo Studio Emblem" />
 
-    <!-- Twitter / X Social Card -->
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Kexo Studio — Native 8K Gameplay Recorder &amp; Broadcast Studio" />
+    <meta name="twitter:title" content="Kexo Studio — Capture Every Frame. Stream Like a Studio." />
     <meta
       name="twitter:description"
-      content="Zero-bloat 8K recorder and clean menu-driven broadcast studio for Windows (setup.exe), macOS, Linux, and Web."
+      content="Direct-to-disk 8K gameplay recording, invisible in-game HUD, and cloud-synced settings for Windows, macOS, and Linux."
     />
     <meta name="twitter:image" content="/pwa-512x512.png" />
 
-    <!-- Theme, PWA & Native App Shell Metadata -->
+    <!-- Theme & App Shell -->
     <meta name="theme-color" content="#09090B" />
     <meta name="msapplication-TileColor" content="#09090B" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -49,7 +45,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Kexo Studio" />
 
-    <!-- Icons & Favicons -->
+    <!-- Icons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
@@ -70,24 +66,14 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "Kexo Studio",
-        "alternateName": "Kexo by TRGVC",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS, Linux, Web",
-        "softwareVersion": "2.6.0",
-        "description": "Distraction-free, menu-organized 100GB+ direct-to-disk 2K/8K gameplay recorder and broadcast studio with Co-Stream Guest Cam, chroma key facecams, waveform dead-air trimmer, YouTube chapters packager, and native Windows setup.exe, macOS, and Linux desktop apps.",
+        "softwareVersion": "2.9.0",
+        "description": "Direct-to-disk 8K gameplay recorder and broadcast studio with invisible click-through in-game HUD, live co-streaming, and cloud-synced settings.",
         "publisher": {
           "@type": "Organization",
           "name": "TRGVC"
         },
-        "featureList": [
-          "Clean Menu-Organized Studio Workspace (Capture, Broadcast, and View Menus + Categorized Settings Sidebar)",
-          "100GB+ Direct-to-Disk Streaming with Zero RAM Buffering & OPFS Crash Recovery",
-          "2K 1440p60, 4K, and 8K Gameplay Capture with Dual-Canvas 16:9 + 9:16 Recording",
-          "Built-In WebRTC Co-Stream Guest Cam with Instant QR Invite",
-          "Pro Facecam Frames (Circle, Squircle, Hex, Neon Ring), 2nd Hand-Cam & Real-Time Chroma Key",
-          "Interactive Audio Waveform Timeline, Auto-Cut Dead Air & 1-Click YouTube Chapters Packager",
-          "Native Windows setup.exe (asInvoker + SHA-256), macOS Universal .dmg, and Linux .AppImage/.deb Desktop App"
-        ],
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -98,43 +84,40 @@
   </head>
   <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-[#E11D48]/30 selection:text-white">
     <div id="root">
-      <!-- Pre-hydration Semantic Promo Landing Page (hydrates cleanly into interactive Kexo Promo & Studio) -->
+      <!-- Clean Promo Intro Pre-Hydration Markup -->
       <header class="border-b border-white/10 bg-[#09090B]">
         <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-6">
-          <a href="/" class="inline-flex items-center gap-2 font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+          <a href="/" class="inline-flex items-center gap-2.5 font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             <img src="/icon.svg" alt="" width="24" height="24" />
             <span>Kexo Studio</span>
           </a>
-          <nav aria-label="Primary" class="hidden md:flex items-center gap-7 text-sm text-[#A1A1AA]">
-            <a href="#features" class="hover:text-white whitespace-nowrap">Capabilities</a>
-            <a href="#workflow" class="hover:text-white whitespace-nowrap">Desk Workflow</a>
-            <a href="#downloads" class="hover:text-white whitespace-nowrap">Native Apps</a>
-            <a href="#specs" class="hover:text-white whitespace-nowrap">Specs</a>
+          <nav aria-label="Primary" class="hidden md:flex items-center gap-8 text-sm text-[#A1A1AA]">
+            <a href="#features" class="hover:text-white whitespace-nowrap">Features</a>
+            <a href="#download" class="hover:text-white whitespace-nowrap">Download</a>
           </nav>
           <a
             href="/?studio=1"
             class="rounded-lg bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-[#09090B] whitespace-nowrap shrink-0"
           >
-            Launch Web Studio
+            Open Studio
           </a>
         </div>
       </header>
       <main class="mx-auto max-w-6xl px-6 py-16">
-        <p class="text-xs text-[#A1A1AA]">Kexo Studio 2.6.0 · Windows, macOS &amp; Linux · Free &amp; Local-First</p>
+        <p class="text-xs text-[#A1A1AA]">Kexo Studio 2.9.0 · Windows, macOS &amp; Linux</p>
         <h1 class="mt-4 max-w-3xl text-5xl font-bold tracking-tight text-white">
-          Record 8K gameplay and stream live without taxing your PC.
+          Capture every frame. Stream like a studio.
         </h1>
-        <p class="mt-5 max-w-2xl text-base leading-relaxed text-[#A1A1AA]">
-          Write 100GB+ recordings straight to disk with zero RAM buildup, control everything from
-          clean Capture, Broadcast, and View menus, bring co-stream guests onto your canvas by QR
-          link, and export tight vertical clips with automatic dead-air removal.
+        <p class="mt-5 max-w-xl text-base leading-relaxed text-[#A1A1AA]">
+          Direct-to-disk 8K gameplay recording, an invisible click-through HUD, and live
+          co-streaming — built into one clean native app.
         </p>
         <div class="mt-8 flex flex-wrap items-center gap-4">
           <a
-            href="/setup.exe"
+            href="#download"
             class="rounded-lg bg-[#E11D48] px-6 py-3 text-sm font-semibold text-white"
           >
-            Download setup.exe
+            Download Kexo Studio
           </a>
           <a
             href="/?studio=1"
@@ -143,22 +126,22 @@
             Open Web Studio
           </a>
         </div>
-        <section id="specs" class="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-6 border-y border-white/10 py-8 text-sm">
-          <div>
-            <p class="font-mono text-2xl font-semibold text-white">100+ GB</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Direct-to-disk marathon recording with crash recovery</p>
-          </div>
-          <div>
-            <p class="font-mono text-2xl font-semibold text-white">0 MB</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">RAM video buffering when streaming straight to SSD</p>
-          </div>
+        <section class="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-8 border-y border-white/10 py-8 text-sm">
           <div>
             <p class="font-mono text-2xl font-semibold text-white">8K · 120 FPS</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Hardware-tuned AV1, HEVC, and H.264 presets</p>
+            <p class="mt-1 text-xs text-[#A1A1AA]">Hardware-accelerated capture</p>
           </div>
           <div>
-            <p class="font-mono text-2xl font-semibold text-white">3 Platforms</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Native Windows setup.exe, macOS, and Linux apps</p>
+            <p class="font-mono text-2xl font-semibold text-white">100+ GB</p>
+            <p class="mt-1 text-xs text-[#A1A1AA]">Direct-to-disk recording</p>
+          </div>
+          <div>
+            <p class="font-mono text-2xl font-semibold text-white">Invisible HUD</p>
+            <p class="mt-1 text-xs text-[#A1A1AA]">Click-through, in-game only</p>
+          </div>
+          <div>
+            <p class="font-mono text-2xl font-semibold text-white">Cloud Sync</p>
+            <p class="mt-1 text-xs text-[#A1A1AA]">Settings &amp; shortcuts synced</p>
           </div>
         </section>
       </main>

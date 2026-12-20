@@ -95,8 +95,24 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
         ...INITIAL_STUDIO_STATE.settings.privateHud,
         enabled: true,
         corner: 'bottom-left' as const,
+        opacity: 72,
+        compact: true,
+      },
+      replayBufferSeconds: 60 as const,
+      splitAudioTracksEnabled: true,
+      streamTitle: 'Ranked Grind Night',
+      hotkeys: {
+        ...INITIAL_STUDIO_STATE.settings.hotkeys,
+        startRecord: 'Ctrl+Alt+R',
+        pauseResume: 'Ctrl+Alt+P',
+        toggleHud: 'F4',
       },
     },
+    audioChannels: INITIAL_STUDIO_STATE.audioChannels.map((ch) =>
+      ch.id === 'ch-mic'
+        ? { ...ch, volumeDb: -2.5, muted: true, filters: { ...ch.filters, compressor: false } }
+        : ch
+    ),
     widgets: {
       ...INITIAL_STUDIO_STATE.widgets,
       counter: {
@@ -108,7 +124,7 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
     },
   };
 
-  const payload = buildCloudBackupPayload(customState, 'user_abc', 'Tournament PC', '2.7.0');
+  const payload = buildCloudBackupPayload(customState, 'user_abc', 'Tournament PC', '2.9.0');
   assert.equal(payload.ownerUid, 'user_abc');
   assert.equal(payload.profileName, 'Tournament PC');
   assert.equal(payload.settings.fps, 90);
@@ -116,7 +132,9 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
   assert.equal(payload.settings.customWidth, 3440);
   assert.equal(payload.settings.customHeight, 1440);
   assert.equal(payload.settings.hudCorner, 'bottom-left');
+  assert.equal(payload.hotkeys.startRecord, 'Ctrl+Alt+R');
   assert.equal(payload.widgets.wins, 7);
+  assert.ok(typeof payload.fullSettingsJson === 'string' && payload.fullSettingsJson.length > 50);
   assert.ok(Array.isArray(payload.sceneNames) && payload.sceneNames.length > 0);
 
   const restored = applyCloudBackupToState(INITIAL_STUDIO_STATE, payload);
@@ -128,7 +146,17 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
   assert.equal(restored.settings.cqLevel, 16);
   assert.equal(restored.settings.hardwareEncoder, 'nvenc');
   assert.equal(restored.settings.privateHud.corner, 'bottom-left');
+  assert.equal(restored.settings.privateHud.opacity, 72);
+  assert.equal(restored.settings.privateHud.compact, true);
+  assert.equal(restored.settings.replayBufferSeconds, 60);
+  assert.equal(restored.settings.splitAudioTracksEnabled, true);
+  assert.equal(restored.settings.streamTitle, 'Ranked Grind Night');
+  assert.equal(restored.settings.hotkeys.startRecord, 'Ctrl+Alt+R');
+  assert.equal(restored.settings.hotkeys.pauseResume, 'Ctrl+Alt+P');
+  assert.equal(restored.settings.hotkeys.toggleHud, 'F4');
   assert.equal(restored.settings.dualCanvasVerticalEnabled, true);
+  assert.equal(restored.audioChannels.find((c) => c.id === 'ch-mic')?.muted, true);
+  assert.equal(restored.audioChannels.find((c) => c.id === 'ch-mic')?.filters.compressor, false);
   assert.equal(restored.widgets.counter.wins, 7);
   assert.equal(restored.widgets.counter.kills, 42);
 });
