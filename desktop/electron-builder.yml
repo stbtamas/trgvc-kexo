@@ -69,6 +69,7 @@ linux:
   category: AudioVideo
   icon: ../public/pwa-512x512.png
   maintainer: TRGVC <support@trgvc.club>
+  syncDesktopName: true
   desktop:
     entry:
       Name: Kexo Studio
@@ -83,3 +84,6 @@ linux:
       arch:
         - x64
   artifactName: Kexo-Studio-${version}-Linux-${arch}.${ext}
+
+deb:
+  compression: gz

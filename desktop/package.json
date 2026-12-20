@@ -2,7 +2,9 @@
   "name": "kexo-studio-desktop",
   "version": "2.7.0",
   "description": "Kexo Studio — Standalone Native Windows, macOS & Linux Gameplay Recorder and Live Broadcast Studio",
-  "author": "TRGVC",
+  "homepage": "https://kexo.trgvc.club",
+  "author": "TRGVC <support@trgvc.club>",
+  "desktopName": "kexo-studio-desktop.desktop",
   "license": "MIT",
   "main": "main.cjs",
   "scripts": {
