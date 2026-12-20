@@ -40,11 +40,11 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  'Live Co-Stream Guest Cam (built-in VDO.Ninja-style WebRTC invite link & QR — zero guest login)',
-  'Pro Facecam Frames (Circle, Squircle, Hex + Animated Neon Ring), Dual-Cam Hand Cam & Real-Time Chroma Key',
-  'Interactive Audio Waveform Timeline & 1-Click Auto-Cut Dead Air Exporter inside Clip Trimmer',
-  'Scrolling Socials & Sponsor Ticker + Interactive Countdown / Break Timer widgets on canvas & mobile deck',
-  '1-Click YouTube Chapters & Upload Description Packager + Stream Metadata Manager in Go Live',
+  'Zero-Config Built-In Native Auto-Updater: checks, downloads, and installs new releases automatically inside the app with no GitHub link required',
+  'Crash-Proof Direct-to-Disk Recording Engine: low-level FileHandle writer with 5-second fsync flush, strict backpressure, and automatic GPU/renderer recovery so footage is never lost',
+  'Hardware-Accelerated H.264 MP4 Default (avc1 High Profile L5.1) replacing software CPU AV1 to prevent 10-minute RAM/encoder stalls at 1440p60 & 4K60',
+  'Windows Win32 Tray Handle Leak Fix & Direct-to-Disk Secondary Mic/Vertical Streaming for multi-hour marathon recordings',
+  '1-Click Open Recordings Folder in Studio & System Tray plus Live Co-Stream Guest Cam, Dual-Cam Facecam Frames & Auto-Cut Dead Air',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {

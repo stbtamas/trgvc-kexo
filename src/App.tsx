@@ -2770,6 +2770,20 @@ export default function App() {
     hotkeysEnabled: state.settings.hotkeysEnabled,
     hotkeys: state.settings.hotkeys,
     onHotkeyAction: handleCompanionHotkey,
+    onCrashRecovery: (info) => {
+      const savedCount = info.savedFiles.length;
+      if (savedCount > 0) {
+        const totalMb = (
+          info.savedFiles.reduce((acc, f) => acc + (f.totalBytes || 0), 0) /
+          (1024 * 1024)
+        ).toFixed(1);
+        flashStatus(
+          `Recovered from ${info.reason} — safely flushed ${savedCount} recording file${savedCount === 1 ? '' : 's'} (${totalMb} MB) to disk.`
+        );
+      } else {
+        flashStatus(`Kexo recovered cleanly from a graphics reset (${info.reason}).`);
+      }
+    },
   });
 
   const { isFloatingHudOpen, toggleFloatingHud } = useFloatingHud({
@@ -3118,12 +3132,22 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                updater.hasWebUpdate ? updater.applyWebUpdate() : setUpdaterOpen(true)
-              }
+              onClick={() => {
+                if (updater.hasNativeUpdate) {
+                  setUpdaterOpen(true);
+                } else if (updater.hasWebUpdate) {
+                  void updater.applyWebUpdate();
+                } else {
+                  setUpdaterOpen(true);
+                }
+              }}
               className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#09090B] font-semibold transition-colors"
             >
-              {updater.hasWebUpdate ? 'Update Now' : 'View Update'}
+              {updater.hasNativeUpdate
+                ? 'Download & Install'
+                : updater.hasWebUpdate
+                  ? 'Update Now'
+                  : 'View Update'}
             </button>
             <button
               type="button"
@@ -3755,6 +3779,11 @@ export default function App() {
         manifest={updater.manifest}
         summary={updater.summary}
         errorMsg={updater.errorMsg}
+        isNativeUpdater={updater.isNativeUpdater}
+        hasNativeUpdate={updater.hasNativeUpdate}
+        nativeUpdaterInfo={updater.nativeUpdaterInfo}
+        nativeUpdateResult={updater.nativeUpdateResult}
+        nativeDownloadProgress={updater.nativeDownloadProgress}
         hasWebUpdate={updater.hasWebUpdate}
         hasCompanionUpdate={updater.hasCompanionUpdate}
         companionConnected={companionConnected}
@@ -3765,6 +3794,9 @@ export default function App() {
           void updater.checkForUpdates({ manual: true, channelOverride: ch });
         }}
         onApplyWebUpdate={updater.applyWebUpdate}
+        onDownloadAndInstallNative={() => {
+          void updater.downloadAndInstallNativeUpdate();
+        }}
         onUpdatePrefs={updater.updatePreferences}
         onOpenInstaller={() => {
           setUpdaterOpen(false);

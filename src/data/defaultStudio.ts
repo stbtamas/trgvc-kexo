@@ -710,11 +710,11 @@ export const DEFAULT_PLUGINS: StudioPlugin[] = [
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
-  activePresetId: 'preset-2k-master-av1',
+  activePresetId: 'preset-1440p-balanced',
   resolution: '2560x1440',
   fps: 60,
   videoBitrateKbps: 24000,
-  format: 'av1-webm',
+  format: 'h264-mp4',
   storagePreset: 'archive-quality',
   rateControl: 'CQP',
   cqLevel: 15,

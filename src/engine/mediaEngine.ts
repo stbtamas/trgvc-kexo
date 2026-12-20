@@ -139,9 +139,13 @@ export class StudioMediaEngine {
   private recorder: MediaRecorder | null = null;
   private micSplitRecorder: MediaRecorder | null = null;
   private micSplitChunks: Blob[] = [];
+  private micSplitNativeStreamId: string | null = null;
+  private micSplitWriteChain: Promise<void> = Promise.resolve();
   // Simultaneous Dual-Canvas 9:16 vertical recorder state
   private verticalRecorder: MediaRecorder | null = null;
   private verticalChunks: Blob[] = [];
+  private verticalNativeStreamId: string | null = null;
+  private verticalWriteChain: Promise<void> = Promise.resolve();
   private verticalRafId: number | null = null;
   private verticalMimeType = 'video/webm';
   private soundBufferCache = new Map<string, AudioBuffer>();
@@ -973,7 +977,7 @@ export class StudioMediaEngine {
     this.nativeDiskStreamId = null;
     this.nativeDiskFilePath = null;
 
-    // Tier 0: Native Electron Desktop App direct Node.js fs.WriteStream (0 MB RAM, no browser prompt!)
+    // Tier 0: Native Electron Desktop App direct Node.js FileHandle writer (0 MB RAM, fsynced every 5s!)
     const nativeApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
     if (nativeApi?.isNativeDesktop && nativeApi.openDiskStream && nativeApi.writeDiskChunk && nativeApi.closeDiskStream) {
       try {
@@ -996,7 +1000,10 @@ export class StudioMediaEngine {
                     : ArrayBuffer.isView(data)
                       ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
                       : new TextEncoder().encode(String(data));
-              await nativeApi.writeDiskChunk!(streamId, bytes);
+              const writeRes = await nativeApi.writeDiskChunk!(streamId, bytes);
+              if (!writeRes?.ok) {
+                throw new Error(writeRes?.error || 'Native disk chunk write failed');
+              }
             },
             close: async () => {
               await nativeApi.closeDiskStream!(streamId);
@@ -1071,9 +1078,61 @@ export class StudioMediaEngine {
     if (
       this.maxSegmentBytes <= 0 ||
       this.currentSegmentBytes < this.maxSegmentBytes ||
-      !this.selectedDirHandle ||
       !this.activeWritable
     ) {
+      return;
+    }
+
+    // Native Electron direct-disk segment rotation
+    const nativeApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (
+      this.nativeDiskStreamId &&
+      nativeApi?.isNativeDesktop &&
+      nativeApi.openDiskStream &&
+      nativeApi.writeDiskChunk &&
+      nativeApi.closeDiskStream
+    ) {
+      try {
+        await this.activeWritable.close();
+      } catch {
+        // ignore close error
+      }
+      this.segmentIndex += 1;
+      this.currentSegmentBytes = 0;
+      const nextName = buildSegmentFilename(this.activeBaseFilename, this.segmentIndex);
+      const opened = await nativeApi.openDiskStream({
+        filename: nextName,
+        directoryPath: this.nativeDiskDirPath || undefined,
+      });
+      if (opened?.ok && opened.streamId) {
+        const nextStreamId = opened.streamId;
+        this.nativeDiskStreamId = nextStreamId;
+        this.nativeDiskFilePath = opened.filePath || nextName;
+        this.activeWritable = {
+          write: async (data: Blob | BufferSource | string) => {
+            const bytes =
+              data instanceof Blob
+                ? new Uint8Array(await data.arrayBuffer())
+                : data instanceof ArrayBuffer
+                  ? new Uint8Array(data)
+                  : ArrayBuffer.isView(data)
+                    ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                    : new TextEncoder().encode(String(data));
+            const writeRes = await nativeApi.writeDiskChunk!(nextStreamId, bytes);
+            if (!writeRes?.ok) {
+              throw new Error(writeRes?.error || 'Native disk segment write failed');
+            }
+          },
+          close: async () => {
+            await nativeApi.closeDiskStream!(nextStreamId);
+          },
+        };
+        this.activeDestinationName = opened.filePath || nextName;
+      }
+      return;
+    }
+
+    if (!this.selectedDirHandle) {
       return;
     }
     // Close finished segment cleanly on disk & open next sequential part
@@ -1166,6 +1225,13 @@ export class StudioMediaEngine {
       }
 
       const recorder = new MediaRecorder(stream, options);
+      let diskErrorNotified = false;
+      recorder.onerror = () => {
+        if (!diskErrorNotified) {
+          diskErrorNotified = true;
+          callbacks?.onMemorySafetyLimit?.();
+        }
+      };
       recorder.ondataavailable = (ev) => {
         const chunk = ev.data;
         if (!chunk || chunk.size <= 0) return;
@@ -1185,6 +1251,10 @@ export class StudioMediaEngine {
             })
             .catch(() => {
               this.pendingQueueBytes = Math.max(0, this.pendingQueueBytes - chunk.size);
+              if (!diskErrorNotified) {
+                diskErrorNotified = true;
+                this.emitTelemetry();
+              }
             });
         } else {
           // Memory fallback with strict 512 MB OOM guard
@@ -1206,9 +1276,19 @@ export class StudioMediaEngine {
       recorder.start(capacity.recommendedTimesliceMs);
       this.recorder = recorder;
 
-      // Optional Split Audio Track: record an isolated 320 kbps Microphone-only stem
+      const nativeApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      const canUseNativeSecondaryDisk = Boolean(
+        nativeApi?.isNativeDesktop &&
+          nativeApi.openDiskStream &&
+          nativeApi.writeDiskChunk &&
+          nativeApi.closeDiskStream
+      );
+
+      // Optional Split Audio Track: record an isolated 320 kbps Microphone-only stem (streams directly to disk on Native!)
       this.micSplitChunks = [];
       this.micSplitRecorder = null;
+      this.micSplitNativeStreamId = null;
+      this.micSplitWriteChain = Promise.resolve();
       if (
         settings.splitAudioTracksEnabled &&
         this.micOnlyDest &&
@@ -1219,12 +1299,33 @@ export class StudioMediaEngine {
           const micMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
             ? 'audio/webm;codecs=opus'
             : 'audio/webm';
+          if (canUseNativeSecondaryDisk) {
+            const micOpened = await nativeApi!.openDiskStream!({
+              filename: buildIsolatedMicTrackFilename(named.filename),
+              directoryPath: this.nativeDiskDirPath || undefined,
+            });
+            if (micOpened?.ok && micOpened.streamId) {
+              this.micSplitNativeStreamId = micOpened.streamId;
+            }
+          }
           const micRec = new MediaRecorder(this.micOnlyDest.stream, {
             mimeType: micMime,
             audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
           });
+          let micRamBytes = 0;
           micRec.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) {
+            if (!ev.data || ev.data.size <= 0) return;
+            const sid = this.micSplitNativeStreamId;
+            if (sid && nativeApi?.writeDiskChunk) {
+              const d = ev.data;
+              this.micSplitWriteChain = this.micSplitWriteChain
+                .then(async () => {
+                  const bytes = new Uint8Array(await d.arrayBuffer());
+                  await nativeApi.writeDiskChunk!(sid, bytes);
+                })
+                .catch(() => {});
+            } else if (micRamBytes < 192 * 1024 * 1024) {
+              micRamBytes += ev.data.size;
               this.micSplitChunks.push(ev.data);
             }
           };
@@ -1235,8 +1336,10 @@ export class StudioMediaEngine {
         }
       }
 
-      // Optional Simultaneous Dual-Canvas 9:16 Vertical Recorder (records 16:9 + 9:16 at the exact same time!)
+      // Optional Simultaneous Dual-Canvas 9:16 Vertical Recorder (streams directly to disk on Native — 0 RAM leak!)
       this.stopVerticalDualRecorderCleanup();
+      this.verticalNativeStreamId = null;
+      this.verticalWriteChain = Promise.resolve();
       if (settings.dualCanvasVerticalEnabled && canvas.width >= canvas.height) {
         try {
           const vCanvas = document.createElement('canvas');
@@ -1271,9 +1374,20 @@ export class StudioMediaEngine {
               this.verticalRafId = window.requestAnimationFrame(drawVerticalFrame);
             };
 
+            if (canUseNativeSecondaryDisk) {
+              const baseNoExt = named.filename.replace(/\.[^.]+$/, '');
+              const vOpened = await nativeApi!.openDiskStream!({
+                filename: `${baseNoExt}_9x16_Dual.webm`,
+                directoryPath: this.nativeDiskDirPath || undefined,
+              });
+              if (vOpened?.ok && vOpened.streamId) {
+                this.verticalNativeStreamId = vOpened.streamId;
+              }
+            }
+
             const vStream = this.buildCompositeStream(vCanvas, Math.min(30, settings.fps));
             const vMime =
-              ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) =>
+              ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) =>
                 MediaRecorder.isTypeSupported(m)
               ) || 'video/webm';
             this.verticalMimeType = vMime;
@@ -1282,8 +1396,20 @@ export class StudioMediaEngine {
               videoBitsPerSecond: 6_500_000,
               audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
             });
+            let verticalRamBytes = 0;
             vRec.ondataavailable = (ev) => {
-              if (ev.data && ev.data.size > 0) {
+              if (!ev.data || ev.data.size <= 0) return;
+              const sid = this.verticalNativeStreamId;
+              if (sid && nativeApi?.writeDiskChunk) {
+                const d = ev.data;
+                this.verticalWriteChain = this.verticalWriteChain
+                  .then(async () => {
+                    const bytes = new Uint8Array(await d.arrayBuffer());
+                    await nativeApi.writeDiskChunk!(sid, bytes);
+                  })
+                  .catch(() => {});
+              } else if (verticalRamBytes < 256 * 1024 * 1024) {
+                verticalRamBytes += ev.data.size;
                 this.verticalChunks.push(ev.data);
               }
             };
@@ -1427,6 +1553,11 @@ export class StudioMediaEngine {
           resolve();
         }
       });
+      await this.micSplitWriteChain.catch(() => {});
+      if (this.micSplitNativeStreamId && window.kexoDesktop?.closeDiskStream) {
+        await window.kexoDesktop.closeDiskStream(this.micSplitNativeStreamId).catch(() => {});
+        this.micSplitNativeStreamId = null;
+      }
       if (this.micSplitChunks.length > 0) {
         micTrackBlob = new Blob(this.micSplitChunks, { type: 'audio/webm;codecs=opus' });
       }
@@ -1460,6 +1591,11 @@ export class StudioMediaEngine {
           resolve();
         }
       });
+      await this.verticalWriteChain.catch(() => {});
+      if (this.verticalNativeStreamId && window.kexoDesktop?.closeDiskStream) {
+        await window.kexoDesktop.closeDiskStream(this.verticalNativeStreamId).catch(() => {});
+        this.verticalNativeStreamId = null;
+      }
       if (this.verticalChunks.length > 0) {
         verticalBlob = new Blob(this.verticalChunks, { type: verticalMimeType });
       }

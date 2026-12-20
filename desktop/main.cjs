@@ -18,22 +18,59 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
+
+// Hardware video encoding & anti-throttling flags for rock-solid multi-hour 2K/4K/8K recording
+try {
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch(
+    'enable-features',
+    'MediaRecorderUseHardwareEncoder,PlatformHEVCEncoderSupport'
+  );
+} catch {
+  // ignore if unsupported
+}
+
+function loadReleaseConfig() {
+  try {
+    const cfgPath = path.join(__dirname, 'release-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      return {
+        githubRepo: typeof parsed.githubRepo === 'string' ? parsed.githubRepo.trim() : '',
+        version: typeof parsed.version === 'string' ? parsed.version.trim() : APP_VERSION,
+        builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : '',
+      };
+    }
+  } catch {
+    // ignore invalid config
+  }
+  return { githubRepo: '', version: APP_VERSION, builtAt: '' };
+}
+
+const RELEASE_CONFIG = loadReleaseConfig();
 
 let mainWindow = null;
 let hudWindow = null;
 let hudTopmostTimer = null;
 let tray = null;
+let lastTrayMenuSignature = '';
 let staticServer = null;
 let localAppOrigin = '';
 let localServerPort = 0;
 let isQuitting = false;
+let lastCrashRecovery = null;
+let latestNativeUpdate = null;
+let updateDownloadInProgress = false;
 
-/** Active native Node.js disk write streams for 100GB+ zero-RAM recording */
+/** Active native Node.js FileHandle disk writers for 100GB+ zero-RAM crash-proof recording */
 const activeDiskStreams = new Map();
 let diskStreamCounter = 0;
 
@@ -452,9 +489,8 @@ function startHudTopmostHeartbeat() {
   hudTopmostTimer = setInterval(() => {
     if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
       hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-      hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     }
-  }, 1500);
+  }, 4000);
 }
 
 function stopHudTopmostHeartbeat() {
@@ -535,6 +571,26 @@ function updateTrayMenu() {
   const pauseKey = hk.pauseResume || 'F10';
   const hudKey = hk.toggleHud || 'F8';
   const shieldKey = hk.privacyShield || 'F7';
+
+  // Only rebuild native Win32/macOS tray HMENU when state actually changes (prevents Win32 handle leak!)
+  const signature = [
+    liveState.isRecording ? '1' : '0',
+    liveState.isPaused ? '1' : '0',
+    liveState.isLive ? '1' : '0',
+    liveState.hudEnabled ? '1' : '0',
+    liveState.privacyShieldActive ? '1' : '0',
+    liveState.resolutionLabel || '',
+    startKey,
+    pauseKey,
+    hudKey,
+    shieldKey,
+  ].join('|');
+
+  if (signature === lastTrayMenuSignature) {
+    return;
+  }
+  lastTrayMenuSignature = signature;
+
   const recLabel = liveState.isRecording
     ? liveState.isPaused
       ? `Resume Recording (${pauseKey})`
@@ -555,6 +611,19 @@ function updateTrayMenu() {
         }
       },
     },
+    {
+      label: 'Open Recordings Folder',
+      click: () => {
+        const dir = path.join(app.getPath('videos'), 'Kexo Recordings');
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          void shell.openPath(dir);
+        } catch {
+          // ignore
+        }
+      },
+    },
+    { type: 'separator' },
     {
       label: recLabel,
       click: () => sendHotkeyToStudio('toggle_record'),
@@ -838,6 +907,27 @@ async function createMainWindow() {
     mainWindow?.show();
   });
 
+  // Auto-recover cleanly if Chromium renderer or GPU ever crashes (prevents permanent black screen & flushes footage!)
+  mainWindow.webContents.on('render-process-gone', async (_event, details) => {
+    const savedFiles = await flushAllDiskStreams(`renderer-${details?.reason || 'crashed'}`);
+    liveState.isRecording = false;
+    liveState.isPaused = false;
+    updateTrayMenu();
+    syncHudWindow();
+    lastCrashRecovery = {
+      reason: details?.reason || 'crashed',
+      savedFiles,
+      ts: Date.now(),
+    };
+    if (mainWindow && !mainWindow.isDestroyed() && !isQuitting) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(localAppOrigin);
+        }
+      }, 350);
+    }
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting && tray && liveState.isRecording) {
       event.preventDefault();
@@ -856,6 +946,314 @@ function sanitizeFilename(raw) {
   const base = path.basename(String(raw || 'Kexo_Recording.webm'));
   const clean = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
   return clean || `Kexo_Recording_${Date.now()}.webm`;
+}
+
+function parseSemver(v) {
+  const parts = String(v || '0.0.0')
+    .trim()
+    .replace(/^v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((n) => {
+      const p = Number.parseInt(n, 10);
+      return Number.isFinite(p) && p >= 0 ? p : 0;
+    });
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+}
+
+function isSemverNewer(current, candidate) {
+  const [c1, c2, c3] = parseSemver(current);
+  const [n1, n2, n3] = parseSemver(candidate);
+  if (n1 !== c1) return n1 > c1;
+  if (n2 !== c2) return n2 > c2;
+  return n3 > c3;
+}
+
+function sanitizeRepoSlug(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!/^[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,100}$/.test(cleaned)) return '';
+  if (cleaned.includes('..')) return '';
+  return cleaned;
+}
+
+function pickNativeAssetForPlatform(assets) {
+  const list = Array.isArray(assets) ? assets : [];
+  if (IS_WIN) {
+    const isPortableExec = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+    if (isPortableExec) {
+      const portable = list.find((a) => /portable.*\.exe$/i.test(a.name || ''));
+      if (portable) return portable;
+    }
+    return (
+      list.find((a) => /setup.*\.exe$/i.test(a.name || '')) ||
+      list.find((a) => /\.exe$/i.test(a.name || '')) ||
+      null
+    );
+  }
+  if (IS_MAC) {
+    return list.find((a) => /\.dmg$/i.test(a.name || '')) || null;
+  }
+  return (
+    list.find((a) => /\.AppImage$/i.test(a.name || '')) ||
+    list.find((a) => /\.deb$/i.test(a.name || '')) ||
+    null
+  );
+}
+
+async function checkNativeReleaseUpdate(opts = {}) {
+  const repo = sanitizeRepoSlug(opts.repo || RELEASE_CONFIG.githubRepo || '');
+  if (!repo) {
+    return {
+      ok: true,
+      status: 'up-to-date',
+      currentVersion: APP_VERSION,
+      latestVersion: APP_VERSION,
+      configuredRepo: '',
+      highlights: [],
+      message: `Kexo Studio v${APP_VERSION} is up to date (auto-update feed activates automatically on GitHub Actions builds).`,
+    };
+  }
+
+  const channel = opts.channel === 'beta' ? 'beta' : 'stable';
+  const endpoint =
+    channel === 'beta'
+      ? `https://api.github.com/repos/${repo}/releases?per_page=5`
+      : `https://api.github.com/repos/${repo}/releases/latest`;
+
+  try {
+    const res = await fetch(endpoint, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `KexoStudio/${APP_VERSION}`,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: 'error',
+        currentVersion: APP_VERSION,
+        latestVersion: APP_VERSION,
+        configuredRepo: repo,
+        error: `Update feed returned HTTP ${res.status}.`,
+      };
+    }
+
+    const raw = await res.json();
+    const release = Array.isArray(raw)
+      ? raw.find((r) => (channel === 'beta' ? true : !r.prerelease)) || raw[0]
+      : raw;
+
+    if (!release || !release.tag_name) {
+      return {
+        ok: true,
+        status: 'up-to-date',
+        currentVersion: APP_VERSION,
+        latestVersion: APP_VERSION,
+        configuredRepo: repo,
+        highlights: [],
+      };
+    }
+
+    const latestVersion = String(release.tag_name).replace(/^v/i, '').trim() || APP_VERSION;
+    const asset = pickNativeAssetForPlatform(release.assets);
+    const hasUpdate = isSemverNewer(APP_VERSION, latestVersion) && Boolean(asset?.browser_download_url);
+    const highlights = String(release.body || '')
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+      .filter((line) => line.length >= 6 && !line.startsWith('#'))
+      .slice(0, 6);
+
+    const result = {
+      ok: true,
+      status: hasUpdate ? 'available' : 'up-to-date',
+      currentVersion: APP_VERSION,
+      latestVersion,
+      configuredRepo: repo,
+      releaseName: release.name || `Kexo Studio v${latestVersion}`,
+      publishedAt: release.published_at || null,
+      releaseUrl: release.html_url || `https://github.com/${repo}/releases`,
+      assetName: asset?.name || '',
+      assetSizeBytes: Number(asset?.size) || 0,
+      downloadUrl: asset?.browser_download_url || '',
+      highlights,
+    };
+
+    if (hasUpdate) {
+      latestNativeUpdate = result;
+    }
+    return result;
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'error',
+      currentVersion: APP_VERSION,
+      latestVersion: APP_VERSION,
+      configuredRepo: repo,
+      error: err instanceof Error ? err.message : 'Unable to reach update server.',
+    };
+  }
+}
+
+function sendUpdaterProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('kexo:updater-progress', payload);
+  }
+}
+
+async function downloadAndInstallNativeUpdate(opts = {}) {
+  if (updateDownloadInProgress) {
+    return { ok: false, error: 'An update download is already in progress.' };
+  }
+  const target =
+    opts.downloadUrl && opts.assetName
+      ? { downloadUrl: String(opts.downloadUrl), assetName: sanitizeFilename(opts.assetName) }
+      : latestNativeUpdate && latestNativeUpdate.downloadUrl
+        ? { downloadUrl: latestNativeUpdate.downloadUrl, assetName: sanitizeFilename(latestNativeUpdate.assetName) }
+        : null;
+
+  if (!target) {
+    const fresh = await checkNativeReleaseUpdate(opts);
+    if (!fresh.ok || fresh.status !== 'available' || !fresh.downloadUrl) {
+      return { ok: false, error: fresh.error || 'No newer installer available right now.' };
+    }
+    latestNativeUpdate = fresh;
+  }
+
+  const downloadUrl = target?.downloadUrl || latestNativeUpdate.downloadUrl;
+  const assetName = target?.assetName || sanitizeFilename(latestNativeUpdate.assetName);
+
+  // Strict host allowlist for downloaded installer binaries
+  try {
+    const parsedUrl = new URL(downloadUrl);
+    const allowedHost =
+      parsedUrl.hostname === 'github.com' ||
+      parsedUrl.hostname.endsWith('.githubusercontent.com');
+    if (parsedUrl.protocol !== 'https:' || !allowedHost) {
+      return { ok: false, error: 'Untrusted update download URL blocked.' };
+    }
+  } catch {
+    return { ok: false, error: 'Invalid update download URL.' };
+  }
+
+  updateDownloadInProgress = true;
+  const updateDir = path.join(app.getPath('temp'), 'kexo-studio-updates');
+  const destPath = path.join(updateDir, assetName);
+
+  try {
+    fs.mkdirSync(updateDir, { recursive: true });
+    sendUpdaterProgress({ phase: 'downloading', percent: 0, downloadedBytes: 0, totalBytes: 0, assetName });
+
+    const res = await fetch(downloadUrl, {
+      headers: { 'User-Agent': `KexoStudio/${APP_VERSION}` },
+      redirect: 'follow',
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Download failed (HTTP ${res.status})`);
+    }
+
+    const totalBytes = Number(res.headers.get('content-length')) || 0;
+    const fh = await fs.promises.open(destPath, 'w');
+    let downloadedBytes = 0;
+    let lastEmitTs = 0;
+
+    try {
+      const reader = res.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          await fh.write(Buffer.from(value));
+          downloadedBytes += value.byteLength;
+          const now = Date.now();
+          if (now - lastEmitTs >= 180) {
+            lastEmitTs = now;
+            const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+            sendUpdaterProgress({
+              phase: 'downloading',
+              percent,
+              downloadedBytes,
+              totalBytes,
+              assetName,
+            });
+          }
+        }
+      }
+      await fh.datasync();
+    } finally {
+      await fh.close();
+    }
+
+    if (downloadedBytes < 1024 * 1024) {
+      throw new Error('Downloaded update file appears incomplete.');
+    }
+
+    sendUpdaterProgress({
+      phase: 'installing',
+      percent: 100,
+      downloadedBytes,
+      totalBytes: Math.max(totalBytes, downloadedBytes),
+      assetName,
+      filePath: destPath,
+    });
+
+    // Flush any recordings before quitting to install update
+    await flushAllDiskStreams('app-update');
+
+    if (IS_WIN) {
+      const child = spawn(destPath, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+      setTimeout(() => {
+        isQuitting = true;
+        app.quit();
+      }, 450);
+    } else if (IS_MAC) {
+      await shell.openPath(destPath);
+    } else {
+      try {
+        fs.chmodSync(destPath, 0o755);
+      } catch {
+        // ignore chmod errors on non-AppImage
+      }
+      shell.showItemInFolder(destPath);
+    }
+
+    return { ok: true, filePath: destPath, downloadedBytes };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Update download failed.';
+    sendUpdaterProgress({ phase: 'error', percent: 0, error: msg, assetName });
+    return { ok: false, error: msg };
+  } finally {
+    updateDownloadInProgress = false;
+  }
+}
+
+async function flushAllDiskStreams(reason = 'shutdown') {
+  const savedFiles = [];
+  const entries = Array.from(activeDiskStreams.entries());
+  activeDiskStreams.clear();
+  for (const [, entry] of entries) {
+    try {
+      await entry.writeChain.catch(() => {});
+      await entry.fh.datasync().catch(() => {});
+      await entry.fh.close().catch(() => {});
+      if (entry.totalBytes > 0) {
+        savedFiles.push({
+          filePath: entry.filePath,
+          totalBytes: entry.totalBytes,
+          reason,
+        });
+      }
+    } catch {
+      // ignore close errors during emergency flush
+    }
+  }
+  return savedFiles;
 }
 
 function setupIpcHandlers() {
@@ -955,8 +1353,44 @@ function setupIpcHandlers() {
     return { ok: true, path: result.filePaths[0] };
   });
 
-  // Native Node.js direct-to-disk recording stream (100GB+ zero-RAM capture)
-  ipcMain.handle('kexo:disk-open', (_event, opts) => {
+  ipcMain.handle('kexo:open-recordings-folder', async (_event, dirPath) => {
+    try {
+      const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
+      const target =
+        dirPath && typeof dirPath === 'string' && fs.existsSync(dirPath) ? dirPath : defaultDir;
+      fs.mkdirSync(target, { recursive: true });
+      await shell.openPath(target);
+      return { ok: true, path: target };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to open folder.' };
+    }
+  });
+
+  ipcMain.handle('kexo:consume-crash-recovery', () => {
+    const rec = lastCrashRecovery;
+    lastCrashRecovery = null;
+    return rec;
+  });
+
+  ipcMain.handle('kexo:updater-info', () => ({
+    supported: true,
+    currentVersion: APP_VERSION,
+    configuredRepo: RELEASE_CONFIG.githubRepo || '',
+    builtAt: RELEASE_CONFIG.builtAt || '',
+    platform: process.platform,
+    arch: process.arch,
+  }));
+
+  ipcMain.handle('kexo:updater-check', async (_event, opts) => {
+    return checkNativeReleaseUpdate(opts || {});
+  });
+
+  ipcMain.handle('kexo:updater-download-install', async (_event, opts) => {
+    return downloadAndInstallNativeUpdate(opts || {});
+  });
+
+  // Crash-proof low-level Node.js FileHandle disk writer (true backpressure + 5s datasync!)
+  ipcMain.handle('kexo:disk-open', async (_event, opts) => {
     try {
       const safeName = sanitizeFilename(opts?.filename);
       const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
@@ -966,9 +1400,15 @@ function setupIpcHandlers() {
           : defaultDir;
       fs.mkdirSync(targetDir, { recursive: true });
       const filePath = path.join(targetDir, safeName);
-      const stream = fs.createWriteStream(filePath);
+      const fh = await fs.promises.open(filePath, 'w');
       const streamId = `kexo-disk-${++diskStreamCounter}`;
-      activeDiskStreams.set(streamId, { stream, filePath, totalBytes: 0 });
+      activeDiskStreams.set(streamId, {
+        fh,
+        filePath,
+        totalBytes: 0,
+        lastSyncTs: Date.now(),
+        writeChain: Promise.resolve(),
+      });
       return { ok: true, streamId, filePath };
     } catch (err) {
       return {
@@ -978,14 +1418,31 @@ function setupIpcHandlers() {
     }
   });
 
-  ipcMain.handle('kexo:disk-write', (_event, streamId, bytes) => {
+  ipcMain.handle('kexo:disk-write', async (_event, streamId, bytes) => {
     const entry = activeDiskStreams.get(streamId);
     if (!entry) return { ok: false, error: 'Stream closed.' };
     try {
-      const buf = Buffer.from(bytes);
-      entry.stream.write(buf);
-      entry.totalBytes += buf.length;
-      return { ok: true };
+      const buf = Buffer.isBuffer(bytes)
+        ? bytes
+        : ArrayBuffer.isView(bytes)
+          ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : Buffer.from(bytes);
+      if (buf.length === 0) {
+        return { ok: true, bytesWritten: entry.totalBytes };
+      }
+
+      const task = entry.writeChain.then(async () => {
+        await entry.fh.write(buf);
+        entry.totalBytes += buf.length;
+        const now = Date.now();
+        if (now - entry.lastSyncTs >= 5000) {
+          entry.lastSyncTs = now;
+          await entry.fh.datasync().catch(() => {});
+        }
+      });
+      entry.writeChain = task.catch(() => {});
+      await task;
+      return { ok: true, bytesWritten: entry.totalBytes, filePath: entry.filePath };
     } catch (err) {
       return {
         ok: false,
@@ -994,15 +1451,18 @@ function setupIpcHandlers() {
     }
   });
 
-  ipcMain.handle('kexo:disk-close', (_event, streamId) => {
+  ipcMain.handle('kexo:disk-close', async (_event, streamId) => {
     const entry = activeDiskStreams.get(streamId);
     if (!entry) return { ok: false };
     activeDiskStreams.delete(streamId);
-    return new Promise((resolve) => {
-      entry.stream.end(() => {
-        resolve({ ok: true, filePath: entry.filePath, totalBytes: entry.totalBytes });
-      });
-    });
+    try {
+      await entry.writeChain.catch(() => {});
+      await entry.fh.datasync().catch(() => {});
+      await entry.fh.close().catch(() => {});
+      return { ok: true, filePath: entry.filePath, totalBytes: entry.totalBytes };
+    } catch {
+      return { ok: false, filePath: entry.filePath, totalBytes: entry.totalBytes };
+    }
   });
 }
 
@@ -1016,6 +1476,12 @@ if (!gotLock) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
+    }
+  });
+
+  app.on('child-process-gone', (_event, details) => {
+    if (details && details.type === 'GPU') {
+      void flushAllDiskStreams('gpu-process-gone');
     }
   });
 
@@ -1058,6 +1524,17 @@ if (!gotLock) {
     registerDynamicGlobalHotkeys(activeHotkeysConfig);
     await createMainWindow();
 
+    // Silent background auto-update check 6s after launch (never requires a manual GitHub URL!)
+    setTimeout(() => {
+      if (!liveState.isRecording && !liveState.isLive) {
+        void checkNativeReleaseUpdate().then((res) => {
+          if (res?.ok && res.status === 'available' && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('kexo:updater-available', res);
+          }
+        });
+      }
+    }, 6000);
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         void createMainWindow();
@@ -1067,17 +1544,15 @@ if (!gotLock) {
     });
   });
 
+  app.on('before-quit', () => {
+    isQuitting = true;
+    void flushAllDiskStreams('before-quit');
+  });
+
   app.on('will-quit', () => {
     stopHudTopmostHeartbeat();
     globalShortcut.unregisterAll();
-    for (const [, entry] of activeDiskStreams) {
-      try {
-        entry.stream.end();
-      } catch {
-        // ignore
-      }
-    }
-    activeDiskStreams.clear();
+    void flushAllDiskStreams('will-quit');
     staticServer?.close();
   });
 

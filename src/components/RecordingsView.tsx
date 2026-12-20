@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   Film,
+  FolderOpen,
   HardDrive,
   Image as ImageIcon,
   Layers,
@@ -194,6 +195,24 @@ export function RecordingsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            {typeof window !== 'undefined' && window.kexoDesktop?.openRecordingsFolder && (
+              <button
+                type="button"
+                data-testid="open-recordings-folder-btn"
+                onClick={() => {
+                  void window.kexoDesktop?.openRecordingsFolder?.().then((res) => {
+                    if (res?.ok) {
+                      onNotice?.(`Opened recordings folder: ${res.path || 'Videos/Kexo Recordings'}`);
+                    }
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16161B] hover:bg-[#222229] border border-[#10B981]/30 text-xs font-medium text-[#34D399] transition-colors whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Open Folder</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="open-montage-btn"

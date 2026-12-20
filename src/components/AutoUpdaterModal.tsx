@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  Monitor,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -17,7 +18,12 @@ import {
   UpdateCheckState,
   UpdaterPreferences,
 } from '../utils/appUpdater';
-import { KEXO_SETUP_EXE_FILENAME } from '../utils/desktopInstaller';
+import { formatBytesCompact, KEXO_SETUP_EXE_FILENAME } from '../utils/desktopInstaller';
+import type {
+  NativeUpdaterCheckResult,
+  NativeUpdaterInfo,
+  NativeUpdaterProgress,
+} from '../hooks/useNativeDesktopBridge';
 
 interface AutoUpdaterModalProps {
   open: boolean;
@@ -28,6 +34,11 @@ interface AutoUpdaterModalProps {
   manifest: AppUpdateManifest | null;
   summary: string;
   errorMsg: string | null;
+  isNativeUpdater?: boolean;
+  hasNativeUpdate?: boolean;
+  nativeUpdaterInfo?: NativeUpdaterInfo | null;
+  nativeUpdateResult?: NativeUpdaterCheckResult | null;
+  nativeDownloadProgress?: NativeUpdaterProgress | null;
   hasWebUpdate: boolean;
   hasCompanionUpdate: boolean;
   companionConnected: boolean;
@@ -36,6 +47,7 @@ interface AutoUpdaterModalProps {
   isLive: boolean;
   onCheckNow: (channelOverride?: UpdateChannel) => void;
   onApplyWebUpdate: () => void;
+  onDownloadAndInstallNative?: () => void;
   onUpdatePrefs: (patch: Partial<UpdaterPreferences>) => void;
   onOpenInstaller: () => void;
 }
@@ -49,6 +61,11 @@ export function AutoUpdaterModal({
   manifest,
   summary,
   errorMsg,
+  isNativeUpdater = false,
+  hasNativeUpdate = false,
+  nativeUpdaterInfo = null,
+  nativeUpdateResult = null,
+  nativeDownloadProgress = null,
   hasWebUpdate,
   hasCompanionUpdate,
   companionConnected,
@@ -57,6 +74,7 @@ export function AutoUpdaterModal({
   isLive,
   onCheckNow,
   onApplyWebUpdate,
+  onDownloadAndInstallNative,
   onUpdatePrefs,
   onOpenInstaller,
 }: AutoUpdaterModalProps) {
@@ -73,11 +91,24 @@ export function AutoUpdaterModal({
 
   const isChecking = status === 'checking';
   const isApplying = status === 'applying';
-  const latestVersion = manifest?.version ?? currentVersion;
+  const latestVersion = manifest?.version ?? nativeUpdateResult?.latestVersion ?? currentVersion;
   const highlights = manifest?.highlights?.length ? manifest.highlights : KEXO_RELEASE_HIGHLIGHTS;
   const installerFilename = manifest?.installerFilename ?? KEXO_SETUP_EXE_FILENAME;
   const companionScriptUrl = manifest?.companionScriptUrl ?? '/api/download/KexoCompanion.ps1';
   const busyRecordingOrLive = isRecording || isLive;
+  const hasAnyUpdate = hasNativeUpdate || hasWebUpdate || hasCompanionUpdate;
+  const isNativeDownloading =
+    isNativeUpdater &&
+    (nativeDownloadProgress?.phase === 'downloading' ||
+      nativeDownloadProgress?.phase === 'installing');
+  const nativePlatformLabel =
+    nativeUpdaterInfo?.platform === 'win32'
+      ? 'Windows Native App'
+      : nativeUpdaterInfo?.platform === 'darwin'
+        ? 'macOS Native App'
+        : nativeUpdaterInfo?.platform === 'linux'
+          ? 'Linux Native App'
+          : 'Native Desktop App';
 
   return (
     <div
@@ -97,7 +128,7 @@ export function AutoUpdaterModal({
             <div className="w-9 h-9 rounded-xl bg-[#18181F] border border-white/[0.09] flex items-center justify-center shrink-0">
               <RefreshCw
                 className={`w-4 h-4 ${
-                  hasWebUpdate || hasCompanionUpdate ? 'text-[#F59E0B]' : 'text-[#34D399]'
+                  hasAnyUpdate ? 'text-[#F59E0B]' : 'text-[#34D399]'
                 } ${isChecking || isApplying ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
@@ -110,7 +141,9 @@ export function AutoUpdaterModal({
                 Kexo Auto-Updater
               </h2>
               <p className="text-xs text-[#A1A1AA] truncate">
-                Keep Web Studio &amp; Windows Game Companion up to date automatically
+                {isNativeUpdater
+                  ? 'Downloads & installs updates automatically — no GitHub link needed'
+                  : 'Keep Kexo Studio up to date automatically'}
               </p>
             </div>
           </div>
@@ -133,7 +166,7 @@ export function AutoUpdaterModal({
             className={`p-4 rounded-xl border ${
               status === 'error'
                 ? 'bg-[#E11D48]/10 border-[#E11D48]/30'
-                : hasWebUpdate || hasCompanionUpdate
+                : hasAnyUpdate
                   ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30'
                   : 'bg-[#131318] border-white/[0.08]'
             }`}
@@ -142,7 +175,7 @@ export function AutoUpdaterModal({
               <div className="flex items-start gap-2.5 min-w-0">
                 {status === 'error' ? (
                   <AlertCircle className="w-4 h-4 text-[#FB7185] mt-0.5 shrink-0" />
-                ) : hasWebUpdate || hasCompanionUpdate ? (
+                ) : hasAnyUpdate ? (
                   <Sparkles className="w-4 h-4 text-[#FBBF24] mt-0.5 shrink-0" />
                 ) : (
                   <CheckCircle2 className="w-4 h-4 text-[#34D399] mt-0.5 shrink-0" />
@@ -150,12 +183,16 @@ export function AutoUpdaterModal({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#FAFAFA]" data-testid="updater-summary">
                     {isChecking
-                      ? 'Checking Kexo update server…'
-                      : isApplying
-                        ? 'Applying update and reloading Kexo…'
-                        : status === 'error'
-                          ? 'Could not reach update feed'
-                          : summary}
+                      ? 'Checking built-in Kexo update feed…'
+                      : isNativeDownloading
+                        ? nativeDownloadProgress?.phase === 'installing'
+                          ? 'Launching Kexo installer…'
+                          : `Downloading ${nativeDownloadProgress?.assetName || installerFilename}…`
+                        : isApplying
+                          ? 'Applying update and reloading Kexo…'
+                          : status === 'error'
+                            ? 'Could not reach update feed'
+                            : summary}
                   </p>
                   <p className="text-xs text-[#A1A1AA] mt-1">
                     {status === 'error' && errorMsg
@@ -180,7 +217,61 @@ export function AutoUpdaterModal({
               </button>
             </div>
 
-            {hasWebUpdate && (
+            {/* Live Native Download Progress Bar */}
+            {isNativeDownloading && nativeDownloadProgress && (
+              <div className="mt-3 pt-3 border-t border-white/[0.08] space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-mono text-[#D4D4D8]">
+                  <span>
+                    {nativeDownloadProgress.phase === 'installing'
+                      ? 'Download verified — starting installer…'
+                      : `${nativeDownloadProgress.percent}%`}
+                  </span>
+                  <span>
+                    {nativeDownloadProgress.downloadedBytes
+                      ? `${formatBytesCompact(nativeDownloadProgress.downloadedBytes)}${
+                          nativeDownloadProgress.totalBytes
+                            ? ` / ${formatBytesCompact(nativeDownloadProgress.totalBytes)}`
+                            : ''
+                        }`
+                      : 'Connecting…'}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[#09090B] border border-white/[0.08] overflow-hidden">
+                  <div
+                    className="h-full bg-[#34D399] transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, nativeDownloadProgress.percent || 4))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 1-Click Native Desktop Update Action */}
+            {isNativeUpdater && hasNativeUpdate && !isNativeDownloading && (
+              <div className="mt-3 pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[#FDE68A]">
+                  {busyRecordingOrLive
+                    ? 'Update ready — stop recording or live stream before installing.'
+                    : `Ready to download ${nativeUpdateResult?.assetName || installerFilename}${
+                        nativeUpdateResult?.assetSizeBytes
+                          ? ` (${formatBytesCompact(nativeUpdateResult.assetSizeBytes)})`
+                          : ''
+                      } and install automatically.`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onDownloadAndInstallNative?.()}
+                  disabled={busyRecordingOrLive || isApplying}
+                  data-testid="install-native-update-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#34D399] hover:bg-[#10B981] disabled:opacity-45 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Download &amp; Install v{latestVersion}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Browser / Web Studio Update Action */}
+            {!isNativeUpdater && hasWebUpdate && (
               <div className="mt-3 pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-[#FDE68A]">
                   {busyRecordingOrLive
@@ -201,60 +292,85 @@ export function AutoUpdaterModal({
             )}
           </div>
 
-          {/* Windows Companion Version Row */}
-          <div className="p-3.5 rounded-xl bg-[#131318] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Cpu
-                className={`w-4 h-4 shrink-0 ${
-                  companionConnected ? 'text-[#34D399]' : 'text-[#71717A]'
-                }`}
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#FAFAFA] flex items-center gap-2">
-                  <span>Windows Game Companion</span>
-                  <span
-                    className={`font-mono text-[11px] ${
-                      hasCompanionUpdate
-                        ? 'text-[#FBBF24]'
-                        : companionConnected
-                          ? 'text-[#34D399]'
-                          : 'text-[#71717A]'
-                    }`}
-                  >
-                    {companionConnected
-                      ? `v${companionVersion || currentVersion}${hasCompanionUpdate ? ` → v${latestVersion}` : ' · Active'}`
-                      : 'Not running'}
-                  </span>
+          {/* Native Engine Status Row OR Legacy Browser Companion Row */}
+          {isNativeUpdater ? (
+            <div className="p-3.5 rounded-xl bg-[#131318] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Monitor className="w-4 h-4 shrink-0 text-[#34D399]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#FAFAFA] flex items-center gap-2">
+                    <span>{nativePlatformLabel}</span>
+                    <span className="font-mono text-[11px] text-[#34D399]">
+                      v{currentVersion} · {nativeUpdaterInfo?.arch || 'x64'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                    {nativeUpdaterInfo?.configuredRepo || nativeUpdateResult?.configuredRepo
+                      ? 'Built-in zero-config release feed active — updates install right inside Kexo Studio'
+                      : 'Native auto-updater engine ready — feed auto-binds when built via GitHub Releases'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-[#A1A1AA] mt-0.5">
-                  Auto game detection, capture-excluded In-Game HUD, global F9/F10 hotkeys &amp; bottom bar hider
-                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10B981]/12 border border-[#10B981]/30 text-[11px] font-semibold text-[#34D399] whitespace-nowrap">
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Auto-Update Ready</span>
+              </span>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-[#131318] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Cpu
+                  className={`w-4 h-4 shrink-0 ${
+                    companionConnected ? 'text-[#34D399]' : 'text-[#71717A]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#FAFAFA] flex items-center gap-2">
+                    <span>Native Desktop App (Auto-Updating)</span>
+                    <span
+                      className={`font-mono text-[11px] ${
+                        hasCompanionUpdate
+                          ? 'text-[#FBBF24]'
+                          : companionConnected
+                            ? 'text-[#34D399]'
+                            : 'text-[#71717A]'
+                      }`}
+                    >
+                      {companionConnected
+                        ? `v${companionVersion || currentVersion}${hasCompanionUpdate ? ` → v${latestVersion}` : ' · Active'}`
+                        : `v${latestVersion}`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                    Includes built-in zero-config auto-updater, direct-to-disk fsync recorder, native In-Game HUD &amp; global hotkeys
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={companionScriptUrl}
+                  download="KexoCompanion.ps1"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1A1A22] hover:bg-[#24242F] border border-white/[0.08] text-[11px] font-medium text-[#D4D4D8] hover:text-[#FAFAFA] transition-colors whitespace-nowrap"
+                >
+                  Companion Script
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenInstaller();
+                  }}
+                  data-testid="updater-download-exe-btn"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/35 text-[11px] font-semibold text-[#34D399] transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" aria-hidden="true" />
+                  <span>Native Desktop App</span>
+                </button>
               </div>
             </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <a
-                href={companionScriptUrl}
-                download="KexoCompanion.ps1"
-                className="px-2.5 py-1.5 rounded-lg bg-[#1A1A22] hover:bg-[#24242F] border border-white/[0.08] text-[11px] font-medium text-[#D4D4D8] hover:text-[#FAFAFA] transition-colors whitespace-nowrap"
-              >
-                Companion Script
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenInstaller();
-                }}
-                data-testid="updater-download-exe-btn"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/35 text-[11px] font-semibold text-[#34D399] transition-colors whitespace-nowrap"
-              >
-                <Download className="w-3 h-3" aria-hidden="true" />
-                <span>{installerFilename}</span>
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* Release Channel & Automatic Update Settings */}
           <div className="p-4 rounded-xl bg-[#131318] border border-white/[0.07] space-y-3.5">
@@ -314,23 +430,25 @@ export function AutoUpdaterModal({
                 />
               </label>
 
-              <label className="flex items-start justify-between gap-3 cursor-pointer">
-                <div>
-                  <div className="text-xs font-medium text-[#E4E4E7]">
-                    Auto-apply web updates when idle
+              {!isNativeUpdater && (
+                <label className="flex items-start justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-medium text-[#E4E4E7]">
+                      Auto-apply web updates when idle
+                    </div>
+                    <div className="text-[11px] text-[#71717A]">
+                      Safe guard enabled: never reloads while recording or live streaming
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#71717A]">
-                    Safe guard enabled: never reloads while recording or live streaming
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={prefs.autoApplyWebUpdates}
-                  onChange={(e) => onUpdatePrefs({ autoApplyWebUpdates: e.target.checked })}
-                  data-testid="toggle-auto-apply"
-                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#09090B] accent-[#34D399]"
-                />
-              </label>
+                  <input
+                    type="checkbox"
+                    checked={prefs.autoApplyWebUpdates}
+                    onChange={(e) => onUpdatePrefs({ autoApplyWebUpdates: e.target.checked })}
+                    data-testid="toggle-auto-apply"
+                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#09090B] accent-[#34D399]"
+                  />
+                </label>
+              )}
             </div>
           </div>
 
@@ -348,12 +466,12 @@ export function AutoUpdaterModal({
                     rel="noreferrer"
                     className="text-[11px] font-medium text-[#93C5FD] hover:underline"
                   >
-                    GitHub Release ↗
+                    Release Notes ↗
                   </a>
                 )}
                 <span className="inline-flex items-center gap-1 text-[11px] text-[#34D399]">
                   <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{manifest?.source === 'github' ? 'GitHub Feed' : 'Verified Feed'}</span>
+                  <span>{isNativeUpdater ? 'Built-In Feed' : 'Verified Feed'}</span>
                 </span>
               </div>
             </div>

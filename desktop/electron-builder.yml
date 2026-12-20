@@ -12,6 +12,7 @@ files:
   - main.cjs
   - preload.cjs
   - hud.html
+  - release-config.json
   - package.json
   - from: ../dist
     to: web

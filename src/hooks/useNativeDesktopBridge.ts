@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StudioSettings } from '../types/studio';
 import { CompanionHotkeyAction } from '../utils/companionBridge';
 
@@ -25,6 +25,48 @@ export interface NativeDesktopSyncState {
   hotkeyStop: string;
 }
 
+export interface NativeCrashRecoveryInfo {
+  reason: string;
+  savedFiles: Array<{ filePath: string; totalBytes: number }>;
+  ts: number;
+}
+
+export interface NativeUpdaterInfo {
+  supported: boolean;
+  currentVersion: string;
+  configuredRepo: string;
+  builtAt: string;
+  platform: string;
+  arch: string;
+}
+
+export interface NativeUpdaterCheckResult {
+  ok: boolean;
+  status: 'available' | 'up-to-date' | 'error';
+  currentVersion: string;
+  latestVersion: string;
+  configuredRepo: string;
+  releaseName?: string;
+  publishedAt?: string | null;
+  releaseUrl?: string;
+  assetName?: string;
+  assetSizeBytes?: number;
+  downloadUrl?: string;
+  highlights?: string[];
+  message?: string;
+  error?: string;
+}
+
+export interface NativeUpdaterProgress {
+  phase: 'downloading' | 'installing' | 'error';
+  percent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  assetName?: string;
+  filePath?: string;
+  error?: string;
+}
+
 export interface NativeDesktopBridgeApi {
   isNativeDesktop: true;
   platform: 'win32' | 'darwin' | 'linux' | string;
@@ -48,6 +90,9 @@ export interface NativeDesktopBridgeApi {
     Array<{ id: string; name: string; isScreen: boolean; thumbnailDataUrl: string }>
   >;
   pickRecordingFolder: () => Promise<{ ok: boolean; path?: string }>;
+  openRecordingsFolder?: (
+    dirPath?: string
+  ) => Promise<{ ok: boolean; path?: string; error?: string }>;
   openDiskStream?: (opts: {
     filename: string;
     directoryPath?: string;
@@ -59,6 +104,20 @@ export interface NativeDesktopBridgeApi {
   closeDiskStream?: (
     streamId: string
   ) => Promise<{ ok: boolean; filePath?: string; totalBytes?: number }>;
+  consumeCrashRecovery?: () => Promise<NativeCrashRecoveryInfo | null>;
+  getUpdaterInfo?: () => Promise<NativeUpdaterInfo>;
+  checkForNativeUpdate?: (opts?: {
+    channel?: 'stable' | 'beta';
+    repo?: string;
+  }) => Promise<NativeUpdaterCheckResult>;
+  downloadAndInstallNativeUpdate?: (opts?: {
+    downloadUrl?: string;
+    assetName?: string;
+    channel?: 'stable' | 'beta';
+    repo?: string;
+  }) => Promise<{ ok: boolean; filePath?: string; downloadedBytes?: number; error?: string }>;
+  onNativeUpdateProgress?: (callback: (payload: NativeUpdaterProgress) => void) => () => void;
+  onNativeUpdateAvailable?: (callback: (payload: NativeUpdaterCheckResult) => void) => () => void;
   onHotkey: (callback: (payload: { action: CompanionHotkeyAction; ts: number }) => void) => () => void;
 }
 
@@ -73,6 +132,7 @@ interface UseNativeDesktopBridgeOptions {
   hotkeysEnabled: boolean;
   hotkeys: StudioSettings['hotkeys'];
   onHotkeyAction: (action: CompanionHotkeyAction) => void;
+  onCrashRecovery?: (info: NativeCrashRecoveryInfo) => void;
 }
 
 export function useNativeDesktopBridge({
@@ -80,9 +140,13 @@ export function useNativeDesktopBridge({
   hotkeysEnabled,
   hotkeys,
   onHotkeyAction,
+  onCrashRecovery,
 }: UseNativeDesktopBridgeOptions) {
   const [isNativeDesktop, setIsNativeDesktop] = useState(false);
   const [nativePlatform, setNativePlatform] = useState<string | null>(null);
+  const recoveryCheckedRef = useRef(false);
+  const onCrashRecoveryRef = useRef(onCrashRecovery);
+  onCrashRecoveryRef.current = onCrashRecovery;
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
@@ -90,6 +154,18 @@ export function useNativeDesktopBridge({
 
     setIsNativeDesktop(true);
     setNativePlatform(api.platform || null);
+
+    if (!recoveryCheckedRef.current && api.consumeCrashRecovery) {
+      recoveryCheckedRef.current = true;
+      void api
+        .consumeCrashRecovery()
+        .then((info) => {
+          if (info) {
+            onCrashRecoveryRef.current?.(info);
+          }
+        })
+        .catch(() => {});
+    }
 
     const unsubscribe = api.onHotkey((payload) => {
       if (payload?.action) {

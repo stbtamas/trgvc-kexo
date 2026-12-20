@@ -352,7 +352,7 @@ export function DesktopInstallerModal({
               ) : (
                 <div className="rounded-lg bg-[#09090B] border border-white/[0.07] p-3.5 space-y-2 text-xs text-[#A1A1AA]">
                   <p className="text-[#E4E4E7] font-medium">
-                    Where to download your real native <code className="font-mono text-[#FAFAFA]">{osTab === 'windows' ? 'Kexo-Studio-Setup-2.7.0.exe' : osTab === 'macos' ? '.dmg' : '.AppImage / .deb'}</code>:
+                    Where to download your real native <code className="font-mono text-[#FAFAFA]">{osTab === 'windows' ? `Kexo-Studio-Setup-${KEXO_APP_VERSION}.exe` : osTab === 'macos' ? '.dmg' : '.AppImage / .deb'}</code>:
                   </p>
                   <ol className="list-decimal list-inside space-y-1 text-[11px] text-[#A1A1AA]">
                     <li>
