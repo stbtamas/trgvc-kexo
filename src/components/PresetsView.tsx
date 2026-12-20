@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Cpu,
@@ -56,6 +56,8 @@ interface PresetsViewProps {
   onToggleMacro: (macroId: string) => void;
   onAddMacro: (macro: Omit<AutomationMacro, 'id'>) => void;
   onDeleteMacro: (macroId: string) => void;
+  initialSubTab?: 'presets' | 'optimizer' | 'macros';
+  focusCustomBuilderToken?: number;
   onGoToStudio: () => void;
 }
 
@@ -83,11 +85,29 @@ export function PresetsView({
   onToggleMacro,
   onAddMacro,
   onDeleteMacro,
+  initialSubTab,
+  focusCustomBuilderToken,
   onGoToStudio,
 }: PresetsViewProps) {
-  const [subView, setSubView] = useState<SubView>('presets');
+  const [subView, setSubView] = useState<SubView>(initialSubTab || 'presets');
   const [hwSnapshot, setHwSnapshot] = useState<HostHardwareSnapshot>(() => probeHostHardware());
   const [appliedGoal, setAppliedGoal] = useState<OptimizationGoal | null>(null);
+  const customBuilderRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubView(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (!focusCustomBuilderToken) return;
+    setSubView('presets');
+    const id = window.setTimeout(() => {
+      customBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [focusCustomBuilderToken]);
 
   const initialMatrixRes = useMemo<Exclude<ResolutionId, 'custom'>>(() => {
     const found = PRESET_RESOLUTION_GROUPS.find((g) => g.id === settings.resolution);
@@ -494,6 +514,7 @@ export function PresetsView({
 
             {/* Full Custom Options & Custom Preset Builder */}
             <section
+              ref={customBuilderRef}
               data-testid="custom-preset-builder"
               className="rounded-2xl kexo-panel p-6 space-y-5"
             >

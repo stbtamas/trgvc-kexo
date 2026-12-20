@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -40,6 +40,7 @@ import { useWindowsCompanion } from './hooks/useWindowsCompanion';
 import {
   auth,
   db,
+  googleProvider,
   handleFirestoreError,
   OperationType,
   testFirestoreConnection,
@@ -119,6 +120,7 @@ import {
   applyCloudBackupToState,
   buildCloudBackupPayload,
   buildSrtDocument,
+  computeCloudBackupSignature,
   DEFAULT_LIVE_CAPTIONS,
   DEFAULT_STREAM_WIDGETS,
   generateRemoteSessionId,
@@ -129,6 +131,7 @@ import {
   StudioCloudBackupPayload,
   validateLocalBackupJson,
 } from './utils/studioProFeatures';
+import { PresetsSubTabId, SettingsCategoryId } from './utils/menuConfig';
 import {
   createTrgvcMotionSource,
   createTrgvcScene,
@@ -311,6 +314,17 @@ export default function App() {
   const [recordedCuesCount, setRecordedCuesCount] = useState(0);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [lastCloudSyncLabel, setLastCloudSyncLabel] = useState<string | null>(null);
+  const [autoCloudSync, setAutoCloudSync] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const saved = window.localStorage.getItem('kexo_auto_cloud_sync_v1');
+    return saved === null ? true : saved === 'true';
+  });
+  const [presetsSubTab, setPresetsSubTab] = useState<PresetsSubTabId>('presets');
+  const [focusCustomBuilderToken, setFocusCustomBuilderToken] = useState(0);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('account-sync');
+  const autoRestoredUidRef = useRef<string | null>(null);
+  const cloudHydratedRef = useRef<boolean>(false);
+  const lastSyncedSignatureRef = useRef<string>('');
 
   // v2.6.0: Dual-Cam (2nd/Hand Cam) & Built-in WebRTC Co-Stream Guest Cam
   const [secondaryCameraLive, setSecondaryCameraLive] = useState(false);
@@ -1597,16 +1611,55 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled);
+    try {
+      window.localStorage.setItem('kexo_auto_cloud_sync_v1', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+    flashStatus(
+      enabled
+        ? 'Automatic Cloud Settings Sync enabled'
+        : 'Automatic Cloud Settings Sync paused (manual Save still available)'
+    );
+  }, [flashStatus]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      flashStatus('Unable to sign in right now — allow popups and try again.');
+    }
+  }, [flashStatus]);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    autoRestoredUidRef.current = null;
+    cloudHydratedRef.current = false;
+    lastSyncedSignatureRef.current = '';
+    setLastCloudSyncLabel(null);
+    try {
+      await signOut(auth);
+      flashStatus('Signed out of Kexo Cloud');
+    } catch {
+      flashStatus('Could not sign out right now.');
+    }
+  }, [flashStatus]);
+
   const handleSaveCloudBackup = useCallback(async () => {
     if (!authUser) {
-      flashStatus('Sign in under Kexo Friends to save your Cloud Studio Backup.');
+      flashStatus('Sign in with Google to save your settings to Cloud.');
       return;
     }
     setCloudSyncBusy(true);
     try {
       const ready = await ensureUserAccountDoc(authUser);
       if (!ready) {
-        flashStatus('Verify your email under Kexo Friends before syncing to Cloud.');
+        flashStatus('Please use a verified Google account to sync settings to Cloud.');
         return;
       }
       const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
@@ -1633,9 +1686,11 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       }
+      lastSyncedSignatureRef.current = computeCloudBackupSignature(payload);
+      cloudHydratedRef.current = true;
       const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setLastCloudSyncLabel(`Saved at ${stamp} (${payload.sceneCount} scenes)`);
-      flashStatus('Cloud Studio Backup saved — ready to restore on any PC.');
+      setLastCloudSyncLabel(`Saved to Cloud at ${stamp}`);
+      flashStatus('Settings saved to your Cloud account — ready to auto-restore on any install.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${authUser.uid}/studioBackups`);
     } finally {
@@ -1645,7 +1700,7 @@ export default function App() {
 
   const handleRestoreCloudBackup = useCallback(async () => {
     if (!authUser) {
-      flashStatus('Sign in under Kexo Friends to restore your Cloud Studio Backup.');
+      flashStatus('Sign in with Google to restore your saved Cloud settings.');
       return;
     }
     setCloudSyncBusy(true);
@@ -1653,20 +1708,151 @@ export default function App() {
       const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
       const snap = await getDoc(backupRef);
       if (!snap.exists()) {
-        flashStatus('No Cloud Studio Backup found yet — click Save Studio to Cloud first.');
+        flashStatus('No saved Cloud settings found yet — click Save Settings to Cloud first.');
         return;
       }
       const data = snap.data() as StudioCloudBackupPayload;
-      setState((prev) => applyCloudBackupToState(prev, data));
+      setState((prev) => {
+        const next = applyCloudBackupToState(prev, data);
+        lastSyncedSignatureRef.current = computeCloudBackupSignature(
+          buildCloudBackupPayload(next, authUser.uid, 'Main Studio', KEXO_APP_VERSION)
+        );
+        return next;
+      });
+      cloudHydratedRef.current = true;
       const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setLastCloudSyncLabel(`Restored at ${stamp} (v${data.appVersion || KEXO_APP_VERSION})`);
-      flashStatus('Restored settings, hotkeys, audio levels, widgets & captions from Cloud!');
+      setLastCloudSyncLabel(`Restored from Cloud at ${stamp}`);
+      flashStatus('Restored your saved encoder, resolution, hotkeys, HUD & audio settings!');
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `users/${authUser.uid}/studioBackups`);
     } finally {
       setCloudSyncBusy(false);
     }
   }, [authUser, flashStatus]);
+
+  // Auto-restore saved Cloud Settings automatically upon sign-in (reinstall-proof)
+  useEffect(() => {
+    if (!authReady || !authUser || remoteRoute.isRemote || guestRoute.isGuest) {
+      if (!authUser) {
+        autoRestoredUidRef.current = null;
+        cloudHydratedRef.current = false;
+      }
+      return;
+    }
+    if (autoRestoredUidRef.current === authUser.uid) return;
+    autoRestoredUidRef.current = authUser.uid;
+    cloudHydratedRef.current = false;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const ready = await ensureUserAccountDoc(authUser);
+        if (!ready || cancelled) {
+          cloudHydratedRef.current = true;
+          return;
+        }
+        const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
+        const snap = await getDoc(backupRef);
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as StudioCloudBackupPayload;
+          if (autoCloudSync) {
+            setState((prev) => {
+              const next = applyCloudBackupToState(prev, data);
+              lastSyncedSignatureRef.current = computeCloudBackupSignature(
+                buildCloudBackupPayload(next, authUser.uid, 'Main Studio', KEXO_APP_VERSION)
+              );
+              return next;
+            });
+            const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            setLastCloudSyncLabel(`Synced automatically at ${stamp}`);
+            flashStatus('Signed in — synced your saved settings from Cloud automatically.');
+          } else {
+            lastSyncedSignatureRef.current = computeCloudBackupSignature(data);
+            setLastCloudSyncLabel('Cloud settings found — click Restore Saved Settings');
+          }
+        } else {
+          setLastCloudSyncLabel('Signed in — save settings anytime to sync across installs');
+        }
+      } catch {
+        // Silent fallback to local state
+      } finally {
+        if (!cancelled) {
+          cloudHydratedRef.current = true;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    authUser,
+    autoCloudSync,
+    ensureUserAccountDoc,
+    flashStatus,
+    guestRoute.isGuest,
+    remoteRoute.isRemote,
+  ]);
+
+  // Debounced auto-save when signed in & Auto-Sync is enabled (skips no-op writes and active recording)
+  useEffect(() => {
+    if (
+      !authReady ||
+      !authUser ||
+      !autoCloudSync ||
+      !cloudHydratedRef.current ||
+      isRecording ||
+      remoteRoute.isRemote ||
+      guestRoute.isGuest
+    ) {
+      return;
+    }
+    const payload = buildCloudBackupPayload(state, authUser.uid, 'Main Studio', KEXO_APP_VERSION);
+    const sig = computeCloudBackupSignature(payload);
+    if (sig === lastSyncedSignatureRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const ready = await ensureUserAccountDoc(authUser);
+          if (!ready) return;
+          const backupRef = doc(db, 'users', authUser.uid, 'studioBackups', 'default');
+          const existing = await getDoc(backupRef);
+          if (existing.exists()) {
+            await setDoc(backupRef, {
+              ...payload,
+              createdAt: existing.data().createdAt,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(backupRef, {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          lastSyncedSignatureRef.current = sig;
+          const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setLastCloudSyncLabel(`Auto-saved to Cloud at ${stamp}`);
+        } catch {
+          // Silent retry on next change or manual save
+        }
+      })();
+    }, 3000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    authUser,
+    autoCloudSync,
+    ensureUserAccountDoc,
+    guestRoute.isGuest,
+    isRecording,
+    remoteRoute.isRemote,
+    state,
+  ]);
 
   const handleExportLocalBackup = useCallback(() => {
     const json = JSON.stringify(state, null, 2);
@@ -2874,6 +3060,19 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onOpenPresetsSubTab={(subTab, focusCustom) => {
+          setPresetsSubTab(subTab);
+          if (focusCustom) {
+            setFocusCustomBuilderToken((t) => t + 1);
+          }
+          setActiveTab('presets');
+        }}
+        onOpenSettingsCategory={(category) => {
+          setSettingsCategory(category);
+          setActiveTab('settings');
+        }}
+        onOpenRemoteDeck={() => setRemoteDeckOpen(true)}
+        onOpenGuestRoom={() => setGuestRoomOpen(true)}
         isRecording={isRecording}
         isPaused={isPaused}
         isLive={isLive}
@@ -2885,6 +3084,16 @@ export default function App() {
         appVersion={updater.currentVersion}
         hasUpdateAvailable={updater.hasAnyUpdate}
         checkingUpdates={updater.status === 'checking'}
+        authUserEmail={authUser?.email || null}
+        authUserName={authUser?.displayName || null}
+        cloudSyncBusy={cloudSyncBusy}
+        lastCloudSyncLabel={lastCloudSyncLabel}
+        onSignInGoogle={() => {
+          void handleSignInGoogle();
+        }}
+        onSaveCloudBackup={() => {
+          void handleSaveCloudBackup();
+        }}
         onToggleRecord={handleToggleRecord}
         onOpenInstaller={() => setInstallerOpen(true)}
         onOpenUpdater={() => setUpdaterOpen(true)}
@@ -3332,6 +3541,8 @@ export default function App() {
               macros: prev.macros.filter((m) => m.id !== macroId),
             }));
           }}
+          initialSubTab={presetsSubTab}
+          focusCustomBuilderToken={focusCustomBuilderToken}
           onGoToStudio={() => setActiveTab('studio')}
         />
       )}
@@ -3427,9 +3638,15 @@ export default function App() {
           formatStatuses={formatStatuses}
           availableStorageBytes={availableStorageBytes}
           diskTargetInfo={diskTargetInfo}
+          initialCategory={settingsCategory}
           authUserEmail={authUser?.email || null}
+          authUserName={authUser?.displayName || null}
+          autoCloudSync={autoCloudSync}
           cloudSyncBusy={cloudSyncBusy}
           lastCloudSyncLabel={lastCloudSyncLabel}
+          onToggleAutoCloudSync={handleToggleAutoCloudSync}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
           onSaveCloudBackup={handleSaveCloudBackup}
           onRestoreCloudBackup={handleRestoreCloudBackup}
           onExportLocalBackup={handleExportLocalBackup}

@@ -76,14 +76,26 @@ test('Remote Stream Deck URL builder and route parser round-trip safely', () => 
   assert.equal(invalidUid.uid, null);
 });
 
-test('Cloud Studio Backup builds native-Map payload and restores cleanly without JSON strings', () => {
+test('Cloud Studio Backup builds native-Map payload and restores cleanly across reinstalls', () => {
   const customState = {
     ...INITIAL_STUDIO_STATE,
     settings: {
       ...INITIAL_STUDIO_STATE.settings,
-      resolution: '1920x1080' as const,
-      fps: 120 as const,
+      resolution: 'custom' as const,
+      customWidth: 3440,
+      customHeight: 1440,
+      fps: 90,
+      videoBitrateKbps: 42000,
+      cqLevel: 16,
+      downscaleFilter: 'bicubic' as const,
+      hardwareEncoder: 'nvenc' as const,
+      storagePreset: 'archive-quality' as const,
       dualCanvasVerticalEnabled: true,
+      privateHud: {
+        ...INITIAL_STUDIO_STATE.settings.privateHud,
+        enabled: true,
+        corner: 'bottom-left' as const,
+      },
     },
     widgets: {
       ...INITIAL_STUDIO_STATE.widgets,
@@ -96,16 +108,26 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly without
     },
   };
 
-  const payload = buildCloudBackupPayload(customState, 'user_abc', 'Tournament PC', '2.5.0');
+  const payload = buildCloudBackupPayload(customState, 'user_abc', 'Tournament PC', '2.7.0');
   assert.equal(payload.ownerUid, 'user_abc');
   assert.equal(payload.profileName, 'Tournament PC');
-  assert.equal(payload.settings.fps, 120);
+  assert.equal(payload.settings.fps, 90);
+  assert.equal(payload.settings.videoBitrateKbps, 42000);
+  assert.equal(payload.settings.customWidth, 3440);
+  assert.equal(payload.settings.customHeight, 1440);
+  assert.equal(payload.settings.hudCorner, 'bottom-left');
   assert.equal(payload.widgets.wins, 7);
   assert.ok(Array.isArray(payload.sceneNames) && payload.sceneNames.length > 0);
 
   const restored = applyCloudBackupToState(INITIAL_STUDIO_STATE, payload);
-  assert.equal(restored.settings.resolution, '1920x1080');
-  assert.equal(restored.settings.fps, 120);
+  assert.equal(restored.settings.resolution, 'custom');
+  assert.equal(restored.settings.customWidth, 3440);
+  assert.equal(restored.settings.customHeight, 1440);
+  assert.equal(restored.settings.fps, 90);
+  assert.equal(restored.settings.videoBitrateKbps, 42000);
+  assert.equal(restored.settings.cqLevel, 16);
+  assert.equal(restored.settings.hardwareEncoder, 'nvenc');
+  assert.equal(restored.settings.privateHud.corner, 'bottom-left');
   assert.equal(restored.settings.dualCanvasVerticalEnabled, true);
   assert.equal(restored.widgets.counter.wins, 7);
   assert.equal(restored.widgets.counter.kills, 42);

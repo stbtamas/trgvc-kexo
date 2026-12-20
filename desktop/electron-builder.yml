@@ -58,7 +58,7 @@ mac:
       arch:
         - universal
   artifactName: Kexo-Studio-${version}-macOS-${arch}.${ext}
-  hardenedRuntime: true
+  hardenedRuntime: false
   gatekeeperAssess: false
   extendInfo:
     NSCameraUsageDescription: Kexo Studio uses your camera for facecam and dual-cam overlays.

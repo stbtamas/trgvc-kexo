@@ -520,7 +520,16 @@
             "audioDuckingEnabled": { "type": "boolean" },
             "audioDuckingAmountDb": { "type": "integer", "minimum": -24, "maximum": 0 },
             "hotkeysEnabled": { "type": "boolean" },
-            "activeGameName": { "type": "string", "maxLength": 60 }
+            "activeGameName": { "type": "string", "maxLength": 60 },
+            "videoBitrateKbps": { "type": "integer", "minimum": 1000, "maximum": 250000 },
+            "customWidth": { "type": "integer", "minimum": 320, "maximum": 7680 },
+            "customHeight": { "type": "integer", "minimum": 320, "maximum": 7680 },
+            "cqLevel": { "type": "integer", "minimum": 14, "maximum": 28 },
+            "downscaleFilter": { "type": "string", "enum": ["lanczos", "bicubic", "bilinear"] },
+            "hardwareEncoder": { "type": "string", "enum": ["auto", "nvenc", "amf", "videotoolbox", "vaapi", "quicksync"] },
+            "storagePreset": { "type": "string", "enum": ["ultra-efficiency", "balanced", "archive-quality"] },
+            "hudEnabled": { "type": "boolean" },
+            "hudCorner": { "type": "string", "enum": ["top-left", "top-right", "bottom-left", "bottom-right"] }
           }
         },
         "hotkeys": {

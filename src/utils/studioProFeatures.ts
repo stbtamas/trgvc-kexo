@@ -404,6 +404,15 @@ export interface StudioCloudBackupPayload {
     audioDuckingAmountDb: number;
     hotkeysEnabled: boolean;
     activeGameName: string;
+    videoBitrateKbps?: number;
+    customWidth?: number;
+    customHeight?: number;
+    cqLevel?: number;
+    downscaleFilter?: 'lanczos' | 'bicubic' | 'bilinear';
+    hardwareEncoder?: 'auto' | 'nvenc' | 'amf' | 'videotoolbox' | 'vaapi' | 'quicksync';
+    storagePreset?: 'ultra-efficiency' | 'balanced' | 'archive-quality';
+    hudEnabled?: boolean;
+    hudCorner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   };
   hotkeys: {
     startRecord: string;
@@ -449,15 +458,30 @@ export function buildCloudBackupPayload(
     .slice(0, 24);
   if (safeSceneNames.length === 0) safeSceneNames.push('Desktop + Webcam');
 
+  const clampedFps = Math.max(15, Math.min(240, Math.round(Number(state.settings.fps) || 60)));
+  const clampedBitrate = Math.max(
+    1000,
+    Math.min(250000, Math.round(Number(state.settings.videoBitrateKbps) || 16000))
+  );
+  const clampedCustomW = Math.max(
+    320,
+    Math.min(7680, Math.round(Number(state.settings.customWidth) || 2560))
+  );
+  const clampedCustomH = Math.max(
+    320,
+    Math.min(7680, Math.round(Number(state.settings.customHeight) || 1080))
+  );
+  const clampedCq = Math.max(14, Math.min(28, Math.round(Number(state.settings.cqLevel) || 18)));
+
   return {
     ownerUid: ownerUid.trim().slice(0, 128),
     profileName: (profileName || 'Main Studio').trim().slice(0, 48) || 'Main Studio',
-    appVersion: (appVersion || '2.5.0').trim().slice(0, 24),
+    appVersion: (appVersion || '2.7.0').trim().slice(0, 24),
     sceneCount: Math.max(1, Math.min(32, state.scenes.length)),
     sceneNames: safeSceneNames,
     settings: {
       resolution: state.settings.resolution,
-      fps: state.settings.fps,
+      fps: clampedFps,
       format: state.settings.format,
       rateControl: state.settings.rateControl,
       studioLayout: state.settings.studioLayout,
@@ -467,6 +491,15 @@ export function buildCloudBackupPayload(
       audioDuckingAmountDb: Math.max(-24, Math.min(0, Math.round(state.settings.audioDuckingAmountDb))),
       hotkeysEnabled: Boolean(state.settings.hotkeysEnabled),
       activeGameName: (state.settings.activeGameName || '').trim().slice(0, 60),
+      videoBitrateKbps: clampedBitrate,
+      customWidth: clampedCustomW,
+      customHeight: clampedCustomH,
+      cqLevel: clampedCq,
+      downscaleFilter: state.settings.downscaleFilter,
+      hardwareEncoder: state.settings.hardwareEncoder,
+      storagePreset: state.settings.storagePreset,
+      hudEnabled: Boolean(state.settings.privateHud.enabled),
+      hudCorner: state.settings.privateHud.corner,
     },
     hotkeys: {
       startRecord: state.settings.hotkeys.startRecord.slice(0, 32),
@@ -497,18 +530,35 @@ export function buildCloudBackupPayload(
   };
 }
 
+/**
+ * Computes a stable signature of synced user settings so auto-sync skips no-op writes.
+ */
+export function computeCloudBackupSignature(payload: StudioCloudBackupPayload): string {
+  return JSON.stringify({
+    sceneNames: payload.sceneNames,
+    settings: payload.settings,
+    hotkeys: payload.hotkeys,
+    audioLevels: payload.audioLevels,
+    widgets: payload.widgets,
+    captionsEnabled: payload.captionsEnabled,
+    captionsStyle: payload.captionsStyle,
+  });
+}
+
 export function applyCloudBackupToState(
   current: StudioState,
   backup: StudioCloudBackupPayload
 ): StudioState {
+  const safeFps = Math.max(
+    15,
+    Math.min(240, Math.round(Number(backup.settings.fps) || current.settings.fps))
+  );
   return {
     ...current,
     settings: {
       ...current.settings,
       resolution: backup.settings.resolution as StudioState['settings']['resolution'],
-      fps: (backup.settings.fps === 30 || backup.settings.fps === 120
-        ? backup.settings.fps
-        : 60) as StudioState['settings']['fps'],
+      fps: safeFps,
       format: backup.settings.format as StudioState['settings']['format'],
       rateControl: backup.settings.rateControl as StudioState['settings']['rateControl'],
       studioLayout: backup.settings.studioLayout as StudioState['settings']['studioLayout'],
@@ -518,6 +568,33 @@ export function applyCloudBackupToState(
       audioDuckingAmountDb: backup.settings.audioDuckingAmountDb,
       hotkeysEnabled: backup.settings.hotkeysEnabled,
       activeGameName: backup.settings.activeGameName,
+      videoBitrateKbps:
+        typeof backup.settings.videoBitrateKbps === 'number'
+          ? Math.max(2000, Math.min(120000, Math.round(backup.settings.videoBitrateKbps)))
+          : current.settings.videoBitrateKbps,
+      customWidth:
+        typeof backup.settings.customWidth === 'number'
+          ? Math.max(320, Math.min(7680, Math.round(backup.settings.customWidth)))
+          : current.settings.customWidth,
+      customHeight:
+        typeof backup.settings.customHeight === 'number'
+          ? Math.max(320, Math.min(7680, Math.round(backup.settings.customHeight)))
+          : current.settings.customHeight,
+      cqLevel:
+        typeof backup.settings.cqLevel === 'number'
+          ? Math.max(14, Math.min(28, Math.round(backup.settings.cqLevel)))
+          : current.settings.cqLevel,
+      downscaleFilter: backup.settings.downscaleFilter ?? current.settings.downscaleFilter,
+      hardwareEncoder: backup.settings.hardwareEncoder ?? current.settings.hardwareEncoder,
+      storagePreset: backup.settings.storagePreset ?? current.settings.storagePreset,
+      privateHud: {
+        ...current.settings.privateHud,
+        enabled:
+          typeof backup.settings.hudEnabled === 'boolean'
+            ? backup.settings.hudEnabled
+            : current.settings.privateHud.enabled,
+        corner: backup.settings.hudCorner ?? current.settings.privateHud.corner,
+      },
       hotkeys: {
         ...current.settings.hotkeys,
         ...backup.hotkeys,

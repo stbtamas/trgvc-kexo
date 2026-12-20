@@ -10,12 +10,15 @@ import {
   FolderOpen,
   GitBranch,
   HardDrive,
+  LogIn,
+  LogOut,
   Mic,
   Monitor,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Upload,
+  UserCheck,
   X,
   Zap,
 } from 'lucide-react';
@@ -68,9 +71,15 @@ interface SettingsViewProps {
   formatStatuses: FormatSupportStatus[];
   availableStorageBytes: number | null;
   diskTargetInfo: DiskTargetInfo;
+  initialCategory?: SettingsCategoryId;
   authUserEmail?: string | null;
+  authUserName?: string | null;
+  autoCloudSync?: boolean;
   cloudSyncBusy?: boolean;
   lastCloudSyncLabel?: string | null;
+  onToggleAutoCloudSync?: (enabled: boolean) => void;
+  onSignInGoogle?: () => Promise<void> | void;
+  onSignOutGoogle?: () => Promise<void> | void;
   onSaveCloudBackup?: () => Promise<void> | void;
   onRestoreCloudBackup?: () => Promise<void> | void;
   onExportLocalBackup?: () => void;
@@ -87,9 +96,15 @@ export function SettingsView({
   formatStatuses,
   availableStorageBytes,
   diskTargetInfo,
+  initialCategory,
   authUserEmail,
+  authUserName,
+  autoCloudSync = true,
   cloudSyncBusy,
   lastCloudSyncLabel,
+  onToggleAutoCloudSync,
+  onSignInGoogle,
+  onSignOutGoogle,
   onSaveCloudBackup,
   onRestoreCloudBackup,
   onExportLocalBackup,
@@ -100,8 +115,16 @@ export function SettingsView({
   onUpdateSettings,
   onResetStudio,
 }: SettingsViewProps) {
-  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('storage');
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(
+    initialCategory || 'account-sync'
+  );
   const [capturingKey, setCapturingKey] = useState<keyof StudioSettings['hotkeys'] | null>(null);
+
+  useEffect(() => {
+    if (initialCategory) {
+      setActiveCategory(initialCategory);
+    }
+  }, [initialCategory]);
   const currentRes = getResolutionSpec(
     settings.resolution,
     settings.customWidth,
@@ -285,6 +308,200 @@ export function SettingsView({
                 <span>Reset</span>
               </button>
             </div>
+
+            {activeCategory === 'account-sync' && (
+              <>
+                <section
+                  data-testid="cloud-backup-panel"
+                  className="rounded-2xl kexo-panel p-6 space-y-5 border border-[#38BDF8]/20"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Cloud className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                        <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                          Account &amp; Automatic Cloud Settings Sync
+                        </h2>
+                      </div>
+                      <p className="text-xs text-[#A1A1AA] max-w-xl leading-relaxed">
+                        Sign in to save your recording resolution, custom dimensions, FPS, bitrate, codec, hotkeys, in-game HUD, and audio mix to your account. If you reinstall Kexo Studio or switch PCs, logging back in restores all your settings automatically.
+                      </p>
+                    </div>
+
+                    {authUserEmail ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="px-3 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.08] text-right">
+                          <div className="text-xs font-semibold text-[#FAFAFA] flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                            <span>{authUserName || 'Kexo Account'}</span>
+                          </div>
+                          <div className="font-mono text-[10px] text-[#71717A]">
+                            {authUserEmail}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="settings-signout-btn"
+                          onClick={() => {
+                            void onSignOutGoogle?.();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#D4D4D8] transition-colors whitespace-nowrap"
+                        >
+                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Sign Out</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="settings-signin-google-btn"
+                        onClick={() => {
+                          void onSignInGoogle?.();
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0 self-start"
+                      >
+                        <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Sign in with Google</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Auto-Sync Toggle */}
+                  <div className="p-4 rounded-xl bg-[#0D0D10] border border-white/[0.07] flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#FAFAFA]">
+                        Auto-Sync Settings on Login &amp; Changes
+                      </div>
+                      <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-relaxed">
+                        Automatically restores your saved cloud settings when you sign in on a fresh install, and backs up new changes after a 3-second pause.
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      checked={autoCloudSync}
+                      onChange={(v) => onToggleAutoCloudSync?.(v)}
+                      ariaLabel="Automatically sync settings with your account"
+                    />
+                  </div>
+
+                  {/* Save & Restore Controls */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={!authUserEmail || cloudSyncBusy}
+                      data-testid="cloud-backup-save-btn"
+                      onClick={() => {
+                        void onSaveCloudBackup?.();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] disabled:opacity-40 transition-colors"
+                    >
+                      <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{cloudSyncBusy ? 'Syncing…' : 'Save Settings to Cloud'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!authUserEmail || cloudSyncBusy}
+                      data-testid="cloud-backup-restore-btn"
+                      onClick={() => {
+                        void onRestoreCloudBackup?.();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] disabled:opacity-40 transition-colors"
+                    >
+                      <CloudDownload className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                      <span>Restore Saved Settings</span>
+                    </button>
+                  </div>
+
+                  {lastCloudSyncLabel && (
+                    <p
+                      data-testid="cloud-sync-status-label"
+                      className="font-mono text-[11px] text-[#34D399]"
+                    >
+                      {lastCloudSyncLabel}
+                    </p>
+                  )}
+
+                  {/* Synced Fields Summary */}
+                  <div className="pt-4 border-t border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.06]">
+                      <div className="text-[10px] text-[#71717A]">Video &amp; Custom W×H</div>
+                      <div className="font-mono text-[#E4E4E7] mt-0.5 truncate">
+                        {currentRes.width}×{currentRes.height} · {settings.fps}fps
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.06]">
+                      <div className="text-[10px] text-[#71717A]">Bitrate &amp; Codec</div>
+                      <div className="font-mono text-[#E4E4E7] mt-0.5 truncate">
+                        {(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps · {activeFormatSpec.extension.toUpperCase()}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.06]">
+                      <div className="text-[10px] text-[#71717A]">In-Game Hotkeys</div>
+                      <div className="font-mono text-[#E4E4E7] mt-0.5 truncate">
+                        {settings.hotkeys.startRecord} / {settings.hotkeys.pauseResume} / {settings.hotkeys.stopRecord}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.06]">
+                      <div className="text-[10px] text-[#71717A]">In-Game HUD</div>
+                      <div className="font-mono text-[#E4E4E7] mt-0.5 truncate">
+                        {settings.privateHud.enabled ? settings.privateHud.corner : 'Hidden'}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Portable Offline JSON Backup */}
+                <section className="rounded-2xl kexo-panel p-6 space-y-4">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      Offline File Backup (.JSON)
+                    </h3>
+                    <p className="text-xs text-[#A1A1AA] mt-0.5">
+                      Prefer a local file backup? Export your complete scenes, sources, and settings as a portable file you can import anytime.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="local-backup-export-btn"
+                      onClick={() => onExportLocalBackup?.()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                      <span>Export .JSON Backup</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="local-backup-import-btn"
+                      onClick={() => importFileRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
+                      <span>Import .JSON Backup</span>
+                    </button>
+
+                    <input
+                      ref={importFileRef}
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        file
+                          .text()
+                          .then((txt) => {
+                            onImportLocalBackup?.(txt);
+                          })
+                          .catch(() => {});
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </div>
+                </section>
+              </>
+            )}
 
             {activeCategory === 'storage' && (
               <>
@@ -1361,7 +1578,7 @@ export function SettingsView({
               </>
             )}
 
-            {activeCategory === 'sync-desktop' && (
+            {activeCategory === 'desktop-app' && (
               <>
         {/* 6. Cross-Platform Desktop App (Windows · macOS · Linux + Installable PWA) */}
         <section
@@ -1473,11 +1690,11 @@ export function SettingsView({
                 </h3>
               </div>
               <span className="font-mono text-[11px] text-[#A1A1AA]">
-                .github/workflows/release-kexo-desktop.yml
+                .github/workflows/build-native-apps.yml
               </span>
             </div>
             <p className="text-[11px] text-[#A1A1AA]">
-              Connect your GitHub repository so the built-in Auto-Updater pulls signed Windows NSIS, macOS DMG, and Linux AppImage installers automatically whenever you push a release tag.
+              Connect your GitHub repository so the built-in Auto-Updater pulls Windows NSIS, macOS DMG, and Linux AppImage installers automatically whenever you push a release tag.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
               <div>
@@ -1553,98 +1770,6 @@ export function SettingsView({
               </div>
             </div>
           </div>
-        </section>
-
-        {/* 7. Cloud Studio Backup & Multi-PC Profile Sync */}
-        <section
-          data-testid="cloud-backup-panel"
-          className="rounded-2xl kexo-panel p-6 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Cloud className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
-                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                  Cloud Studio Backup &amp; Multi-PC Profile Sync
-                </h2>
-              </div>
-              <p className="text-xs text-[#A1A1AA] mt-1">
-                Sync your recording encoder, hotkeys, audio levels, stream widgets, and caption preferences across your gaming PC and laptop — or export a portable JSON backup.
-              </p>
-            </div>
-            <span className="font-mono text-[11px] text-[#A1A1AA] px-2.5 py-1 rounded-lg bg-[#0D0D10] border border-white/[0.08] self-start sm:self-auto shrink-0">
-              {authUserEmail ? `Cloud: ${authUserEmail}` : 'Local Mode (Sign in on Friends for Cloud)'}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={!authUserEmail || cloudSyncBusy}
-              data-testid="cloud-backup-save-btn"
-              onClick={() => {
-                void onSaveCloudBackup?.();
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] disabled:opacity-40 transition-colors"
-            >
-              <CloudUpload className="w-3.5 h-3.5" />
-              <span>{cloudSyncBusy ? 'Syncing...' : 'Save Studio to Cloud'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!authUserEmail || cloudSyncBusy}
-              data-testid="cloud-backup-restore-btn"
-              onClick={() => {
-                void onRestoreCloudBackup?.();
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] disabled:opacity-40 transition-colors"
-            >
-              <CloudDownload className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>Restore from Cloud</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="local-backup-export-btn"
-              onClick={() => onExportLocalBackup?.()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-[#34D399]" />
-              <span>Export .JSON</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="local-backup-import-btn"
-              onClick={() => importFileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5 text-[#FBBF24]" />
-              <span>Import .JSON</span>
-            </button>
-
-            <input
-              ref={importFileRef}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                file.text().then((txt) => {
-                  onImportLocalBackup?.(txt);
-                }).catch(() => {});
-                e.currentTarget.value = '';
-              }}
-            />
-          </div>
-
-          {lastCloudSyncLabel && (
-            <p className="font-mono text-[11px] text-[#34D399]">
-              Last synced: {lastCloudSyncLabel}
-            </p>
-          )}
         </section>
               </>
             )}

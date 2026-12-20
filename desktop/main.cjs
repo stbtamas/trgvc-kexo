@@ -423,7 +423,7 @@ function startLocalBundleServer(distDir) {
         return;
       }
       localServerPort = addr.port;
-      resolve({ server, origin: `http://127.0.0.1:${addr.port}/?studio=1` });
+      resolve({ server, origin: `http://localhost:${addr.port}/?studio=1` });
     });
   });
 }
@@ -782,10 +782,49 @@ async function createMainWindow() {
     },
   });
 
-  // Open external links strictly in user's OS browser (only http/https)
+  // Allow Firebase/Google Sign-In popup windows natively; open other external links in OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
+      if (!url || url === 'about:blank') {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            autoHideMenuBar: true,
+            backgroundColor: '#09090B',
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
       const parsed = new URL(url);
+      const isAuthPopup =
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'accounts.google.com' ||
+        parsed.hostname.endsWith('.firebaseapp.com') ||
+        parsed.hostname.endsWith('.web.app') ||
+        parsed.hostname.endsWith('.google.com');
+      if (isAuthPopup) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            autoHideMenuBar: true,
+            backgroundColor: '#09090B',
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
         void shell.openExternal(parsed.toString());
       }

@@ -1,24 +1,29 @@
 import { AppTab } from '../types/studio';
 
+export type TopBarMenuId = 'record' | 'broadcast' | 'settings';
+
 export type StudioStageMenuId = 'capture' | 'broadcast' | 'view';
 
+export type PresetsSubTabId = 'presets' | 'optimizer' | 'macros';
+
 export type SettingsCategoryId =
-  | 'storage'
+  | 'account-sync'
   | 'video'
   | 'audio'
   | 'hud-hotkeys'
-  | 'sync-desktop';
+  | 'storage'
+  | 'desktop-app';
 
 export interface PrimaryNavItem {
   id: AppTab;
   label: string;
 }
 
-export interface SecondaryMenuItem {
-  id: AppTab;
+export interface SubMenuItem {
+  id: string;
   label: string;
   description: string;
-  group: 'production' | 'system';
+  group: string;
 }
 
 export interface SettingsCategoryItem {
@@ -28,64 +33,24 @@ export interface SettingsCategoryItem {
   description: string;
 }
 
-/**
- * Primary top-level tabs kept strictly to 3 core creator workflows so the
- * top bar stays calm, single-line, and uncluttered.
- */
-export const PRIMARY_NAV_TABS: readonly PrimaryNavItem[] = [
-  { id: 'studio', label: 'Studio' },
-  { id: 'live', label: 'Go Live' },
-  { id: 'recordings', label: 'Recordings' },
-];
-
-/**
- * Secondary workspaces grouped cleanly under the top bar "More" menu.
- */
-export const SECONDARY_WORKSPACE_ITEMS: readonly SecondaryMenuItem[] = [
-  {
-    id: 'presets',
-    label: 'Presets & Hardware',
-    description: '2K/4K/8K profiles & auto optimizer',
-    group: 'production',
-  },
-  {
-    id: 'plugins',
-    label: 'Plugins & OBS Bridge',
-    description: 'OBS WebSocket v5 & extensions',
-    group: 'production',
-  },
-  {
-    id: 'friends',
-    label: 'Squad & Friends',
-    description: 'Presence, invites & shared clips',
-    group: 'production',
-  },
-  {
-    id: 'settings',
-    label: 'Settings & Cloud Sync',
-    description: 'Encoder, hotkeys, storage & backup',
-    group: 'system',
-  },
-];
-
 export const SETTINGS_CATEGORIES: readonly SettingsCategoryItem[] = [
   {
-    id: 'storage',
-    label: 'Storage & Marathon',
-    shortLabel: 'Storage',
-    description: '100GB+ direct-to-disk folder, segments & safety',
+    id: 'account-sync',
+    label: 'Account & Cloud Sync',
+    shortLabel: 'Account',
+    description: 'Sign in, auto-sync settings across installs & JSON backup',
   },
   {
     id: 'video',
-    label: 'Video & Capture',
+    label: 'Video & Encoder',
     shortLabel: 'Video',
-    description: 'Resolution, FPS, bitrate, codecs & auto-record',
+    description: 'Resolution up to 8K, FPS, bitrate, codecs & auto-record',
   },
   {
     id: 'audio',
     label: 'Audio & Canvas',
     shortLabel: 'Audio',
-    description: 'Sample rate, ducking, spike highlights & framing',
+    description: 'Sample rate, voice ducking, spike highlights & framing',
   },
   {
     id: 'hud-hotkeys',
@@ -94,33 +59,38 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryItem[] = [
     description: 'Private in-game overlay & global shortcuts',
   },
   {
-    id: 'sync-desktop',
-    label: 'Sync & Desktop',
-    shortLabel: 'Sync & App',
-    description: 'Cloud backup, JSON export, native builds & reset',
+    id: 'storage',
+    label: 'Storage & Marathon',
+    shortLabel: 'Storage',
+    description: '100GB+ direct-to-disk folder, segments & crash safety',
+  },
+  {
+    id: 'desktop-app',
+    label: 'Desktop App & Builds',
+    shortLabel: 'Desktop',
+    description: 'Native Windows, macOS & Linux installers & releases',
   },
 ];
 
-export function isSecondaryWorkspaceTab(tab: AppTab): boolean {
-  return SECONDARY_WORKSPACE_ITEMS.some((item) => item.id === tab);
-}
-
 /**
- * Returns the concise display label for the "More" dropdown trigger in TopBar.
- * When a secondary workspace is active, displays its short name so orientation is obvious.
+ * Resolves which top-level menu group owns the currently active tab
+ * so the active underline indicator always aligns with the right menu.
  */
-export function resolveMoreMenuTriggerLabel(activeTab: AppTab): string {
+export function resolveActiveTopBarMenu(activeTab: AppTab): 'studio' | TopBarMenuId {
   switch (activeTab) {
+    case 'studio':
+      return 'studio';
     case 'presets':
-      return 'Presets';
-    case 'plugins':
-      return 'Plugins';
+    case 'recordings':
+      return 'record';
+    case 'live':
     case 'friends':
-      return 'Friends';
+    case 'plugins':
+      return 'broadcast';
     case 'settings':
-      return 'Settings';
+      return 'settings';
     default:
-      return 'More';
+      return 'studio';
   }
 }
 

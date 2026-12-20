@@ -7,6 +7,10 @@ on:
       - master
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -24,15 +28,15 @@ jobs:
         include:
           - os: windows-latest
             os_label: Windows x64 (Setup + Portable .exe)
-            build_cmd: npm --prefix desktop run build:win
+            package_cmd: npm --prefix desktop run package:win
             artifact_glob: desktop/release/*.exe
           - os: macos-latest
             os_label: macOS Universal (.dmg)
-            build_cmd: npm --prefix desktop run build:mac
+            package_cmd: npm --prefix desktop run package:mac
             artifact_glob: desktop/release/*.dmg
           - os: ubuntu-latest
             os_label: Linux x64 (.AppImage + .deb)
-            build_cmd: npm --prefix desktop run build:linux
+            package_cmd: npm --prefix desktop run package:linux
             artifact_glob: |
               desktop/release/*.AppImage
               desktop/release/*.deb
@@ -46,16 +50,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install web dependencies & build Kexo Studio
-        run: |
-          npm install
-          npm run build
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build Kexo Studio web bundle
+        run: npm run build
 
       - name: Install desktop shell dependencies
-        run: npm --prefix desktop install
+        run: npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
 
       - name: Package native installer (${{ matrix.os_label }})
-        run: ${{ matrix.build_cmd }}
+        run: ${{ matrix.package_cmd }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

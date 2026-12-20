@@ -201,7 +201,9 @@ service cloud.firestore {
         && s.keys().hasOnly([
           'resolution', 'fps', 'format', 'rateControl', 'studioLayout',
           'dualCanvasVerticalEnabled', 'autoHighlightOnAudioSpike',
-          'audioDuckingEnabled', 'audioDuckingAmountDb', 'hotkeysEnabled', 'activeGameName'
+          'audioDuckingEnabled', 'audioDuckingAmountDb', 'hotkeysEnabled', 'activeGameName',
+          'videoBitrateKbps', 'customWidth', 'customHeight', 'cqLevel',
+          'downscaleFilter', 'hardwareEncoder', 'storagePreset', 'hudEnabled', 'hudCorner'
         ])
         && s.resolution is string && s.resolution.size() >= 1 && s.resolution.size() <= 32
         && s.fps is int && s.fps >= 15 && s.fps <= 240
@@ -213,7 +215,16 @@ service cloud.firestore {
         && s.audioDuckingEnabled is bool
         && s.audioDuckingAmountDb is int && s.audioDuckingAmountDb >= -24 && s.audioDuckingAmountDb <= 0
         && s.hotkeysEnabled is bool
-        && s.activeGameName is string && s.activeGameName.size() <= 60;
+        && s.activeGameName is string && s.activeGameName.size() <= 60
+        && (!('videoBitrateKbps' in s) || (s.videoBitrateKbps is int && s.videoBitrateKbps >= 1000 && s.videoBitrateKbps <= 250000))
+        && (!('customWidth' in s) || (s.customWidth is int && s.customWidth >= 320 && s.customWidth <= 7680))
+        && (!('customHeight' in s) || (s.customHeight is int && s.customHeight >= 320 && s.customHeight <= 7680))
+        && (!('cqLevel' in s) || (s.cqLevel is int && s.cqLevel >= 14 && s.cqLevel <= 28))
+        && (!('downscaleFilter' in s) || s.downscaleFilter in ['lanczos', 'bicubic', 'bilinear'])
+        && (!('hardwareEncoder' in s) || s.hardwareEncoder in ['auto', 'nvenc', 'amf', 'videotoolbox', 'vaapi', 'quicksync'])
+        && (!('storagePreset' in s) || s.storagePreset in ['ultra-efficiency', 'balanced', 'archive-quality'])
+        && (!('hudEnabled' in s) || s.hudEnabled is bool)
+        && (!('hudCorner' in s) || s.hudCorner in ['top-left', 'top-right', 'bottom-left', 'bottom-right']);
     }
 
     function isValidBackupHotkeys(h) {
