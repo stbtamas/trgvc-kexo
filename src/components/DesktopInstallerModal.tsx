@@ -308,42 +308,160 @@ export function DesktopInstallerModal({
 
         {/* Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
-          {/* Instant Ready-to-Download Installer Card */}
-          <div className="rounded-xl bg-[#0D0D10] border border-white/[0.09] overflow-hidden">
-            <div className="px-4 py-3 bg-[#121217] border-b border-white/[0.06] flex items-center justify-between gap-3">
+          {/* PRIMARY: Standalone Offline Native Electron App */}
+          <div
+            data-testid="native-electron-panel"
+            className="rounded-xl bg-[#0D0D10] border border-[#E11D48]/35 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[#141116] border-b border-white/[0.06] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <KexoLogoMark className="w-5 h-5 shrink-0" />
                 <div className="min-w-0">
                   <p className="font-mono text-xs font-bold text-[#FAFAFA] truncate">
                     {osTab === 'windows'
-                      ? KEXO_DIRECT_SETUP_FILENAME
+                      ? 'Kexo-Studio-Setup-2.7.0.exe (Standalone Native Electron App)'
                       : osTab === 'macos'
-                        ? `KexoSetup-v${KEXO_APP_VERSION}-macOS.command`
-                        : `KexoSetup-v${KEXO_APP_VERSION}-Linux.sh`}
+                        ? 'Kexo-Studio-2.7.0-macOS-universal.dmg (Standalone Native App)'
+                        : 'Kexo-Studio-2.7.0-Linux-x64.AppImage + .deb (Standalone Native App)'}
+                  </p>
+                  <p className="text-[11px] text-[#A1A1AA] truncate">
+                    100% offline desktop binary — zero browser dependency, real OS hotkeys, capture-excluded HUD, direct disk writer &amp; Wi-Fi Phone QR server
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-[10px] font-semibold text-[#34D399] px-2 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/25 shrink-0">
+                100% Native
+              </span>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-[#D4D4D8]">
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06]">
+                  <span className="font-semibold text-[#FAFAFA] block">In-Game Global Hotkeys</span>
+                  <span className="text-[#A1A1AA]">All custom hotkeys (Start/Stop/Pause/HUD/Mute) registered directly at OS level</span>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06]">
+                  <span className="font-semibold text-[#FAFAFA] block">Capture-Excluded In-Game HUD</span>
+                  <span className="text-[#A1A1AA]">Always-on-top screen-saver overlay hidden from recordings via WDA_EXCLUDEFROMCAPTURE</span>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06]">
+                  <span className="font-semibold text-[#FAFAFA] block">Native Direct-to-Disk Capture</span>
+                  <span className="text-[#A1A1AA]">Streams 1080p / 2K / 4K / 8K / Custom directly to local disk via Node.js fs</span>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06]">
+                  <span className="font-semibold text-[#FAFAFA] block">Offline Wi-Fi Phone QR Deck</span>
+                  <span className="text-[#A1A1AA]">Embedded LAN server (0.0.0.0) lets any phone scan &amp; control Studio with zero login</span>
+                </div>
+              </div>
+
+              <div className="px-3 py-2.5 rounded-lg bg-[#09090B] border border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[#71717A]">
+                  <span>BUILD STANDALONE NATIVE BINARY ({osTab.toUpperCase()})</span>
+                  <span className="font-mono text-[#D4D4D8]">{nativeOutputName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <code className="font-mono text-[11px] text-[#34D399] truncate">
+                    {nativeBuildCmd}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyText(nativeBuildCmd, 'cmd', 'native build command');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#16161B] hover:bg-[#222229] text-[10px] font-medium text-[#D4D4D8] shrink-0"
+                  >
+                    {copiedKey === 'cmd' ? (
+                      <Check className="w-3 h-3 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>{copiedKey === 'cmd' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {osTab === 'windows' && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="download-native-win-builder-btn"
+                    onClick={() => {
+                      const ps1 = [
+                        '# Kexo Studio v2.7.0 — Standalone Native Windows App Builder (NSIS + Portable .exe)',
+                        '$ErrorActionPreference = "Stop"',
+                        'Write-Host "Building Kexo Studio Standalone Native Windows App..." -ForegroundColor Cyan',
+                        'if (-not (Get-Command node -ErrorAction SilentlyContinue)) {',
+                        '  Write-Error "Node.js 20+ is required. Install from https://nodejs.org and re-run."',
+                        '}',
+                        'npm install',
+                        'npm --prefix desktop install',
+                        'npm --prefix desktop run build:win',
+                        'Write-Host "Done! Open desktop\\release\\ to run Kexo-Studio-Setup-2.7.0.exe or portable .exe." -ForegroundColor Green',
+                        'Start-Process explorer.exe "$PSScriptRoot\\desktop\\release"',
+                      ].join('\r\n');
+                      triggerFileDownload({
+                        filename: 'Build-Kexo-Native-Windows.ps1',
+                        mimeType: 'text/plain;charset=utf-8',
+                        content: ps1,
+                        sizeBytes: ps1.length,
+                      });
+                      setDownloadedInfo({
+                        filename: 'Build-Kexo-Native-Windows.ps1',
+                        sizeLabel: formatBytesCompact(ps1.length),
+                      });
+                      onNotice?.(
+                        'Downloaded Build-Kexo-Native-Windows.ps1 — place in repo root and right-click → Run with PowerShell to compile the standalone offline .exe.'
+                      );
+                    }}
+                    className="flex-1 min-w-[240px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E11D48] hover:bg-[#F43F5E] text-xs font-bold text-white transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download 1-Click Native Windows Builder (.ps1)</span>
+                  </button>
+                  <span className="text-[11px] text-[#71717A]">
+                    Or push a Git tag <code className="font-mono text-[#D4D4D8]">v2.7.0</code> to auto-build via GitHub Actions.
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* SECONDARY: Quick Web App Launcher + Companion */}
+          <div className="rounded-xl bg-[#0D0D10] border border-white/[0.08] overflow-hidden">
+            <div className="px-4 py-3 bg-[#121217] border-b border-white/[0.06] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Monitor className="w-4 h-4 text-[#A1A1AA] shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-mono text-xs font-semibold text-[#FAFAFA] truncate">
+                    {osTab === 'windows'
+                      ? `Quick Web Launcher + Win32 Companion (${KEXO_DIRECT_SETUP_FILENAME})`
+                      : osTab === 'macos'
+                        ? `Quick macOS App Shortcut (KexoSetup-v${KEXO_APP_VERSION}-macOS.command)`
+                        : `Quick Linux App Shortcut (KexoSetup-v${KEXO_APP_VERSION}-Linux.sh)`}
                   </p>
                   <p className="text-[11px] text-[#71717A] truncate">
                     {osTab === 'windows'
-                      ? 'Windows 10 / 11 (x64 PE32+) · Embedded Icon & asInvoker Manifest (No UAC)'
+                      ? 'Lightweight launcher using Edge/Chrome --app window + PowerShell Win32 HUD & Hotkey Companion (requires this URL)'
                       : osTab === 'macos'
-                        ? 'macOS 12+ (Apple Silicon M1–M4 & Intel) · Creates ~/Applications/Kexo.app'
-                        : 'Ubuntu, Fedora, Arch & SteamOS · Installs native .desktop application entry'}
+                        ? 'Creates ~/Applications/Kexo.app launcher pointed at this Studio URL'
+                        : 'Creates ~/.local/share/applications/kexo.desktop launcher pointed at this Studio URL'}
                   </p>
                 </div>
               </div>
               <span
                 data-testid="setup-exe-size-badge"
-                className="font-mono text-[11px] font-semibold text-[#34D399] shrink-0"
+                className="font-mono text-[11px] font-semibold text-[#A1A1AA] shrink-0"
               >
                 {osTab === 'windows' && setupInfo
                   ? formatBytesCompact(setupInfo.sizeBytes)
-                  : '1 File · Ready'}
+                  : 'Web Launcher'}
               </span>
             </div>
 
-            <div className="p-4 space-y-4">
+            <div className="p-4 space-y-3.5">
               {/* Install Path & Direct URL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="px-3 py-2.5 rounded-lg bg-[#09090B] border border-white/[0.06] min-w-0">
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06] min-w-0">
                   <span className="block text-[10px] uppercase tracking-wider text-[#71717A]">
                     Install Path
                   </span>
@@ -355,7 +473,7 @@ export function DesktopInstallerModal({
                         : '~/.local/share/applications'}
                   </span>
                 </div>
-                <div className="px-3 py-2.5 rounded-lg bg-[#09090B] border border-white/[0.06] min-w-0 flex items-center justify-between gap-2">
+                <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06] min-w-0 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="block text-[10px] uppercase tracking-wider text-[#71717A]">
                       Direct Download URL
@@ -390,7 +508,7 @@ export function DesktopInstallerModal({
 
               {/* Windows-specific setup.exe options */}
               {osTab === 'windows' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-[#D4D4D8]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#D4D4D8]">
                   <label className="flex items-center gap-2 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -430,8 +548,8 @@ export function DesktopInstallerModal({
                 </div>
               )}
 
-              {/* Primary CTA */}
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              {/* Secondary CTA */}
+              <div className="flex flex-wrap items-center gap-2.5">
                 {osTab === 'windows' && (
                   <>
                     <button
@@ -441,7 +559,7 @@ export function DesktopInstallerModal({
                       }}
                       disabled={isDownloadingExe}
                       data-testid="download-win-setup-btn"
-                      className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FAFAFA] hover:bg-white disabled:opacity-60 text-xs font-bold text-[#09090B] shadow-sm transition-colors"
+                      className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white disabled:opacity-60 text-xs font-bold text-[#09090B] shadow-sm transition-colors"
                     >
                       {isDownloadingExe ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -449,13 +567,15 @@ export function DesktopInstallerModal({
                         <Download className="w-4 h-4" />
                       )}
                       <span>
-                        {isDownloadingExe ? 'Preparing setup.exe...' : 'Download setup.exe (1 File)'}
+                        {isDownloadingExe
+                          ? 'Preparing setup.exe...'
+                          : 'Download Web Launcher + Companion (setup.exe)'}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={handleDownloadCmdFallback}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors"
                     >
                       <FileCode2 className="w-3.5 h-3.5 text-[#A1A1AA]" />
                       <span>.cmd</span>
@@ -468,10 +588,10 @@ export function DesktopInstallerModal({
                     type="button"
                     onClick={() => handleDownloadUnix('macos')}
                     data-testid="download-macos-btn"
-                    className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-bold text-[#09090B] shadow-sm transition-colors"
+                    className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-bold text-[#09090B] shadow-sm transition-colors"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Download macOS Installer (.command)</span>
+                    <span>Download macOS Launcher (.command)</span>
                   </button>
                 )}
 
@@ -480,10 +600,10 @@ export function DesktopInstallerModal({
                     type="button"
                     onClick={() => handleDownloadUnix('linux')}
                     data-testid="download-linux-btn"
-                    className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-bold text-[#09090B] shadow-sm transition-colors"
+                    className="flex-1 min-w-[220px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-bold text-[#09090B] shadow-sm transition-colors"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Download Linux Installer (.sh)</span>
+                    <span>Download Linux Launcher (.sh)</span>
                   </button>
                 )}
 
@@ -493,15 +613,15 @@ export function DesktopInstallerModal({
                     onClick={() => {
                       void install();
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors"
                   >
                     <Smartphone className="w-3.5 h-3.5" />
-                    <span>Browser App</span>
+                    <span>Install PWA</span>
                   </button>
                 )}
 
                 {isInstalled && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#10B981]/15 border border-[#10B981]/30 text-xs font-medium text-[#34D399]">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#10B981]/15 border border-[#10B981]/30 text-xs font-medium text-[#34D399]">
                     <Check className="w-3.5 h-3.5" />
                     <span>Installed</span>
                   </span>
@@ -549,52 +669,6 @@ export function DesktopInstallerModal({
                   </span>
                 </div>
               )}
-            </div>
-          </div>
-
-          {/* Standalone Offline Native Electron Desktop Shell Section */}
-          <div
-            data-testid="native-electron-panel"
-            className="rounded-xl bg-[#111114] border border-white/[0.08] p-4 space-y-3"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-bold text-[#FAFAFA]">
-                  Standalone Offline Native App (Windows, macOS &amp; Linux)
-                </h3>
-                <p className="text-[11px] text-[#A1A1AA] mt-0.5">
-                  Includes a dedicated native Electron shell (<span className="font-mono text-[#D4D4D8]">desktop/</span>) with offline bundled UI, OS global hotkeys (F9/F10/F8/F7), capture-excluded In-Game HUD, System Tray, and automated 3-OS GitHub Releases (<span className="font-mono text-[#D4D4D8]">build-native-apps.yml</span>).
-                </p>
-              </div>
-              <span className="font-mono text-[10px] text-[#34D399] px-1.5 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/20 shrink-0">
-                100% Offline
-              </span>
-            </div>
-
-            <div className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.06] space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[10px] text-[#71717A]">
-                <span>OUTPUT BINARY</span>
-                <span className="font-mono text-[#D4D4D8]">{nativeOutputName}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <code className="font-mono text-[11px] text-[#34D399] truncate">
-                  {nativeBuildCmd}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleCopyText(nativeBuildCmd, 'cmd', 'native build command');
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#16161B] hover:bg-[#222229] text-[10px] font-medium text-[#D4D4D8] shrink-0"
-                >
-                  {copiedKey === 'cmd' ? (
-                    <Check className="w-3 h-3 text-[#34D399]" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  <span>{copiedKey === 'cmd' ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>

@@ -5,10 +5,10 @@
     <strong>TRGVC Broadcast Suite · Native 8K Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.6.0-E11D48?style=flat-square" alt="Version v2.6.0" />
-    <img src="https://img.shields.io/badge/Windows-setup.exe_(1--File)-10B981?style=flat-square" alt="Windows 1-File setup.exe" />
+    <img src="https://img.shields.io/badge/Version-v2.7.0-E11D48?style=flat-square" alt="Version v2.7.0" />
+    <img src="https://img.shields.io/badge/Resolution-True_720p_to_8K_+_Custom-10B981?style=flat-square" alt="True 720p to 8K + Custom Resolution" />
     <img src="https://img.shields.io/badge/Native_Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
-    <img src="https://img.shields.io/badge/OBS_Compat-JSON_Scene_Import-A78BFA?style=flat-square" alt="OBS JSON Scene Import" />
+    <img src="https://img.shields.io/badge/Phone_Deck-Zero--Login_Wi--Fi_QR_Relay-A78BFA?style=flat-square" alt="Zero-Login Wi-Fi Phone QR Remote Deck" />
   </p>
 </div>
 

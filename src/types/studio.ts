@@ -10,11 +10,15 @@ export type HardwareEncoderTarget =
   | 'vaapi'
   | 'quicksync';
 
+export type PresetQualityTier = 'performance' | 'balanced' | 'best-quality' | 'custom';
+
 export interface RecordingPreset {
   id: string;
   name: string;
   tagline: string;
   category: '2k' | 'gameplay' | 'vertical' | 'streaming' | 'archive' | 'custom';
+  qualityTier?: PresetQualityTier;
+  resolutionId?: ResolutionId;
   isCustom?: boolean;
   settings: Partial<StudioSettings>;
 }
@@ -60,7 +64,8 @@ export type ResolutionId =
   | '1080x1920'
   | '1440x2560'
   | '2160x3840'
-  | '4320x7680';
+  | '4320x7680'
+  | 'custom';
 
 export type RecordingFormatId =
   | 'av1-webm'
@@ -391,7 +396,9 @@ export interface RecordingItem {
 export interface StudioSettings {
   activePresetId: string;
   resolution: ResolutionId;
-  fps: 30 | 60 | 120;
+  customWidth?: number;
+  customHeight?: number;
+  fps: number;
   videoBitrateKbps: number;
   format: RecordingFormatId;
   storagePreset: StoragePresetId;

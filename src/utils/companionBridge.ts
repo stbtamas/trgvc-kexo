@@ -8,7 +8,10 @@ export type CompanionHotkeyAction =
   | 'stop_record'
   | 'toggle_hud'
   | 'privacy_shield'
-  | 'save_replay';
+  | 'save_replay'
+  | 'screenshot'
+  | 'toggle_mute_mic'
+  | 'transition';
 
 export interface CompanionEvent {
   id: number;
@@ -197,6 +200,46 @@ export function computePreviewBackingSize(
     return isVertical ? { width: 540, height: 960 } : { width: 960, height: 540 };
   }
   return isVertical ? { width: 720, height: 1280 } : { width: 1280, height: 720 };
+}
+
+export interface ProgramBackingSizeOptions {
+  targetWidth: number;
+  targetHeight: number;
+  isRecording: boolean;
+  isLive: boolean;
+  replayBufferActive?: boolean;
+  lowOverheadPreview?: boolean;
+}
+
+/**
+ * Computes the true Program canvas backing pixel buffer dimensions.
+ * Recording, live streaming, and replay buffering ALWAYS render at the exact user-configured
+ * target resolution (1080p, 1440p 2K, 4K, 8K, vertical, or custom) — never clamped to 720p.
+ * Only idle Eco Preview mode optionally downscales the preview canvas to conserve GPU fill-rate.
+ */
+export function computeProgramBackingSize(
+  opts: ProgramBackingSizeOptions
+): { width: number; height: number } {
+  const safeW = Math.min(7680, Math.max(320, Math.round(opts.targetWidth || 1920)));
+  const safeH = Math.min(7680, Math.max(320, Math.round(opts.targetHeight || 1080)));
+  const evenW = safeW % 2 === 0 ? safeW : safeW - 1;
+  const evenH = safeH % 2 === 0 ? safeH : safeH - 1;
+
+  const mustRenderFullRes = Boolean(opts.isRecording || opts.isLive || opts.replayBufferActive);
+  if (mustRenderFullRes || !opts.lowOverheadPreview) {
+    return { width: evenW, height: evenH };
+  }
+
+  // Idle Eco Preview mode: scale proportionally down to ~720p long-edge while preserving aspect ratio
+  const maxIdleLongEdge = 1280;
+  const longEdge = Math.max(evenW, evenH);
+  if (longEdge <= maxIdleLongEdge) {
+    return { width: evenW, height: evenH };
+  }
+  const scale = maxIdleLongEdge / longEdge;
+  const scaledW = Math.max(320, Math.round((evenW * scale) / 2) * 2);
+  const scaledH = Math.max(320, Math.round((evenH * scale) / 2) * 2);
+  return { width: scaledW, height: scaledH };
 }
 
 export const STUDIO_AUDIO_SAMPLE_RATE = 48000;

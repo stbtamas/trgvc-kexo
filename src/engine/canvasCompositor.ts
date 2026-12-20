@@ -1142,6 +1142,10 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
   const cw = ctx.canvas.width;
   const ch = ctx.canvas.height;
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) {
+    ctx.imageSmoothingQuality = 'high';
+  }
   if (ch > cw) {
     // Vertical 9:16 output: scale proportionally by height and center horizontally (no stretching)
     const scale = ch / BASE_HEIGHT;

@@ -17,9 +17,9 @@ import {
 } from '../utils/diskRecording';
 import {
   buildRecordingFilename,
-  computeEffectiveBitrateKbps,
   getFormatSpec,
   RECORDING_FORMATS,
+  resolveOutputResolution,
 } from '../utils/gameDetection';
 import { formatRecoveredOpfsName, RecoverableOpfsRecording } from '../utils/marathonSafety';
 import { dbToGain } from '../utils/studioLogic';
@@ -131,6 +131,9 @@ export class StudioMediaEngine {
   // Direct-to-Disk 100GB+ streaming target handles
   private selectedDirHandle: FsDirectoryHandle | null = null;
   private selectedFileHandle: FsFileHandle | null = null;
+  private nativeDiskDirPath: string | null = null;
+  private nativeDiskStreamId: string | null = null;
+  private nativeDiskFilePath: string | null = null;
 
   // Active recording state
   private recorder: MediaRecorder | null = null;
@@ -192,8 +195,12 @@ export class StudioMediaEngine {
 
   public getDiskTargetInfo(): DiskTargetInfo {
     const win = typeof window !== 'undefined' ? (window as WindowWithFsAccess) : null;
+    const hasNativeFs = Boolean(typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop);
     const supportsDirectDiskPicker = Boolean(
-      win && (typeof win.showDirectoryPicker === 'function' || typeof win.showSaveFilePicker === 'function')
+      hasNativeFs ||
+        (win &&
+          (typeof win.showDirectoryPicker === 'function' ||
+            typeof win.showSaveFilePicker === 'function'))
     );
     const supportsOpfs = Boolean(
       typeof navigator !== 'undefined' &&
@@ -201,6 +208,14 @@ export class StudioMediaEngine {
         typeof navigator.storage.getDirectory === 'function'
     );
 
+    if (this.nativeDiskDirPath) {
+      return {
+        mode: 'direct-disk',
+        label: `Native Folder: ${this.nativeDiskDirPath}`,
+        supportsDirectDiskPicker,
+        supportsOpfs,
+      };
+    }
     if (this.selectedDirHandle) {
       return {
         mode: 'direct-disk',
@@ -213,6 +228,14 @@ export class StudioMediaEngine {
       return {
         mode: 'direct-disk',
         label: `File: ${this.selectedFileHandle.name}`,
+        supportsDirectDiskPicker,
+        supportsOpfs,
+      };
+    }
+    if (hasNativeFs) {
+      return {
+        mode: 'direct-disk',
+        label: 'Native Disk (Videos/Kexo Recordings)',
         supportsDirectDiskPicker,
         supportsOpfs,
       };
@@ -234,18 +257,29 @@ export class StudioMediaEngine {
   }
 
   public async pickRecordingDirectory(): Promise<{ ok: boolean; name?: string; error?: string }> {
+    if (typeof window !== 'undefined' && window.kexoDesktop?.pickRecordingFolder) {
+      const picked = await window.kexoDesktop.pickRecordingFolder();
+      if (picked?.ok && picked.path) {
+        this.nativeDiskDirPath = picked.path;
+        this.selectedDirHandle = null;
+        this.selectedFileHandle = null;
+        return { ok: true, name: picked.path };
+      }
+      return { ok: false, error: 'Folder selection cancelled.' };
+    }
     const win = typeof window !== 'undefined' ? (window as WindowWithFsAccess) : null;
     if (!win || typeof win.showDirectoryPicker !== 'function') {
       return {
         ok: false,
         error:
-          'Direct Folder Picker requires Chrome, Edge, or Brave on desktop (OPFS Zero-RAM disk streaming is still active automatically).',
+          'Direct Folder Picker requires Chrome, Edge, Brave, or the Native Kexo Desktop App (OPFS Zero-RAM disk streaming is still active automatically).',
       };
     }
     try {
       const handle = await win.showDirectoryPicker({ mode: 'readwrite', id: 'kexo-recordings' });
       this.selectedDirHandle = handle;
       this.selectedFileHandle = null;
+      this.nativeDiskDirPath = null;
       return { ok: true, name: handle.name };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Folder selection cancelled.';
@@ -288,6 +322,7 @@ export class StudioMediaEngine {
   public clearDiskTarget() {
     this.selectedDirHandle = null;
     this.selectedFileHandle = null;
+    this.nativeDiskDirPath = null;
   }
 
   private ensureAudioContext(): AudioContext | null {
@@ -617,18 +652,22 @@ export class StudioMediaEngine {
 
   public async startDisplayCapture(
     desktopChannel?: AudioChannel,
-    onEnded?: () => void
+    onEnded?: () => void,
+    targetCapture?: { width?: number; height?: number; fps?: number }
   ): Promise<{ ok: boolean; label?: string; error?: string }> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
       return { ok: false, error: 'Screen capture is not supported in this browser environment.' };
     }
     try {
       this.stopDisplayCapture();
+      const targetW = Math.min(7680, Math.max(1280, Math.round(targetCapture?.width || 3840)));
+      const targetH = Math.min(4320, Math.max(720, Math.round(targetCapture?.height || 2160)));
+      const targetFps = Math.min(120, Math.max(30, Math.round(targetCapture?.fps || 60)));
       const displayOpts = {
         video: {
-          frameRate: { ideal: 60, max: 60 },
-          width: { ideal: 2560, max: 3840 },
-          height: { ideal: 1440, max: 2160 },
+          frameRate: { ideal: targetFps, max: Math.max(60, targetFps) },
+          width: { ideal: targetW, max: Math.max(3840, targetW) },
+          height: { ideal: targetH, max: Math.max(2160, targetH) },
         },
         audio: buildStudioAudioConstraints('desktop'),
         surfaceSwitching: 'exclude',
@@ -887,7 +926,7 @@ export class StudioMediaEngine {
   }
 
   private buildCompositeStream(canvas: HTMLCanvasElement, fps: number): MediaStream {
-    const captureFps = Math.min(60, Math.max(24, fps));
+    const captureFps = Math.min(120, Math.max(24, Math.round(fps || 60)));
     const videoStream = canvas.captureStream(captureFps);
     const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
     if (this.mixDest && this.mixDest.stream.getAudioTracks().length > 0) {
@@ -931,6 +970,46 @@ export class StudioMediaEngine {
     this.activeFileHandle = null;
     this.activeWritable = null;
     this.opfsFileName = null;
+    this.nativeDiskStreamId = null;
+    this.nativeDiskFilePath = null;
+
+    // Tier 0: Native Electron Desktop App direct Node.js fs.WriteStream (0 MB RAM, no browser prompt!)
+    const nativeApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (nativeApi?.isNativeDesktop && nativeApi.openDiskStream && nativeApi.writeDiskChunk && nativeApi.closeDiskStream) {
+      try {
+        const partName = buildSegmentFilename(baseFilename, this.segmentIndex);
+        const opened = await nativeApi.openDiskStream({
+          filename: partName,
+          directoryPath: this.nativeDiskDirPath || undefined,
+        });
+        if (opened?.ok && opened.streamId) {
+          this.nativeDiskStreamId = opened.streamId;
+          this.nativeDiskFilePath = opened.filePath || partName;
+          const streamId = opened.streamId;
+          this.activeWritable = {
+            write: async (data: Blob | BufferSource | string) => {
+              const bytes =
+                data instanceof Blob
+                  ? new Uint8Array(await data.arrayBuffer())
+                  : data instanceof ArrayBuffer
+                    ? new Uint8Array(data)
+                    : ArrayBuffer.isView(data)
+                      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                      : new TextEncoder().encode(String(data));
+              await nativeApi.writeDiskChunk!(streamId, bytes);
+            },
+            close: async () => {
+              await nativeApi.closeDiskStream!(streamId);
+            },
+          };
+          this.activeStorageMode = 'direct-disk';
+          this.activeDestinationName = opened.filePath || partName;
+          return;
+        }
+      } catch {
+        // Fall through cleanly if native stream fails
+      }
+    }
 
     // Tier 1a: User-selected local disk folder (supports unlimited >100 GB + multi-segment parts)
     if (this.selectedDirHandle) {
@@ -1036,6 +1115,13 @@ export class StudioMediaEngine {
     }
     try {
       const fmt = getFormatSpec(settings.format);
+      const outRes = resolveOutputResolution(settings);
+      // Guarantee canvas backing resolution matches the exact selected recording resolution BEFORE captureStream()
+      if (canvas.width !== outRes.width || canvas.height !== outRes.height) {
+        canvas.width = outRes.width;
+        canvas.height = outRes.height;
+      }
+
       const named = buildRecordingFilename(
         settings.activeGameName.trim() || 'Gameplay',
         new Date(),
@@ -1063,20 +1149,16 @@ export class StudioMediaEngine {
 
       await this.openDiskWritableForSession(named.filename);
 
-      const effBitrateKbps = computeEffectiveBitrateKbps(
-        settings.videoBitrateKbps,
-        settings.format,
-        settings.storagePreset
-      );
+      const targetBitrateKbps = Math.min(120000, Math.max(2000, Math.round(settings.videoBitrateKbps || outRes.recommendedBitrateKbps)));
       const capacity = calculateMarathonCapacity({
-        baseBitrateKbps: settings.videoBitrateKbps,
+        baseBitrateKbps: targetBitrateKbps,
         formatId: settings.format,
         preset: settings.storagePreset,
         audioBitrateKbps: STUDIO_AUDIO_BITRATE_BPS / 1000,
       });
 
       const options: MediaRecorderOptions = {
-        videoBitsPerSecond: Math.min(effBitrateKbps, 80000) * 1000,
+        videoBitsPerSecond: targetBitrateKbps * 1000,
         audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
       };
       if (mimeType) {

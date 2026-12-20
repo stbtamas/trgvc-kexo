@@ -1,8 +1,16 @@
 import {
   AutomationMacro,
+  DownscaleFilter,
+  HardwareEncoderTarget,
+  PresetQualityTier,
+  RateControlMode,
+  RecordingFormatId,
   RecordingPreset,
+  ResolutionId,
+  StoragePresetId,
   StudioSettings,
 } from '../types/studio';
+import { getResolutionSpec, sanitizeCustomDimension } from './gameDetection';
 
 export type DesktopPlatform = 'windows' | 'macos' | 'linux';
 
@@ -21,7 +29,7 @@ export const NATIVE_PLATFORM_SPECS: NativePlatformSpec[] = [
     id: 'windows',
     name: 'Windows',
     architectures: 'x64 · ARM64',
-    installerFormats: '.exe (NSIS) · .msi',
+    installerFormats: '.exe (NSIS) · Portable .exe',
     captureApi: 'DXGI Desktop Duplication & WGC',
     hardwareEncoders: 'NVIDIA NVENC · AMD AMF · Intel QSV',
     minOs: 'Windows 10 / 11 (64-bit)',
@@ -39,219 +47,417 @@ export const NATIVE_PLATFORM_SPECS: NativePlatformSpec[] = [
     id: 'linux',
     name: 'Linux',
     architectures: 'x86_64 · ARM64',
-    installerFormats: '.AppImage · .deb · .rpm · Flatpak',
+    installerFormats: '.AppImage · .deb',
     captureApi: 'PipeWire XDG Desktop Portal & X11',
     hardwareEncoders: 'VA-API · NVENC · Vulkan Video',
     minOs: 'Ubuntu 22.04+ / Fedora / Arch / SteamOS',
   },
 ];
 
-export const COMMUNITY_PRESETS: RecordingPreset[] = [
+export interface PresetResolutionGroup {
+  id: Exclude<ResolutionId, 'custom'>;
+  shortLabel: string;
+  dimensionsLabel: string;
+  orientation: 'landscape' | 'vertical';
+}
+
+export const PRESET_RESOLUTION_GROUPS: PresetResolutionGroup[] = [
+  { id: '1280x720', shortLabel: '720p', dimensionsLabel: '1280 × 720', orientation: 'landscape' },
+  { id: '1920x1080', shortLabel: '1080p', dimensionsLabel: '1920 × 1080', orientation: 'landscape' },
+  { id: '2560x1440', shortLabel: '1440p 2K', dimensionsLabel: '2560 × 1440', orientation: 'landscape' },
+  { id: '3840x2160', shortLabel: '4K UHD', dimensionsLabel: '3840 × 2160', orientation: 'landscape' },
+  { id: '7680x4320', shortLabel: '8K UHD', dimensionsLabel: '7680 × 4320', orientation: 'landscape' },
+  { id: '1080x1920', shortLabel: '1080p V', dimensionsLabel: '1080 × 1920', orientation: 'vertical' },
+  { id: '1440x2560', shortLabel: '2K V', dimensionsLabel: '1440 × 2560', orientation: 'vertical' },
+  { id: '2160x3840', shortLabel: '4K V', dimensionsLabel: '2160 × 3840', orientation: 'vertical' },
+];
+
+interface ResolutionTierRecipe {
+  resId: Exclude<ResolutionId, 'custom'>;
+  slug: string;
+  label: string;
+  category: RecordingPreset['category'];
+  performance: {
+    fps: number;
+    bitrate: number;
+    format: RecordingFormatId;
+    rateControl: RateControlMode;
+    cqLevel: number;
+    downscaleFilter: DownscaleFilter;
+    storagePreset: StoragePresetId;
+    tagline: string;
+  };
+  balanced: {
+    fps: number;
+    bitrate: number;
+    format: RecordingFormatId;
+    rateControl: RateControlMode;
+    cqLevel: number;
+    downscaleFilter: DownscaleFilter;
+    storagePreset: StoragePresetId;
+    tagline: string;
+  };
+  bestQuality: {
+    fps: number;
+    bitrate: number;
+    format: RecordingFormatId;
+    rateControl: RateControlMode;
+    cqLevel: number;
+    downscaleFilter: DownscaleFilter;
+    storagePreset: StoragePresetId;
+    tagline: string;
+  };
+}
+
+const RESOLUTION_TIER_RECIPES: ResolutionTierRecipe[] = [
   {
-    id: 'preset-2k-master-av1',
-    name: '2K 60fps Master Quality (AV1)',
-    tagline:
-      'Best possible 2560×1440 recording quality: CQP 15 visually lossless detail, Lanczos 36-sample sharpness, and next-gen AV1 efficiency.',
-    category: '2k',
-    settings: {
-      resolution: '2560x1440',
+    resId: '1280x720',
+    slug: '720p',
+    label: '720p HD',
+    category: 'gameplay',
+    performance: {
+      fps: 30,
+      bitrate: 3500,
+      format: 'h264-mp4',
+      rateControl: 'VBR',
+      cqLevel: 24,
+      downscaleFilter: 'bilinear',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Minimal CPU/GPU draw for laptops, handhelds, and low-spec PCs.',
+    },
+    balanced: {
       fps: 60,
+      bitrate: 6000,
+      format: 'h264-mp4',
+      rateControl: 'CBR',
+      cqLevel: 20,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'balanced',
+      tagline: 'Smooth 60fps 720p capture & streaming with modest disk footprint.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 12000,
       format: 'av1-webm',
-      storagePreset: 'archive-quality',
-      videoBitrateKbps: 24000,
       rateControl: 'CQP',
       cqLevel: 15,
       downscaleFilter: 'lanczos',
-      gameModePriority: true,
-      zeroCopyCapture: true,
-      autoSplitMinutes: 30,
-      replayBufferSeconds: 30,
-    },
-  },
-  {
-    id: 'preset-2k-120-esports',
-    name: '2K 120fps Ultra-Smooth Esports',
-    tagline:
-      'Native 2560×1440 at 120 fps with hardware HEVC encoding and CQP 16 for zero-blur competitive highlights.',
-    category: '2k',
-    settings: {
-      resolution: '2560x1440',
-      fps: 120,
-      format: 'hevc-mp4',
-      storagePreset: 'balanced',
-      videoBitrateKbps: 32000,
-      rateControl: 'CQP',
-      cqLevel: 16,
-      downscaleFilter: 'lanczos',
-      gameModePriority: true,
-      zeroCopyCapture: true,
-      autoSplitMinutes: 30,
-      replayBufferSeconds: 30,
-    },
-  },
-  {
-    id: 'preset-2k-live-master',
-    name: '2K 60fps Live Stream + Backup',
-    tagline:
-      '18,000 kbps CBR 2560×1440 60fps tuned for YouTube 2K VP9/AV1 live clarity with VOD DMCA track isolation.',
-    category: '2k',
-    settings: {
-      resolution: '2560x1440',
-      fps: 60,
-      format: 'h264-mp4',
-      storagePreset: 'balanced',
-      videoBitrateKbps: 18000,
-      rateControl: 'CBR',
-      cqLevel: 16,
-      downscaleFilter: 'lanczos',
-      vodAudioTrackExclusion: true,
-      gameModePriority: true,
-      zeroCopyCapture: true,
-      autoSplitMinutes: 30,
-      replayBufferSeconds: 30,
-    },
-  },
-  {
-    id: 'preset-2k-vertical-master',
-    name: '2K Vertical 9:16 Master (1440×2560)',
-    tagline:
-      'Crisp native 2K portrait gameplay (1440×2560 @ 60fps) with CQP 16 AV1 for Shorts, Reels, and TikTok.',
-    category: '2k',
-    settings: {
-      resolution: '1440x2560',
-      fps: 60,
-      format: 'av1-webm',
       storagePreset: 'archive-quality',
-      videoBitrateKbps: 20000,
-      rateControl: 'CQP',
-      cqLevel: 16,
-      downscaleFilter: 'lanczos',
-      gameModePriority: true,
-      zeroCopyCapture: true,
-      replayBufferSeconds: 60,
+      tagline: 'Visually lossless 720p60 mastering with Lanczos sharpening and CQP 15.',
     },
   },
   {
-    id: 'preset-yt-4k-av1',
-    name: 'YouTube 4K60 Master (AV1)',
-    tagline: 'Razor-sharp 4K gameplay with ~42% smaller files using CQP 18 + Lanczos.',
+    resId: '1920x1080',
+    slug: '1080p',
+    label: '1080p Full HD',
     category: 'gameplay',
-    settings: {
-      resolution: '3840x2160',
+    performance: {
       fps: 60,
-      format: 'av1-webm',
-      storagePreset: 'ultra-efficiency',
-      videoBitrateKbps: 28000,
-      rateControl: 'CQP',
-      cqLevel: 18,
-      downscaleFilter: 'lanczos',
-      replayBufferSeconds: 30,
-    },
-  },
-  {
-    id: 'preset-esports-120',
-    name: 'Esports 120fps Low-Latency',
-    tagline: 'Ultra-smooth 1080p120 competitive capture tuned for minimal GPU overhead.',
-    category: 'gameplay',
-    settings: {
-      resolution: '1920x1080',
-      fps: 120,
+      bitrate: 8000,
       format: 'h264-mp4',
-      storagePreset: 'balanced',
-      videoBitrateKbps: 14000,
-      rateControl: 'CQP',
-      cqLevel: 20,
-      downscaleFilter: 'lanczos',
-      replayBufferSeconds: 30,
-    },
-  },
-  {
-    id: 'preset-vertical-4k',
-    name: 'TikTok / Reels / Shorts 4K Vertical',
-    tagline: 'Native 9:16 portrait canvas (2160×3840) ready for mobile feeds & clip channels.',
-    category: 'vertical',
-    settings: {
-      resolution: '2160x3840',
-      fps: 60,
-      format: 'hevc-mp4',
-      storagePreset: 'ultra-efficiency',
-      videoBitrateKbps: 28000,
-      rateControl: 'CQP',
-      cqLevel: 18,
-      downscaleFilter: 'lanczos',
-      replayBufferSeconds: 60,
-    },
-  },
-  {
-    id: 'preset-8k-showcase',
-    name: '8K60 Flagship Archive (2027)',
-    tagline: '7680×4320 UHD mastering preset with AV1 compression for cinematic showcases.',
-    category: 'archive',
-    settings: {
-      resolution: '7680x4320',
-      fps: 60,
-      format: 'av1-webm',
-      storagePreset: 'balanced',
-      videoBitrateKbps: 65000,
-      rateControl: 'CQP',
-      cqLevel: 16,
-      downscaleFilter: 'lanczos',
-      replayBufferSeconds: 15,
-    },
-  },
-  {
-    id: 'preset-crashsafe-mkv',
-    name: 'Crash-Safe MKV Long Session',
-    tagline: 'Resilient 1440p60 Matroska container that preserves footage even if power drops.',
-    category: 'archive',
-    settings: {
-      resolution: '2560x1440',
-      fps: 60,
-      format: 'vp9-mkv',
-      storagePreset: 'ultra-efficiency',
-      videoBitrateKbps: 14000,
-      rateControl: 'CQP',
-      cqLevel: 19,
-      downscaleFilter: 'lanczos',
-      replayBufferSeconds: 60,
-    },
-  },
-  {
-    id: 'preset-stream-ready',
-    name: 'Twitch / Kick Stream-Ready',
-    tagline: 'Strict 6,000 kbps CBR 1080p60 broadcast pacing with VOD audio track isolation.',
-    category: 'streaming',
-    settings: {
-      resolution: '1920x1080',
-      fps: 60,
-      format: 'h264-mp4',
-      storagePreset: 'balanced',
-      videoBitrateKbps: 6000,
       rateControl: 'CBR',
-      cqLevel: 20,
+      cqLevel: 22,
+      downscaleFilter: 'bilinear',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Zero-drop 1080p60 competitive capture & Twitch/Kick-ready pacing.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 14000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'balanced',
+      tagline: 'Crisp everyday 1080p60 gameplay with efficient HEVC compression.',
+    },
+    bestQuality: {
+      fps: 120,
+      bitrate: 24000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
       downscaleFilter: 'lanczos',
-      vodAudioTrackExclusion: true,
-      replayBufferSeconds: 30,
+      storagePreset: 'archive-quality',
+      tagline: 'High-refresh 1080p120 esports master with razor-sharp Lanczos detail.',
     },
   },
   {
-    id: 'preset-laptop-light',
-    name: 'Laptop Battery Saver (Ultra-Light)',
-    tagline: 'Lowest CPU & storage footprint for ultrabooks, handhelds, and long tutorials.',
-    category: 'gameplay',
-    settings: {
-      resolution: '1280x720',
+    resId: '2560x1440',
+    slug: '1440p',
+    label: '1440p 2K QHD',
+    category: '2k',
+    performance: {
       fps: 60,
-      format: 'vp8-webm',
+      bitrate: 16000,
+      format: 'h264-mp4',
+      rateControl: 'VBR',
+      cqLevel: 21,
+      downscaleFilter: 'bicubic',
       storagePreset: 'ultra-efficiency',
-      videoBitrateKbps: 4500,
+      tagline: 'Lightweight native 2K60 recording tuned to protect 1% low game FPS.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 24000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'balanced',
+      tagline: 'Sharp native 2560×1440 @ 60fps for YouTube 2K VP9/AV1 uploads.',
+    },
+    bestQuality: {
+      fps: 120,
+      bitrate: 42000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Flagship 2K 120fps visually lossless master with CQP 15 + Lanczos.',
+    },
+  },
+  {
+    resId: '3840x2160',
+    slug: '4k',
+    label: '4K UHD',
+    category: 'gameplay',
+    performance: {
+      fps: 30,
+      bitrate: 24000,
+      format: 'hevc-mp4',
       rateControl: 'VBR',
       cqLevel: 22,
       downscaleFilter: 'bicubic',
-      replayBufferSeconds: 15,
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Low-overhead 4K30 capture for tutorials, cinematics, and mid-range GPUs.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 38000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'balanced',
+      tagline: 'YouTube-ready 4K60 gameplay with balanced HEVC file sizes.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 60000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Studio-grade 4K60 archive master at 60 Mbps with zero banding.',
+    },
+  },
+  {
+    resId: '7680x4320',
+    slug: '8k',
+    label: '8K UHD',
+    category: 'archive',
+    performance: {
+      fps: 30,
+      bitrate: 55000,
+      format: 'hevc-mp4',
+      rateControl: 'VBR',
+      cqLevel: 21,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Accessible 8K30 showcase capture with GPU-friendly HEVC compression.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 80000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'balanced',
+      tagline: 'True 7680×4320 @ 60fps flagship gameplay capture with AV1.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 110000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 14,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Uncompromising 8K60 mastering profile at 110 Mbps for pro editing.',
+    },
+  },
+  {
+    resId: '1080x1920',
+    slug: '1080p-v',
+    label: '1080p Vertical',
+    category: 'vertical',
+    performance: {
+      fps: 30,
+      bitrate: 6000,
+      format: 'h264-mp4',
+      rateControl: 'VBR',
+      cqLevel: 22,
+      downscaleFilter: 'bilinear',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Fast 9:16 portrait capture for instant Shorts, Reels, and TikTok uploads.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 12000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'balanced',
+      tagline: 'Crisp 1080×1920 @ 60fps portrait clips with balanced file size.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 20000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Razor-sharp 1080p60 vertical master for high-retention mobile edits.',
+    },
+  },
+  {
+    resId: '1440x2560',
+    slug: '2k-v',
+    label: '2K Vertical',
+    category: 'vertical',
+    performance: {
+      fps: 60,
+      bitrate: 15000,
+      format: 'h264-mp4',
+      rateControl: 'VBR',
+      cqLevel: 21,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Low-overhead 1440×2560 @ 60fps vertical gameplay capture.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 22000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'balanced',
+      tagline: 'High-clarity 2K 9:16 creator profile tuned for modern mobile feeds.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 34000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Maximum-detail 2K vertical master with CQP 15 and Lanczos sharpness.',
+    },
+  },
+  {
+    resId: '2160x3840',
+    slug: '4k-v',
+    label: '4K Vertical',
+    category: 'vertical',
+    performance: {
+      fps: 30,
+      bitrate: 24000,
+      format: 'hevc-mp4',
+      rateControl: 'VBR',
+      cqLevel: 22,
+      downscaleFilter: 'bicubic',
+      storagePreset: 'ultra-efficiency',
+      tagline: 'Smooth 4K 9:16 portrait capture that keeps GPU overhead in check.',
+    },
+    balanced: {
+      fps: 60,
+      bitrate: 36000,
+      format: 'hevc-mp4',
+      rateControl: 'CQP',
+      cqLevel: 18,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'balanced',
+      tagline: 'Native 2160×3840 @ 60fps portrait clips for flagship Shorts & Reels.',
+    },
+    bestQuality: {
+      fps: 60,
+      bitrate: 54000,
+      format: 'av1-webm',
+      rateControl: 'CQP',
+      cqLevel: 15,
+      downscaleFilter: 'lanczos',
+      storagePreset: 'archive-quality',
+      tagline: 'Ultra-crisp 4K60 vertical archive master with zero compression haze.',
     },
   },
 ];
+
+function buildTierPreset(
+  recipe: ResolutionTierRecipe,
+  tier: Exclude<PresetQualityTier, 'custom'>
+): RecordingPreset {
+  const cfg =
+    tier === 'performance'
+      ? recipe.performance
+      : tier === 'balanced'
+        ? recipe.balanced
+        : recipe.bestQuality;
+
+  const tierTitle =
+    tier === 'performance'
+      ? 'Performance'
+      : tier === 'balanced'
+        ? 'Balanced'
+        : 'Best Quality';
+
+  return {
+    id: `preset-${recipe.slug}-${tier}`,
+    name: `${recipe.label} · ${tierTitle}`,
+    tagline: cfg.tagline,
+    category: recipe.category,
+    qualityTier: tier,
+    resolutionId: recipe.resId,
+    settings: {
+      resolution: recipe.resId,
+      fps: cfg.fps,
+      format: cfg.format,
+      storagePreset: cfg.storagePreset,
+      videoBitrateKbps: cfg.bitrate,
+      rateControl: cfg.rateControl,
+      cqLevel: cfg.cqLevel,
+      downscaleFilter: cfg.downscaleFilter,
+      gameModePriority: tier === 'performance' || tier === 'balanced',
+      zeroCopyCapture: true,
+      autoSplitMinutes: 30,
+      replayBufferSeconds: recipe.resId === '7680x4320' ? 15 : 30,
+    },
+  };
+}
+
+export const RESOLUTION_PRESET_MATRIX: RecordingPreset[] = RESOLUTION_TIER_RECIPES.flatMap(
+  (recipe) => [
+    buildTierPreset(recipe, 'performance'),
+    buildTierPreset(recipe, 'balanced'),
+    buildTierPreset(recipe, 'best-quality'),
+  ]
+);
+
+export const COMMUNITY_PRESETS: RecordingPreset[] = RESOLUTION_PRESET_MATRIX;
+
+export function getPresetsForResolution(resId: ResolutionId): RecordingPreset[] {
+  const target = resId === 'custom' ? '2560x1440' : resId;
+  const exact = RESOLUTION_PRESET_MATRIX.filter((p) => p.resolutionId === target);
+  if (exact.length === 3) return exact;
+  return RESOLUTION_PRESET_MATRIX.filter((p) => p.resolutionId === '2560x1440');
+}
 
 export const DEFAULT_MACROS: AutomationMacro[] = [
   {
@@ -289,33 +495,93 @@ export function applyRecordingPreset(
   };
 }
 
-export function createCustomPreset(
-  name: string,
-  tagline: string,
-  settings: StudioSettings
-): RecordingPreset {
-  const cleanName = name.trim() || 'Custom Kexo Preset';
+export interface CustomPresetInput {
+  name: string;
+  tagline?: string;
+  resolution: ResolutionId;
+  customWidth?: number;
+  customHeight?: number;
+  fps: number;
+  videoBitrateKbps: number;
+  format: RecordingFormatId;
+  storagePreset: StoragePresetId;
+  rateControl: RateControlMode;
+  cqLevel: number;
+  downscaleFilter: DownscaleFilter;
+  hardwareEncoder?: HardwareEncoderTarget;
+  replayBufferSeconds?: 15 | 30 | 60;
+  vodAudioTrackExclusion?: boolean;
+}
+
+export function buildCustomPresetFromInput(input: CustomPresetInput): RecordingPreset {
+  const cleanName = input.name.trim() || 'Custom Kexo Profile';
+  const safeFps = Math.min(240, Math.max(24, Math.round(Number(input.fps) || 60)));
+  const safeBitrate = Math.min(
+    120000,
+    Math.max(2000, Math.round(Number(input.videoBitrateKbps) || 16000))
+  );
+  const safeCq = Math.min(28, Math.max(14, Math.round(Number(input.cqLevel) || 18)));
+  const customWidth =
+    input.resolution === 'custom'
+      ? sanitizeCustomDimension(input.customWidth, 2560)
+      : undefined;
+  const customHeight =
+    input.resolution === 'custom'
+      ? sanitizeCustomDimension(input.customHeight, 1080)
+      : undefined;
+  const resSpec = getResolutionSpec(input.resolution, customWidth, customHeight);
   const cleanTagline =
-    tagline.trim() || `${settings.resolution} · ${settings.fps} fps · ${settings.rateControl}`;
+    (input.tagline || '').trim() ||
+    `${resSpec.width}×${resSpec.height} · ${safeFps} fps · ${(safeBitrate / 1000).toFixed(1)} Mbps · ${input.rateControl}`;
+
   return {
     id: `custom-preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
     tagline: cleanTagline,
     category: 'custom',
+    qualityTier: 'custom',
+    resolutionId: input.resolution,
     isCustom: true,
     settings: {
-      resolution: settings.resolution,
-      fps: settings.fps,
-      format: settings.format,
-      storagePreset: settings.storagePreset,
-      videoBitrateKbps: settings.videoBitrateKbps,
-      rateControl: settings.rateControl,
-      cqLevel: settings.cqLevel,
-      downscaleFilter: settings.downscaleFilter,
-      replayBufferSeconds: settings.replayBufferSeconds,
-      vodAudioTrackExclusion: settings.vodAudioTrackExclusion,
+      resolution: input.resolution,
+      customWidth,
+      customHeight,
+      fps: safeFps,
+      format: input.format,
+      storagePreset: input.storagePreset,
+      videoBitrateKbps: safeBitrate,
+      rateControl: input.rateControl,
+      cqLevel: safeCq,
+      downscaleFilter: input.downscaleFilter,
+      hardwareEncoder: input.hardwareEncoder ?? 'auto',
+      replayBufferSeconds: input.replayBufferSeconds ?? 30,
+      vodAudioTrackExclusion: input.vodAudioTrackExclusion ?? false,
     },
   };
+}
+
+export function createCustomPreset(
+  name: string,
+  tagline: string,
+  settings: StudioSettings
+): RecordingPreset {
+  return buildCustomPresetFromInput({
+    name,
+    tagline,
+    resolution: settings.resolution,
+    customWidth: settings.customWidth,
+    customHeight: settings.customHeight,
+    fps: settings.fps,
+    videoBitrateKbps: settings.videoBitrateKbps,
+    format: settings.format,
+    storagePreset: settings.storagePreset,
+    rateControl: settings.rateControl,
+    cqLevel: settings.cqLevel,
+    downscaleFilter: settings.downscaleFilter,
+    hardwareEncoder: settings.hardwareEncoder,
+    replayBufferSeconds: settings.replayBufferSeconds,
+    vodAudioTrackExclusion: settings.vodAudioTrackExclusion,
+  });
 }
 
 export function evaluateMacros(
@@ -335,7 +601,7 @@ export function detectHostPlatform(userAgent?: string): DesktopPlatform {
   return 'windows';
 }
 
-export function generateTauriConfigJson(appVersion = '2.0.0'): string {
+export function generateTauriConfigJson(appVersion = '2.6.0'): string {
   return JSON.stringify(
     {
       $schema: 'https://schema.tauri.app/config/2',
@@ -399,22 +665,22 @@ export function generateNativeBuildScript(platform: DesktopPlatform): {
 } {
   if (platform === 'windows') {
     return {
-      filename: 'build-kexo-windows.ps1',
-      content: `# Kexo (TRGVC) — Native Windows (.exe / .msi) Build Script (Tauri v2)
-# Prerequisites: Node.js 20+, Rustup (MSVC toolchain), WebView2 Runtime
+      filename: 'Build-Kexo-Native-Windows.ps1',
+      content: `# Kexo Studio (TRGVC) — Build Standalone Native Windows App (.exe NSIS + Portable)
+# Prerequisites: Node.js 20+ on Windows 10/11 (x64)
 $ErrorActionPreference = "Stop"
 
-Write-Host "Building Kexo frontend..." -ForegroundColor Cyan
+Write-Host "Installing dependencies and building Kexo Studio UI..." -ForegroundColor Cyan
 npm install
 npm run build
 
-if (-not (Test-Path "src-tauri")) {
-  npx @tauri-apps/cli@latest init --app-name "Kexo" --window-title "Kexo" --frontend-dist "../dist" --dev-url "http://localhost:3000"
-}
+Write-Host "Installing Electron native desktop shell dependencies..." -ForegroundColor Cyan
+npm --prefix desktop install
 
-Write-Host "Compiling native Windows NSIS (.exe) & MSI installers..." -ForegroundColor Green
-npx @tauri-apps/cli@latest build --target x86_64-pc-windows-msvc
-Write-Host "Installers ready in src-tauri/target/release/bundle/" -ForegroundColor Green
+Write-Host "Packaging standalone offline Windows installer (NSIS .exe)..." -ForegroundColor Green
+npm --prefix desktop run build:win
+
+Write-Host "Done! Native Windows installer ready in desktop/release/" -ForegroundColor Green
 `,
     };
   }
@@ -423,22 +689,20 @@ Write-Host "Installers ready in src-tauri/target/release/bundle/" -ForegroundCol
     return {
       filename: 'build-kexo-macos.sh',
       content: `#!/usr/bin/env bash
-# Kexo (TRGVC) — Native macOS Universal (.dmg / .app) Build Script (Tauri v2)
-# Prerequisites: Xcode Command Line Tools, Node.js 20+, Rustup (aarch64 + x86_64 targets)
+# Kexo Studio (TRGVC) — Build Standalone Native macOS Universal App (.dmg / .app)
+# Prerequisites: Node.js 20+ on macOS (Apple Silicon / Intel)
 set -euo pipefail
 
-echo "Building Kexo frontend..."
+echo "Building Kexo Studio frontend..."
 npm install
 npm run build
 
-if [ ! -d "src-tauri" ]; then
-  npx @tauri-apps/cli@latest init --app-name "Kexo" --window-title "Kexo" --frontend-dist "../dist" --dev-url "http://localhost:3000"
-fi
+echo "Installing Electron desktop dependencies..."
+npm --prefix desktop install
 
-rustup target add aarch64-apple-darwin x86_64-apple-darwin || true
-echo "Compiling Universal macOS .dmg installer..."
-npx @tauri-apps/cli@latest build --target universal-apple-darwin
-echo "Done! Installer available in src-tauri/target/universal-apple-darwin/release/bundle/dmg/"
+echo "Packaging Universal macOS .dmg installer..."
+npm --prefix desktop run build:mac
+echo "Done! Native macOS installer ready in desktop/release/"
 `,
     };
   }
@@ -446,21 +710,20 @@ echo "Done! Installer available in src-tauri/target/universal-apple-darwin/relea
   return {
     filename: 'build-kexo-linux.sh',
     content: `#!/usr/bin/env bash
-# Kexo (TRGVC) — Native Linux (.AppImage / .deb / .rpm) Build Script (Tauri v2)
-# Prerequisites: Node.js 20+, Rustup, libwebkit2gtk-4.1-dev, pipewire, ffmpeg
+# Kexo Studio (TRGVC) — Build Standalone Native Linux App (.AppImage / .deb)
+# Prerequisites: Node.js 20+, PipeWire/X11
 set -euo pipefail
 
-echo "Building Kexo frontend..."
+echo "Building Kexo Studio frontend..."
 npm install
 npm run build
 
-if [ ! -d "src-tauri" ]; then
-  npx @tauri-apps/cli@latest init --app-name "Kexo" --window-title "Kexo" --frontend-dist "../dist" --dev-url "http://localhost:3000"
-fi
+echo "Installing Electron desktop dependencies..."
+npm --prefix desktop install
 
-echo "Compiling native Linux AppImage, DEB, and RPM bundles..."
-npx @tauri-apps/cli@latest build
-echo "Done! Packages available in src-tauri/target/release/bundle/"
+echo "Packaging native Linux AppImage and DEB installers..."
+npm --prefix desktop run build:linux
+echo "Done! Native Linux packages ready in desktop/release/"
 `,
   };
 }

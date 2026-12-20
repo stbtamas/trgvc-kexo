@@ -102,7 +102,11 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>('storage');
   const [capturingKey, setCapturingKey] = useState<keyof StudioSettings['hotkeys'] | null>(null);
-  const currentRes = getResolutionSpec(settings.resolution);
+  const currentRes = getResolutionSpec(
+    settings.resolution,
+    settings.customWidth,
+    settings.customHeight
+  );
   const [orientationTab, setOrientationTab] = useState<'landscape' | 'vertical'>(
     currentRes.orientation
   );
@@ -170,10 +174,13 @@ export function SettingsView({
   );
 
   const handleResolutionChange = (nextResId: ResolutionId) => {
-    const spec = getResolutionSpec(nextResId);
+    const spec = getResolutionSpec(nextResId, settings.customWidth, settings.customHeight);
     onUpdateSettings({
       resolution: nextResId,
+      customWidth: nextResId === 'custom' ? spec.width : settings.customWidth,
+      customHeight: nextResId === 'custom' ? spec.height : settings.customHeight,
       videoBitrateKbps: spec.recommendedBitrateKbps,
+      activePresetId: 'custom',
     });
   };
 
@@ -551,6 +558,7 @@ export function SettingsView({
                     {res.label}
                   </option>
                 ))}
+                <option value="custom">Custom Dimensions (W × H)</option>
               </select>
             </div>
 
@@ -562,13 +570,18 @@ export function SettingsView({
                 id="set-fps"
                 value={settings.fps}
                 onChange={(e) =>
-                  onUpdateSettings({ fps: Number(e.target.value) as StudioSettings['fps'] })
+                  onUpdateSettings({ fps: Number(e.target.value), activePresetId: 'custom' })
                 }
                 className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-sm font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
               >
+                <option value={24}>24 fps (Cinema)</option>
                 <option value={30}>30 fps (Lowest Storage)</option>
                 <option value={60}>60 fps (Gameplay Standard)</option>
+                <option value={90}>90 fps (Smooth High-FPS)</option>
                 <option value={120}>120 fps (High-Refresh Esports)</option>
+                {![24, 30, 60, 90, 120].includes(settings.fps) && (
+                  <option value={settings.fps}>{settings.fps} fps (Custom)</option>
+                )}
               </select>
             </div>
 
@@ -594,6 +607,53 @@ export function SettingsView({
               </select>
             </div>
           </div>
+
+          {settings.resolution === 'custom' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-[#0D0D10] border border-white/[0.08]">
+              <div>
+                <label htmlFor="set-custom-width" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Custom Width (px · 320–7680)
+                </label>
+                <input
+                  id="set-custom-width"
+                  type="number"
+                  min={320}
+                  max={7680}
+                  step={2}
+                  value={settings.customWidth ?? 2560}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      resolution: 'custom',
+                      customWidth: Number(e.target.value) || 1920,
+                      activePresetId: 'custom',
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.09] text-sm font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-custom-height" className="block text-xs text-[#A1A1AA] mb-1.5">
+                  Custom Height (px · 320–7680)
+                </label>
+                <input
+                  id="set-custom-height"
+                  type="number"
+                  min={320}
+                  max={7680}
+                  step={2}
+                  value={settings.customHeight ?? 1080}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      resolution: 'custom',
+                      customHeight: Number(e.target.value) || 1080,
+                      activePresetId: 'custom',
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.09] text-sm font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Codec & Container Selector */}
           <div className="space-y-2.5">
@@ -689,8 +749,8 @@ export function SettingsView({
               <input
                 id="set-bitrate"
                 type="range"
-                min={2500}
-                max={80000}
+                min={2000}
+                max={120000}
                 step={500}
                 value={settings.videoBitrateKbps}
                 onChange={(e) =>

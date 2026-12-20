@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.7.0] - 2026-12-20
+
+### Fixed
+- **True Recording & Streaming Resolution (Removed 720p Cap)**: The program canvas now renders, captures, records, and WHIP-streams at the exact configured resolution (`720p`, `1080p`, `1440p 2K`, `4K UHD`, `8K UHD`, vertical `9:16`, or Custom `W×H`) up to `120 FPS` and `120 Mbps`, and requests matching high-resolution display capture constraints.
+- **Working Zero-Login Phone QR Remote Deck**: Replaced browser-only BroadcastChannel / signed-in-only Firestore syncing with a real cross-device HTTP + Server-Sent Events (SSE) relay in both `server.ts` and the standalone Electron app (`desktop/main.cjs` bound to `0.0.0.0` with `/api/network-info` LAN IP auto-detection). Scanning the QR code from any phone on the same Wi-Fi immediately connects and controls Studio.
+- **In-Game HUD & Global Shortcuts**: Upgraded the standalone Electron desktop app (`desktop/main.cjs`, `desktop/preload.cjs`, `desktop/hud.html`) to dynamically sync ALL custom hotkeys (`Start/Stop`, `Pause/Resume`, `HUD`, `Privacy Shield`, `Screenshot`, `Save Replay`, `Mic Mute`, `Transition`) via Electron `globalShortcut`, render detailed telemetry (status, timer, FPS, resolution/bitrate/codec, mic mute, game title, hotkey hints) on a capture-excluded (`setContentProtection(true)`), click-through, always-on-top (`screen-saver`) overlay, and stream recordings directly to disk via Node.js `fs.createWriteStream`.
+
+### Added
+- **Resolution × Quality Tier Preset Matrix + Custom Options**: Rebuilt Presets with **Performance**, **Balanced**, and **Best Quality** profiles for every resolution (`720p`, `1080p`, `1440p 2K`, `4K UHD`, `8K UHD`, `1080p V`, `2K V`, `4K V` — 24 engineered presets) plus a full **Custom Preset Builder** (`W×H` dimensions, custom FPS, bitrate up to 120 Mbps, codec, rate control, CQ, downscale filter, and hardware encoder).
+- **Standalone Native Windows App Clarity**: Desktop Installer now puts the 100% offline standalone Electron app (`Kexo-Studio-Setup-2.7.0.exe` NSIS + portable `.exe`, plus 1-click `Build-Kexo-Native-Windows.ps1`) first and clearly labels the lightweight `setup.exe` as a Web Launcher + Win32 Companion.
+
+---
+
 ## [2.6.0] - 2026-12-19
 
 ### Added

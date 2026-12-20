@@ -332,8 +332,52 @@ export function buildRecordingFilename(
   };
 }
 
-export function getResolutionSpec(resId: ResolutionId): ResolutionSpec {
-  return RESOLUTION_SPECS.find((r) => r.id === resId) || RESOLUTION_SPECS[0];
+export function sanitizeCustomDimension(value: number | undefined, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const clamped = Math.min(7680, Math.max(320, Math.round(num)));
+  // Video encoders require even pixel dimensions
+  return clamped % 2 === 0 ? clamped : clamped - 1;
+}
+
+export function getResolutionSpec(
+  resId: ResolutionId,
+  customWidth?: number,
+  customHeight?: number
+): ResolutionSpec {
+  if (resId === 'custom') {
+    const w = sanitizeCustomDimension(customWidth, 1920);
+    const h = sanitizeCustomDimension(customHeight, 1080);
+    const pixels = w * h;
+    const recommendedBitrateKbps =
+      pixels >= 33_000_000
+        ? 65000
+        : pixels >= 8_000_000
+          ? 28000
+          : pixels >= 3_500_000
+            ? 18000
+            : pixels >= 2_000_000
+              ? 10000
+              : 5000;
+    return {
+      id: 'custom',
+      label: `${w} × ${h} (Custom)`,
+      shortLabel: `${w}×${h}`,
+      width: w,
+      height: h,
+      orientation: h > w ? 'vertical' : 'landscape',
+      recommendedBitrateKbps,
+    };
+  }
+  return RESOLUTION_SPECS.find((r) => r.id === resId) || RESOLUTION_SPECS[1];
+}
+
+export function resolveOutputResolution(settings: {
+  resolution: ResolutionId;
+  customWidth?: number;
+  customHeight?: number;
+}): ResolutionSpec {
+  return getResolutionSpec(settings.resolution, settings.customWidth, settings.customHeight);
 }
 
 export function getFormatSpec(formatId: RecordingFormatId): RecordingFormatSpec {

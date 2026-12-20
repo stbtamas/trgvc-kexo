@@ -88,6 +88,7 @@ import {
   matchesHotkey,
   RECORDING_FORMATS,
   RESOLUTION_SPECS,
+  resolveOutputResolution,
 } from './utils/gameDetection';
 import { useLiveViewers } from './hooks/useLiveViewers';
 import { dispatchObsWebSocketRequest } from './utils/obsCompat';
@@ -150,9 +151,11 @@ function loadInitialState(): StudioState {
       return INITIAL_STUDIO_STATE;
     }
 
-    const validResolution = RESOLUTION_SPECS.some((r) => r.id === parsed.settings?.resolution)
-      ? parsed.settings!.resolution
-      : INITIAL_STUDIO_STATE.settings.resolution;
+    const validResolution =
+      parsed.settings?.resolution === 'custom' ||
+      RESOLUTION_SPECS.some((r) => r.id === parsed.settings?.resolution)
+        ? parsed.settings!.resolution
+        : INITIAL_STUDIO_STATE.settings.resolution;
     const validFormat = RECORDING_FORMATS.some((f) => f.id === parsed.settings?.format)
       ? parsed.settings!.format
       : INITIAL_STUDIO_STATE.settings.format;
@@ -302,6 +305,7 @@ export default function App() {
   );
   const [remoteDeckOpen, setRemoteDeckOpen] = useState(false);
   const [remoteSessionId, setRemoteSessionId] = useState<string>(() => generateRemoteSessionId());
+  const [connectedRemotePhones, setConnectedRemotePhones] = useState(0);
   const [liveCaptionText, setLiveCaptionText] = useState('');
   const [speechListening, setSpeechListening] = useState(false);
   const [recordedCuesCount, setRecordedCuesCount] = useState(0);
@@ -396,6 +400,7 @@ export default function App() {
   autoExportSrtRef.current = state.captions.autoExportSrt;
   const remoteChannelRef = useRef<BroadcastChannel | null>(null);
   const lastRemoteNonceRef = useRef<number>(0);
+  const remoteRelayLastSeqRef = useRef<number>(0);
   const guestPcRef = useRef<RTCPeerConnection | null>(null);
   const guestPollSeqRef = useRef<number>(0);
 
@@ -1118,10 +1123,19 @@ export default function App() {
       return;
     }
     const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
-    const res = await engine.startDisplayCapture(desktopCh, () => {
-      setDisplayLive(false);
-      flashStatus('Capture window closed');
-    });
+    const outRes = resolveOutputResolution(state.settings);
+    const res = await engine.startDisplayCapture(
+      desktopCh,
+      () => {
+        setDisplayLive(false);
+        flashStatus('Capture window closed');
+      },
+      {
+        width: outRes.width,
+        height: outRes.height,
+        fps: state.settings.fps,
+      }
+    );
     if (res.ok) {
       setDisplayLive(true);
       if (state.settings.autoDetectGame && res.label) {
@@ -1139,7 +1153,12 @@ export default function App() {
     } else {
       flashStatus(res.error || 'Screen capture cancelled');
     }
-  }, [displayLive, flashStatus, state.audioChannels, state.settings.autoDetectGame]);
+  }, [
+    displayLive,
+    flashStatus,
+    state.audioChannels,
+    state.settings,
+  ]);
 
   const handleToggleCameraCapture = useCallback(async () => {
     const engine = mediaEngineRef.current;
@@ -1881,6 +1900,98 @@ export default function App() {
     });
   }, [buildRemoteSnapshot, remoteRoute.isRemote, remoteSessionId]);
 
+  // Host Zero-Login Cross-Device HTTP/SSE Relay (works on any phone over Wi-Fi or HTTPS)
+  useEffect(() => {
+    if (remoteRoute.isRemote || guestRoute.isGuest || showPromo) return;
+    const snapshot = buildRemoteSnapshot();
+    const controller = new AbortController();
+    void fetch(`/api/remote/${encodeURIComponent(remoteSessionId)}/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot }),
+      signal: controller.signal,
+    }).catch(() => {});
+    return () => {
+      controller.abort();
+    };
+  }, [buildRemoteSnapshot, guestRoute.isGuest, remoteRoute.isRemote, remoteSessionId, showPromo]);
+
+  useEffect(() => {
+    if (remoteRoute.isRemote || guestRoute.isGuest || showPromo) return;
+    remoteRelayLastSeqRef.current = 0;
+
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource(`/api/remote/${encodeURIComponent(remoteSessionId)}/events?role=host`);
+      es.addEventListener('command', (ev) => {
+        try {
+          const item = JSON.parse((ev as MessageEvent).data) as {
+            seq?: number;
+            command?: RemoteCommandType;
+            arg?: string;
+            nonce?: number;
+          };
+          if (typeof item.seq === 'number') {
+            remoteRelayLastSeqRef.current = Math.max(remoteRelayLastSeqRef.current, item.seq);
+          }
+          if (item.command && typeof item.nonce === 'number') {
+            dispatchRemoteCommand(item.command, item.arg || '', item.nonce);
+          }
+        } catch {
+          // ignore malformed SSE event
+        }
+      });
+      es.addEventListener('clients', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { remoteCount?: number };
+          if (typeof data.remoteCount === 'number') {
+            setConnectedRemotePhones(data.remoteCount);
+          }
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    // Lightweight command polling fallback so proxies that buffer SSE never drop phone taps
+    const pollCommands = async () => {
+      try {
+        const res = await fetch(
+          `/api/remote/${encodeURIComponent(remoteSessionId)}/commands?since=${remoteRelayLastSeqRef.current}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          commands?: Array<{
+            seq: number;
+            command: RemoteCommandType;
+            arg: string;
+            nonce: number;
+          }>;
+          remoteCount?: number;
+        };
+        if (typeof data.remoteCount === 'number') {
+          setConnectedRemotePhones(data.remoteCount);
+        }
+        for (const item of data.commands || []) {
+          remoteRelayLastSeqRef.current = Math.max(remoteRelayLastSeqRef.current, item.seq);
+          dispatchRemoteCommand(item.command, item.arg || '', item.nonce);
+        }
+      } catch {
+        // silent retry
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      void pollCommands();
+    }, 2000);
+
+    return () => {
+      es?.close();
+      window.clearInterval(pollTimer);
+    };
+  }, [dispatchRemoteCommand, guestRoute.isGuest, remoteRoute.isRemote, remoteSessionId, showPromo]);
+
   // Host Firestore remote session sync (only when signed in & Remote Deck was opened)
   useEffect(() => {
     if (remoteRoute.isRemote || !authUser || !remoteDeckOpen) return;
@@ -2269,17 +2380,31 @@ export default function App() {
         handleTogglePrivacyShield();
       } else if (action === 'save_replay') {
         if (replayBufferActive) handleSaveReplay();
+      } else if (action === 'screenshot') {
+        void handleTakeScreenshot();
+      } else if (action === 'toggle_mute_mic') {
+        setState((prev) => ({
+          ...prev,
+          audioChannels: prev.audioChannels.map((c) =>
+            c.id === 'ch-mic' ? { ...c, muted: !c.muted } : c
+          ),
+        }));
+      } else if (action === 'transition') {
+        if (state.studioMode) handleTransitionToProgram();
       }
     },
     [
       handleSaveReplay,
       handleStartRecording,
       handleStopRecording,
+      handleTakeScreenshot,
       handleTogglePause,
       handleTogglePrivacyShield,
       handleToggleRecord,
+      handleTransitionToProgram,
       isRecording,
       replayBufferActive,
+      state.studioMode,
     ]
   );
 
@@ -2427,6 +2552,12 @@ export default function App() {
     onNotice: flashStatus,
   });
 
+  const resolvedOutputRes = resolveOutputResolution(state.settings);
+  const resolvedFormatSpec = getFormatSpec(state.settings.format);
+  const micChannelMuted = Boolean(
+    state.audioChannels.find((c) => c.id === 'ch-mic')?.muted
+  );
+
   useNativeDesktopBridge({
     syncState: {
       isRecording,
@@ -2437,8 +2568,21 @@ export default function App() {
       gameName: state.settings.activeGameName,
       hudEnabled: state.settings.privateHud.enabled,
       hudCorner: state.settings.privateHud.corner,
+      hudOpacity: state.settings.privateHud.opacity,
+      hudShowFps: state.settings.privateHud.showFps,
+      hudShowTimer: state.settings.privateHud.showTimer,
+      hudShowGameName: state.settings.privateHud.showGameName,
+      resolutionLabel: `${resolvedOutputRes.width}×${resolvedOutputRes.height}`,
+      bitrateKbps: state.settings.videoBitrateKbps,
+      codecLabel: resolvedFormatSpec.codecLabel,
+      micMuted: micChannelMuted,
       privacyShieldActive,
+      hotkeyStart: state.settings.hotkeys.startRecord,
+      hotkeyPause: state.settings.hotkeys.pauseResume,
+      hotkeyStop: state.settings.hotkeys.stopRecord,
     },
+    hotkeysEnabled: state.settings.hotkeysEnabled,
+    hotkeys: state.settings.hotkeys,
     onHotkeyAction: handleCompanionHotkey,
   });
 
@@ -3142,14 +3286,17 @@ export default function App() {
             }));
             flashStatus('Applied hardware optimization profile');
           }}
-          onSaveCustomPreset={(name: string, tagline: string) => {
-            const created = createCustomPreset(name, tagline, state.settings);
+          onSaveCustomPreset={(presetOrName: string | RecordingPreset, tagline?: string) => {
+            const created =
+              typeof presetOrName === 'string'
+                ? createCustomPreset(presetOrName, tagline || 'Custom recording profile', state.settings)
+                : presetOrName;
             setState((prev) => ({
               ...prev,
-              customPresets: [created, ...prev.customPresets],
-              settings: { ...prev.settings, activePresetId: created.id },
+              customPresets: [created, ...prev.customPresets.filter((p) => p.id !== created.id)],
+              settings: applyRecordingPreset(prev.settings, created),
             }));
-            flashStatus(`Saved custom preset "${created.name}"`);
+            flashStatus(`Saved & applied custom preset "${created.name}"`);
           }}
           onDeleteCustomPreset={(presetId: string) => {
             setState((prev) => ({
@@ -3313,9 +3460,11 @@ export default function App() {
         sessionId={remoteSessionId}
         userUid={authUser?.uid || null}
         cloudSynced={Boolean(authUser)}
+        connectedPhones={connectedRemotePhones}
         onRegenerateSession={() => {
           const nextId = generateRemoteSessionId();
           setRemoteSessionId(nextId);
+          setConnectedRemotePhones(0);
           flashStatus(`Generated new Remote Deck session ${nextId}`);
         }}
         onOpenInlinePreview={() => {

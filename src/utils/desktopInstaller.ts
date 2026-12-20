@@ -1,6 +1,6 @@
 import { buildWindowsSetupExe } from './winPeBuilder';
 
-export const KEXO_APP_VERSION = '2.6.0';
+export const KEXO_APP_VERSION = '2.7.0';
 export const KEXO_SETUP_EXE_FILENAME = `KexoSetup-v${KEXO_APP_VERSION}.exe`;
 export const KEXO_DIRECT_SETUP_FILENAME = 'setup.exe';
 

@@ -1,3 +1,4 @@
+import { getResolutionSpec } from '../utils/gameDetection';
 import { StreamDestinationConfig, validateStreamEndpointUrl } from '../utils/livestreamEngine';
 
 export type BroadcastMode = 'idle' | 'whip-live' | 'test-loopback';
@@ -37,7 +38,13 @@ export class KexoWhipBroadcaster {
       return { ok: false, mode: 'idle', error: 'Canvas stream capture is unavailable in this browser.' };
     }
 
-    const canvasStream = canvas.captureStream(config.fps);
+    const streamRes = getResolutionSpec(config.resolution);
+    if (canvas.width !== streamRes.width || canvas.height !== streamRes.height) {
+      canvas.width = streamRes.width;
+      canvas.height = streamRes.height;
+    }
+
+    const canvasStream = canvas.captureStream(Math.min(120, Math.max(24, config.fps || 60)));
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     if (audioStream) {
       tracks.push(...audioStream.getAudioTracks());

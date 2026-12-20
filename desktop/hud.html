@@ -24,12 +24,18 @@
         height: 100%;
         padding: 10px 14px;
         border-radius: 12px;
-        background: rgba(9, 9, 11, 0.9);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(9, 9, 11, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         display: flex;
         flex-direction: column;
         justify-content: center;
-        gap: 4px;
+        gap: 5px;
+      }
+      .hud.rec {
+        border-color: rgba(225, 29, 72, 0.55);
+      }
+      .hud.paused {
+        border-color: rgba(245, 158, 11, 0.55);
       }
       .row {
         display: flex;
@@ -42,15 +48,16 @@
         align-items: center;
         gap: 7px;
         font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #a1a1aa;
+        font-weight: 800;
+        letter-spacing: 0.05em;
+        color: #d4d4d8;
       }
       .dot {
         width: 8px;
         height: 8px;
         border-radius: 999px;
         background: #71717a;
+        flex-shrink: 0;
       }
       .rec .status {
         color: #fda4af;
@@ -66,27 +73,50 @@
       }
       .timer {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 700;
         color: #fafafa;
       }
       .meta {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px;
+        color: #e4e4e7;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sub {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
         color: #a1a1aa;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+      .mic-muted {
+        color: #f87171;
+        font-weight: 700;
+      }
+      .mic-live {
+        color: #34d399;
+        font-weight: 700;
+      }
+      .hidden {
+        display: none;
       }
     </style>
   </head>
   <body>
     <div id="hud" class="hud">
       <div class="row">
-        <span class="status"><span class="dot"></span><span id="label">READY · F9</span></span>
+        <span class="status"><span class="dot"></span><span id="label">READY</span></span>
         <span id="timer" class="timer">00:00:00</span>
       </div>
-      <div id="meta" class="meta">60 FPS · Kexo Native HUD</div>
+      <div id="meta" class="meta">1920×1080 · 60 FPS · 16.0 Mbps</div>
+      <div class="row">
+        <span id="game" class="sub">Kexo Native HUD</span>
+        <span id="mic" class="sub mic-live">MIC ON</span>
+      </div>
     </div>
     <script>
       function fmt(sec) {
@@ -102,22 +132,56 @@
           const label = document.getElementById('label');
           const timer = document.getElementById('timer');
           const meta = document.getElementById('meta');
+          const game = document.getElementById('game');
+          const mic = document.getElementById('mic');
+
+          const opacity = typeof st.hudOpacity === 'number' ? Math.max(0.3, Math.min(1, st.hudOpacity)) : 0.92;
+          el.style.background = 'rgba(9, 9, 11, ' + opacity.toFixed(2) + ')';
+
           el.className = 'hud';
-          if (st.isRecording && st.isPaused) {
+          if (st.privacyShieldActive) {
+            el.classList.add('paused');
+            label.textContent = 'PRIVACY SHIELD';
+          } else if (st.isRecording && st.isPaused) {
             el.classList.add('paused');
             label.textContent = 'PAUSED';
           } else if (st.isRecording) {
             el.classList.add('rec');
-            label.textContent = 'RECORDING';
+            label.textContent = st.isLive ? 'REC + LIVE' : 'RECORDING';
           } else if (st.isLive) {
             el.classList.add('rec');
             label.textContent = 'ON AIR';
           } else {
-            label.textContent = 'READY · F9';
+            label.textContent = 'READY · ' + (st.hotkeyStart || 'F9');
           }
-          timer.textContent = fmt(st.recordDurationSec);
-          meta.textContent =
-            (st.liveFps || 60) + ' FPS · ' + (st.gameName || 'Kexo Native HUD');
+
+          if (st.hudShowTimer === false) {
+            timer.classList.add('hidden');
+          } else {
+            timer.classList.remove('hidden');
+            timer.textContent = fmt(st.recordDurationSec);
+          }
+
+          const parts = [];
+          if (st.resolutionLabel) parts.push(st.resolutionLabel);
+          if (st.hudShowFps !== false) parts.push((st.liveFps || 60) + ' FPS');
+          if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
+          if (st.codecLabel) parts.push(st.codecLabel);
+          meta.textContent = parts.join(' · ') || 'Kexo Native Recorder';
+
+          if (st.hudShowGameName === false) {
+            game.textContent = (st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause';
+          } else {
+            game.textContent = st.gameName || ((st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause');
+          }
+
+          if (st.micMuted) {
+            mic.textContent = 'MIC MUTED';
+            mic.className = 'sub mic-muted';
+          } else {
+            mic.textContent = 'MIC ON';
+            mic.className = 'sub mic-live';
+          }
         });
       }
     </script>

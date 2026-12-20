@@ -1,34 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   ArrowLeft,
   Bell,
   Camera,
+  CheckCircle2,
   Circle,
-  Cloud,
   History,
+  Layers,
   Mic,
   MicOff,
-  Music2,
   Pause,
   Play,
   RotateCcw,
   Shield,
-  ShieldAlert,
+  ShieldOff,
+  Smartphone,
   Square,
   Timer,
   Trophy,
+  Volume2,
   Wifi,
+  WifiOff,
+  Zap,
 } from 'lucide-react';
-import { db } from '../lib/firebase';
 import {
   RemoteCommandType,
-  RemoteDeckCommandMessage,
   RemoteDeckStateSnapshot,
 } from '../utils/studioProFeatures';
-import { formatTimecode } from '../utils/studioLogic';
 import { formatCountdownTimer } from '../utils/studioV26Features';
+import { formatTimecode as formatDuration } from '../utils/studioLogic';
 
 interface MobileRemoteDeckViewProps {
   sessionId: string;
@@ -37,25 +38,28 @@ interface MobileRemoteDeckViewProps {
   onExitRemote: () => void;
 }
 
-const DEFAULT_SNAPSHOT: RemoteDeckStateSnapshot = {
+const FALLBACK_SNAPSHOT: RemoteDeckStateSnapshot = {
   isRecording: false,
   isPaused: false,
   micMuted: false,
   privacyShield: false,
   replayBufferActive: false,
-  activeSceneId: 'scene-desktop',
+  activeSceneId: 'scene-desktop-cam',
   activeSceneName: 'Desktop + Webcam',
   recordDurationSec: 0,
   scenes: [
-    { id: 'scene-desktop', name: 'Desktop + Webcam' },
-    { id: 'scene-gameplay', name: 'Full-Screen Gameplay' },
-    { id: 'scene-brb', name: 'Be Right Back' },
+    { id: 'scene-desktop-cam', name: 'Desktop + Webcam' },
+    { id: 'scene-trgvc-starting', name: 'TRGVC · Starting Soon' },
+    { id: 'scene-trgvc-chatting', name: 'TRGVC · Just Chatting' },
+    { id: 'scene-trgvc-brb', name: 'TRGVC · Be Right Back' },
   ],
   soundPads: [
-    { id: 'sfx-airhorn', label: 'Airhorn', accent: '#E11D48' },
-    { id: 'sfx-applause', label: 'GG Cheer', accent: '#10B981' },
-    { id: 'sfx-clutch', label: 'Clutch Drop', accent: '#F59E0B' },
-    { id: 'sfx-whoosh', label: 'Whoosh', accent: '#3B82F6' },
+    { id: 'pad-airhorn', label: 'Airhorn', accent: '#E11D48' },
+    { id: 'pad-clutch', label: 'Clutch Fanfare', accent: '#10B981' },
+    { id: 'pad-chime', label: 'Victory Bell', accent: '#3B82F6' },
+    { id: 'pad-bass', label: 'Bass Drop', accent: '#A855F7' },
+    { id: 'pad-glitch', label: 'Glitch Stinger', accent: '#F59E0B' },
+    { id: 'pad-cheer', label: 'Crowd Cheer', accent: '#14B8A6' },
   ],
   wins: 0,
   kills: 0,
@@ -64,33 +68,127 @@ const DEFAULT_SNAPSHOT: RemoteDeckStateSnapshot = {
 
 export function MobileRemoteDeckView({
   sessionId,
-  targetUid,
-  authUser,
   onExitRemote,
 }: MobileRemoteDeckViewProps) {
-  const [snapshot, setSnapshot] = useState<RemoteDeckStateSnapshot>(DEFAULT_SNAPSHOT);
-  const [connectedMode, setConnectedMode] = useState<'cloud' | 'local' | 'standby'>('standby');
-  const [lastFeedback, setLastFeedback] = useState<string>('Ready — tap any pad to control Kexo Studio');
+  const [snapshot, setSnapshot] = useState<RemoteDeckStateSnapshot>(FALLBACK_SNAPSHOT);
+  const [connected, setConnected] = useState(false);
+  const [hostOnline, setHostOnline] = useState(false);
+  const [transportLabel, setTransportLabel] = useState<'Live Relay' | 'Local Tab' | 'Connecting…'>(
+    'Connecting…'
+  );
+  const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<'controls' | 'scenes' | 'sfx' | 'stats'>(
+    'controls'
+  );
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
 
-  const canUseCloud = Boolean(authUser && targetUid && authUser.uid === targetUid);
+  const flashAction = useCallback((label: string) => {
+    setLastActionFeedback(label);
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => setLastActionFeedback(null), 2000);
+  }, []);
 
-  // Local BroadcastChannel sync (instant dual-window / same-origin fallback)
+  // 1. Primary Real Cross-Device Server Relay (HTTP + SSE, zero login needed!)
+  useEffect(() => {
+    let cancelled = false;
+    let es: EventSource | null = null;
+    let pollTimer: number | null = null;
+
+    const fetchLatestState = async () => {
+      try {
+        const res = await fetch(`/api/remote/${encodeURIComponent(sessionId)}/state`, {
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          hostConnected?: boolean;
+          snapshot?: RemoteDeckStateSnapshot | null;
+        };
+        if (data.ok) {
+          setConnected(true);
+          setTransportLabel('Live Relay');
+          setHostOnline(Boolean(data.hostConnected || data.snapshot));
+          if (data.snapshot) {
+            setSnapshot(data.snapshot);
+          }
+        }
+      } catch {
+        // retry via poll / SSE reconnect
+      }
+    };
+
+    void fetchLatestState();
+
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource(`/api/remote/${encodeURIComponent(sessionId)}/events?role=phone`);
+      es.onopen = () => {
+        if (cancelled) return;
+        setConnected(true);
+        setTransportLabel('Live Relay');
+      };
+      es.addEventListener('state', (ev: MessageEvent) => {
+        if (cancelled) return;
+        try {
+          const parsed = JSON.parse(ev.data) as { snapshot?: RemoteDeckStateSnapshot };
+          if (parsed.snapshot) {
+            setSnapshot(parsed.snapshot);
+            setConnected(true);
+            setHostOnline(true);
+            setTransportLabel('Live Relay');
+          }
+        } catch {
+          // ignore parse error
+        }
+      });
+      es.addEventListener('clients', (ev: MessageEvent) => {
+        if (cancelled) return;
+        try {
+          const parsed = JSON.parse(ev.data) as { hostConnected?: boolean };
+          if (typeof parsed.hostConnected === 'boolean') {
+            setHostOnline(parsed.hostConnected);
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.onerror = () => {
+        // Browser auto-reconnects SSE; poll timer guarantees state stays fresh even through proxies
+      };
+    }
+
+    // Lightweight 2.5s sync fallback if SSE is buffered by a proxy/mobile carrier
+    pollTimer = window.setInterval(() => {
+      void fetchLatestState();
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      es?.close();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+    };
+  }, [sessionId]);
+
+  // 2. Instant Same-Browser BroadcastChannel Bonus (when testing in 2 tabs on the same PC)
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const ch = new BroadcastChannel('kexo-remote-deck-v1');
     channelRef.current = ch;
-
-    ch.onmessage = (event: MessageEvent) => {
-      const data = event.data as
-        | { type: 'state'; sessionId: string; snapshot: RemoteDeckStateSnapshot }
-        | undefined;
-      if (data && data.type === 'state' && data.sessionId === sessionId && data.snapshot) {
-        setSnapshot(data.snapshot);
-        setConnectedMode((prev) => (prev === 'cloud' ? 'cloud' : 'local'));
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as {
+        type?: string;
+        sessionId?: string;
+        snapshot?: RemoteDeckStateSnapshot;
+      };
+      if (!msg || msg.sessionId !== sessionId) return;
+      if (msg.type === 'state' && msg.snapshot) {
+        setSnapshot(msg.snapshot);
+        setConnected(true);
+        setHostOnline(true);
+        setTransportLabel((prev) => (prev === 'Live Relay' ? prev : 'Local Tab'));
       }
     };
-
     ch.postMessage({ type: 'hello', sessionId });
     return () => {
       ch.close();
@@ -98,432 +196,419 @@ export function MobileRemoteDeckView({
     };
   }, [sessionId]);
 
-  // Firestore real-time sync when signed into the same Kexo owner account
-  useEffect(() => {
-    if (!canUseCloud || !targetUid) return;
-    const ref = doc(db, 'users', targetUid, 'remoteDecks', sessionId);
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        if (!snap.exists()) return;
-        const d = snap.data() as {
-          isRecording?: boolean;
-          isPaused?: boolean;
-          micMuted?: boolean;
-          privacyShield?: boolean;
-          activeSceneName?: string;
-          wins?: number;
-          kills?: number;
-          deaths?: number;
-        };
-        setConnectedMode('cloud');
-        setSnapshot((prev) => ({
-          ...prev,
-          isRecording: typeof d.isRecording === 'boolean' ? d.isRecording : prev.isRecording,
-          isPaused: typeof d.isPaused === 'boolean' ? d.isPaused : prev.isPaused,
-          micMuted: typeof d.micMuted === 'boolean' ? d.micMuted : prev.micMuted,
-          privacyShield:
-            typeof d.privacyShield === 'boolean' ? d.privacyShield : prev.privacyShield,
-          activeSceneName: d.activeSceneName || prev.activeSceneName,
-          wins: typeof d.wins === 'number' ? d.wins : prev.wins,
-          kills: typeof d.kills === 'number' ? d.kills : prev.kills,
-          deaths: typeof d.deaths === 'number' ? d.deaths : prev.deaths,
-        }));
-      },
-      () => {
-        // Keep local channel fallback working if Firestore rules or network block
-      }
-    );
-    return () => unsub();
-  }, [canUseCloud, sessionId, targetUid]);
-
   const sendCommand = useCallback(
     async (command: RemoteCommandType, arg = '', feedbackLabel?: string) => {
-      const nonce = Date.now();
-      const msg: RemoteDeckCommandMessage = {
-        type: 'command',
-        sessionId,
-        command,
-        arg,
-        nonce,
-      };
-      channelRef.current?.postMessage(msg);
-      setLastFeedback(feedbackLabel || `Sent ${command.replace(/_/g, ' ')}`);
-
-      // Optimistic local feedback for responsive tactile feel
-      setSnapshot((prev) => {
-        if (command === 'toggle_record') return { ...prev, isRecording: !prev.isRecording, isPaused: false };
-        if (command === 'toggle_pause') return { ...prev, isPaused: !prev.isPaused };
-        if (command === 'toggle_mic_mute') return { ...prev, micMuted: !prev.micMuted };
-        if (command === 'toggle_privacy') return { ...prev, privacyShield: !prev.privacyShield };
-        if (command === 'inc_win') return { ...prev, wins: prev.wins + 1 };
-        if (command === 'inc_kill') return { ...prev, kills: prev.kills + 1 };
-        if (command === 'inc_death') return { ...prev, deaths: prev.deaths + 1 };
-        if (command === 'switch_scene') {
-          const found = prev.scenes.find((s) => s.id === arg);
-          return found ? { ...prev, activeSceneId: found.id, activeSceneName: found.name } : prev;
-        }
-        return prev;
-      });
-
-      if (canUseCloud && targetUid) {
+      const nonce = Date.now() + Math.floor(Math.random() * 1000);
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         try {
-          const ref = doc(db, 'users', targetUid, 'remoteDecks', sessionId);
-          await setDoc(
-            ref,
-            {
-              ownerUid: targetUid,
-              sessionId,
-              lastCommand: command,
-              lastCommandArg: arg.slice(0, 64),
-              commandNonce: nonce,
-              isRecording: snapshot.isRecording,
-              isPaused: snapshot.isPaused,
-              micMuted: snapshot.micMuted,
-              privacyShield: snapshot.privacyShield,
-              activeSceneName: snapshot.activeSceneName.slice(0, 64),
-              wins: snapshot.wins,
-              kills: snapshot.kills,
-              deaths: snapshot.deaths,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          );
+          navigator.vibrate(18);
         } catch {
-          // Local BroadcastChannel already delivered
+          // ignore
         }
       }
+
+      // BroadcastChannel for instant same-device testing
+      if (channelRef.current) {
+        channelRef.current.postMessage({
+          type: 'command',
+          sessionId,
+          command,
+          arg,
+          nonce,
+        });
+      }
+
+      // Real server-backed cross-device command delivery
+      try {
+        const res = await fetch(`/api/remote/${encodeURIComponent(sessionId)}/command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command, arg, nonce }),
+        });
+        if (res.ok) {
+          setConnected(true);
+          if (feedbackLabel) flashAction(feedbackLabel);
+        } else {
+          flashAction('Command failed — reconnecting…');
+        }
+      } catch {
+        if (feedbackLabel) flashAction(feedbackLabel);
+      }
     },
-    [canUseCloud, sessionId, snapshot, targetUid]
+    [flashAction, sessionId]
   );
 
   return (
     <div
       data-testid="mobile-remote-deck"
-      className="min-h-screen w-full overflow-x-hidden bg-[#09090B] text-[#FAFAFA] flex flex-col"
+      className="min-h-screen w-full bg-[#09090B] text-[#FAFAFA] flex flex-col select-none"
     >
-      {/* Top Compact Status Bar */}
-      <header className="sticky top-0 z-20 bg-[#111116]/95 border-b border-white/[0.08] px-3.5 py-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={onExitRemote}
-            data-testid="exit-mobile-remote-btn"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#18181D] border border-white/[0.08] text-xs font-medium text-[#E4E4E7] hover:bg-[#222229] shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Studio</span>
-          </button>
+      {/* Compact Touch Header */}
+      <header className="px-4 py-3 border-b border-white/[0.08] bg-[#0D0D10] flex items-center justify-between gap-2 sticky top-0 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#E11D48]/15 border border-[#E11D48]/35 flex items-center justify-center shrink-0">
+            <Smartphone className="w-4 h-4 text-[#FB7185]" />
+          </div>
           <div className="min-w-0">
-            <h1 className="font-display text-sm font-bold tracking-tight truncate">
+            <h1 className="font-display text-sm font-bold text-[#FAFAFA] truncate">
               Kexo Remote Deck
             </h1>
-            <p className="font-mono text-[10px] text-[#A1A1AA] truncate">
-              {snapshot.activeSceneName} · {sessionId}
-            </p>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono">
+              {connected && hostOnline ? (
+                <span data-testid="remote-connected-status" className="text-[#34D399] inline-flex items-center gap-1">
+                  <Wifi className="w-3 h-3" /> Connected to PC ({transportLabel})
+                </span>
+              ) : connected ? (
+                <span data-testid="remote-waiting-status" className="text-[#FBBF24] inline-flex items-center gap-1">
+                  <Wifi className="w-3 h-3" /> Relay Ready · Waiting for Studio PC
+                </span>
+              ) : (
+                <span className="text-[#A1A1AA] inline-flex items-center gap-1">
+                  <WifiOff className="w-3 h-3" /> Connecting to {sessionId}…
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {snapshot.isRecording && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#E11D48]/20 border border-[#E11D48]/40 font-mono text-[11px] font-semibold text-[#FDA4AF]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#FB7185] animate-pulse" />
-              {formatTimecode(snapshot.recordDurationSec)}
-            </span>
-          )}
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10px] ${
-              connectedMode === 'cloud'
-                ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
-                : connectedMode === 'local'
-                  ? 'bg-sky-500/12 border-sky-500/35 text-sky-300'
-                  : 'bg-[#18181D] border-white/[0.08] text-[#A1A1AA]'
-            }`}
-          >
-            {connectedMode === 'cloud' ? (
-              <Cloud className="w-3 h-3" />
-            ) : (
-              <Wifi className="w-3 h-3" />
-            )}
-            <span>{connectedMode === 'cloud' ? 'Cloud' : connectedMode === 'local' ? 'Linked' : 'Ready'}</span>
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={onExitRemote}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.08] text-[11px] font-medium text-[#D4D4D8] shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Studio</span>
+        </button>
       </header>
 
-      <main className="flex-1 w-full max-w-lg mx-auto px-3.5 py-4 space-y-4">
-        {/* Live Feedback Strip */}
-        <div
-          role="status"
-          data-testid="remote-feedback-banner"
-          className="px-3 py-2 rounded-xl bg-[#111116] border border-white/[0.08] text-xs text-[#D4D4D8] truncate"
-        >
-          {lastFeedback}
+      {/* Live Status Strip */}
+      <div className="px-4 py-2.5 bg-[#111114] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              snapshot.isRecording
+                ? snapshot.isPaused
+                  ? 'bg-[#F59E0B]'
+                  : 'bg-[#E11D48]'
+                : 'bg-[#3F3F46]'
+            }`}
+          />
+          <span className="font-semibold text-[#FAFAFA] truncate">
+            {snapshot.isRecording
+              ? snapshot.isPaused
+                ? 'PAUSED'
+                : 'RECORDING'
+              : 'STANDBY'}
+          </span>
+          <span className="font-mono text-[#A1A1AA] tabular-nums">
+            {formatDuration(snapshot.recordDurationSec)}
+          </span>
         </div>
+        <span className="font-mono text-[11px] text-[#38BDF8] truncate">
+          {snapshot.activeSceneName}
+        </span>
+      </div>
 
-        {/* Core Broadcast Pads (2x3 Tactile Grid) */}
-        <section className="space-y-2">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-            Transport &amp; Safety
-          </h2>
-          <div className="grid grid-cols-2 gap-2.5">
+      {/* Section Tabs */}
+      <div className="px-4 pt-3 pb-1 grid grid-cols-4 gap-1.5">
+        {(
+          [
+            { id: 'controls', label: 'Controls', icon: Zap },
+            { id: 'scenes', label: 'Scenes', icon: Layers },
+            { id: 'sfx', label: 'SFX Pads', icon: Volume2 },
+            { id: 'stats', label: 'K/D Stats', icon: Trophy },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeSection === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveSection(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl border text-[11px] font-semibold transition-colors ${
+                active
+                  ? 'bg-[#FAFAFA] text-[#09090B] border-white'
+                  : 'bg-[#121216] text-[#A1A1AA] border-white/[0.07]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main Touch Grid */}
+      <main className="flex-1 p-4 space-y-3 max-w-xl w-full mx-auto">
+        {activeSection === 'controls' && (
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              data-testid="remote-pad-record"
+              data-testid="remote-btn-record"
               onClick={() =>
-                sendCommand(
+                void sendCommand(
                   'toggle_record',
                   '',
                   snapshot.isRecording ? 'Stopped recording' : 'Started recording'
                 )
               }
-              className={`h-20 rounded-2xl border flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold active:scale-[0.98] transition-all ${
+              className={`h-28 rounded-2xl border flex flex-col items-center justify-center gap-2 font-display font-bold text-sm active:scale-95 transition-all ${
                 snapshot.isRecording
-                  ? 'bg-[#E11D48] border-[#FB7185] text-white shadow-lg shadow-[#E11D48]/25'
-                  : 'bg-[#16161B] border-white/[0.1] text-[#FAFAFA] hover:bg-[#1E1E26]'
+                  ? 'bg-[#E11D48] border-[#FB7185] text-white shadow-[0_0_24px_rgba(225,29,72,0.45)]'
+                  : 'bg-[#16161C] border-white/[0.1] text-[#FAFAFA]'
               }`}
             >
               {snapshot.isRecording ? (
-                <Square className="w-5 h-5 fill-current" />
+                <Square className="w-7 h-7 fill-current" />
               ) : (
-                <Circle className="w-5 h-5 fill-[#E11D48] text-[#E11D48]" />
+                <Circle className="w-7 h-7 fill-[#E11D48] text-[#E11D48]" />
               )}
               <span>{snapshot.isRecording ? 'Stop Rec' : 'Start Rec'}</span>
             </button>
 
             <button
               type="button"
-              data-testid="remote-pad-pause"
+              data-testid="remote-btn-pause"
+              disabled={!snapshot.isRecording}
               onClick={() =>
-                sendCommand(
+                void sendCommand(
                   'toggle_pause',
                   '',
                   snapshot.isPaused ? 'Resumed recording' : 'Paused recording'
                 )
               }
-              className={`h-20 rounded-2xl border flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold active:scale-[0.98] transition-all ${
+              className={`h-28 rounded-2xl border flex flex-col items-center justify-center gap-2 font-display font-bold text-sm active:scale-95 transition-all disabled:opacity-40 ${
                 snapshot.isPaused
-                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                  : 'bg-[#16161B] border-white/[0.1] text-[#FAFAFA] hover:bg-[#1E1E26]'
+                  ? 'bg-[#F59E0B]/25 border-[#F59E0B] text-[#FDE68A]'
+                  : 'bg-[#16161C] border-white/[0.1] text-[#FAFAFA]'
               }`}
             >
-              {snapshot.isPaused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
+              {snapshot.isPaused ? <Play className="w-7 h-7" /> : <Pause className="w-7 h-7" />}
               <span>{snapshot.isPaused ? 'Resume' : 'Pause Rec'}</span>
             </button>
 
             <button
               type="button"
-              data-testid="remote-pad-replay"
-              onClick={() => sendCommand('instant_replay', '', 'Triggered Instant Replay')}
-              className="h-20 rounded-2xl bg-[#16161B] hover:bg-[#1E1E26] border border-white/[0.1] flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold text-[#FAFAFA] active:scale-[0.98] transition-all"
-            >
-              <History className="w-5 h-5 text-[#38BDF8]" />
-              <span>Instant Replay</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="remote-pad-mic"
+              data-testid="remote-btn-mic"
               onClick={() =>
-                sendCommand(
+                void sendCommand(
                   'toggle_mic_mute',
                   '',
-                  snapshot.micMuted ? 'Unmuted Microphone' : 'Muted Microphone'
+                  snapshot.micMuted ? 'Microphone unmuted' : 'Microphone muted'
                 )
               }
-              className={`h-20 rounded-2xl border flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold active:scale-[0.98] transition-all ${
+              className={`h-24 rounded-2xl border flex flex-col items-center justify-center gap-2 font-semibold text-xs active:scale-95 transition-all ${
                 snapshot.micMuted
-                  ? 'bg-[#E11D48]/20 border-[#E11D48]/50 text-[#FDA4AF]'
-                  : 'bg-[#16161B] border-white/[0.1] text-[#FAFAFA] hover:bg-[#1E1E26]'
+                  ? 'bg-[#E11D48]/20 border-[#E11D48]/60 text-[#FDA4AF]'
+                  : 'bg-[#16161C] border-white/[0.1] text-[#FAFAFA]'
               }`}
             >
-              {snapshot.micMuted ? (
-                <MicOff className="w-5 h-5 text-[#FB7185]" />
-              ) : (
-                <Mic className="w-5 h-5 text-[#34D399]" />
-              )}
+              {snapshot.micMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6 text-[#34D399]" />}
               <span>{snapshot.micMuted ? 'Mic Muted' : 'Mic Live'}</span>
             </button>
 
             <button
               type="button"
-              data-testid="remote-pad-privacy"
+              data-testid="remote-btn-privacy"
               onClick={() =>
-                sendCommand(
+                void sendCommand(
                   'toggle_privacy',
                   '',
                   snapshot.privacyShield ? 'Privacy Shield OFF' : 'Privacy Shield ON'
                 )
               }
-              className={`h-20 rounded-2xl border flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold active:scale-[0.98] transition-all ${
+              className={`h-24 rounded-2xl border flex flex-col items-center justify-center gap-2 font-semibold text-xs active:scale-95 transition-all ${
                 snapshot.privacyShield
-                  ? 'bg-[#E11D48]/20 border-[#E11D48]/50 text-[#FDA4AF]'
-                  : 'bg-[#16161B] border-white/[0.1] text-[#FAFAFA] hover:bg-[#1E1E26]'
+                  ? 'bg-[#E11D48]/25 border-[#E11D48] text-[#FDA4AF]'
+                  : 'bg-[#16161C] border-white/[0.1] text-[#FAFAFA]'
               }`}
             >
               {snapshot.privacyShield ? (
-                <ShieldAlert className="w-5 h-5 text-[#FB7185]" />
+                <ShieldOff className="w-6 h-6" />
               ) : (
-                <Shield className="w-5 h-5 text-[#A1A1AA]" />
+                <Shield className="w-6 h-6 text-[#38BDF8]" />
               )}
               <span>{snapshot.privacyShield ? 'Shield Active' : 'Privacy Shield'}</span>
             </button>
 
             <button
               type="button"
-              data-testid="remote-pad-screenshot"
-              onClick={() => sendCommand('screenshot', '', 'Captured PNG Screenshot')}
-              className="h-20 rounded-2xl bg-[#16161B] hover:bg-[#1E1E26] border border-white/[0.1] flex flex-col items-center justify-center gap-1.5 font-display text-sm font-semibold text-[#FAFAFA] active:scale-[0.98] transition-all"
+              onClick={() => void sendCommand('instant_replay', '', 'Triggered Instant Replay')}
+              className="h-24 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-center justify-center gap-2 font-semibold text-xs text-[#FAFAFA] active:scale-95 transition-all"
             >
-              <Camera className="w-5 h-5 text-[#FBBF24]" />
+              <History className="w-6 h-6 text-[#FB7185]" />
+              <span>Instant Replay</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void sendCommand('screenshot', '', 'Captured Screenshot')}
+              className="h-24 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-center justify-center gap-2 font-semibold text-xs text-[#FAFAFA] active:scale-95 transition-all"
+            >
+              <Camera className="w-6 h-6 text-[#A78BFA]" />
               <span>Screenshot</span>
             </button>
-          </div>
-        </section>
 
-        {/* Scene Switcher */}
-        <section className="space-y-2">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-            Scenes
-          </h2>
-          <div className="grid grid-cols-2 gap-2">
-            {snapshot.scenes.slice(0, 6).map((sc) => {
-              const active = sc.id === snapshot.activeSceneId;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => sendCommand('switch_scene', sc.id, `Switched to ${sc.name}`)}
-                  className={`px-3 py-3 rounded-xl border text-left text-xs font-semibold truncate active:scale-[0.98] transition-all ${
-                    active
-                      ? 'bg-[#FAFAFA] text-[#09090B] border-white'
-                      : 'bg-[#16161B] text-[#E4E4E7] border-white/[0.09] hover:bg-[#1F1F27]'
-                  }`}
-                >
-                  {sc.name}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Soundboard & Quick Alert */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-              Soundboard &amp; Alerts
-            </h2>
             <button
               type="button"
-              onClick={() => sendCommand('trigger_alert', 'follow', 'Triggered Follower Alert')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E11D48]/15 border border-[#E11D48]/35 text-[11px] font-semibold text-[#FDA4AF]"
+              onClick={() => void sendCommand('save_replay', '', 'Saved Rolling Replay')}
+              className="h-20 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-center justify-center gap-1.5 font-semibold text-xs text-[#FAFAFA] active:scale-95 transition-all"
             >
-              <Bell className="w-3 h-3" />
-              <span>Pop Alert</span>
+              <Zap className="w-5 h-5 text-[#FBBF24]" />
+              <span>Save Replay Clip</span>
             </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {snapshot.soundPads.slice(0, 6).map((pad) => (
-              <button
-                key={pad.id}
-                type="button"
-                onClick={() => sendCommand('play_sfx', pad.id, `Played ${pad.label}`)}
-                className="flex items-center gap-2 px-3 py-3 rounded-xl bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-semibold text-[#FAFAFA] active:scale-[0.98] transition-all"
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: pad.accent }}
-                />
-                <Music2 className="w-3.5 h-3.5 text-[#A1A1AA] shrink-0" />
-                <span className="truncate">{pad.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
 
-        {/* Countdown Timer Remote Controls */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <Timer className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                Countdown Timer
-              </h2>
-            </div>
-            <span className="font-mono text-xs font-bold text-[#FAFAFA]">
-              {formatCountdownTimer(snapshot.timerRemainingSec ?? 300)}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              data-testid="remote-toggle-timer"
+              onClick={() => void sendCommand('trigger_alert', '', 'Fired Stream Alert')}
+              className="h-20 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-center justify-center gap-1.5 font-semibold text-xs text-[#FAFAFA] active:scale-95 transition-all"
+            >
+              <Bell className="w-5 h-5 text-[#34D399]" />
+              <span>Fire Alert Banner</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="remote-btn-timer"
               onClick={() =>
-                sendCommand(
+                void sendCommand(
                   'toggle_timer',
                   '',
                   snapshot.timerRunning ? 'Paused Countdown Timer' : 'Started Countdown Timer'
                 )
               }
-              className={`inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-xs font-semibold active:scale-[0.98] ${
+              className={`h-20 rounded-2xl border flex flex-col items-center justify-center gap-1 font-semibold text-xs active:scale-95 transition-all ${
                 snapshot.timerRunning
-                  ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
-                  : 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#7DD3FC]'
+                  ? 'bg-[#E11D48]/20 border-[#E11D48] text-[#FDA4AF]'
+                  : 'bg-[#16161C] border-white/[0.1] text-[#FAFAFA]'
               }`}
             >
-              {snapshot.timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{snapshot.timerRunning ? 'Pause Timer' : 'Start Timer'}</span>
+              <Timer className="w-5 h-5 text-[#FB7185]" />
+              <span>
+                {snapshot.timerRunning ? 'Pause' : 'Start'}{' '}
+                {formatCountdownTimer(snapshot.timerRemainingSec ?? 300)}
+              </span>
             </button>
+
             <button
               type="button"
-              data-testid="remote-reset-timer"
-              onClick={() => sendCommand('reset_timer', '', 'Reset Countdown Timer')}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#16161B] border border-white/[0.1] text-xs font-semibold text-[#E4E4E7] active:scale-[0.98]"
+              onClick={() => void sendCommand('reset_timer', '', 'Reset Countdown Timer')}
+              className="h-20 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-center justify-center gap-1 font-semibold text-xs text-[#FAFAFA] active:scale-95 transition-all"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-5 h-5 text-[#A1A1AA]" />
               <span>Reset Timer</span>
             </button>
           </div>
-        </section>
+        )}
 
-        {/* Win / Kill / Death Counter Pads */}
-        <section className="space-y-2 pb-4">
-          <div className="flex items-center gap-1.5">
-            <Trophy className="w-3.5 h-3.5 text-[#34D399]" />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-              On-Stream K/D Counter
-            </h2>
+        {activeSection === 'scenes' && (
+          <div className="grid grid-cols-2 gap-3">
+            {snapshot.scenes.map((sc) => {
+              const active = sc.id === snapshot.activeSceneId;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => void sendCommand('switch_scene', sc.id, `Scene: ${sc.name}`)}
+                  className={`h-24 p-3 rounded-2xl border flex flex-col items-start justify-between text-left active:scale-95 transition-all ${
+                    active
+                      ? 'bg-[#FAFAFA] text-[#09090B] border-white font-bold'
+                      : 'bg-[#16161C] text-[#FAFAFA] border-white/[0.1] font-semibold'
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[10px] uppercase tracking-wider ${
+                      active ? 'text-[#E11D48]' : 'text-[#71717A]'
+                    }`}
+                  >
+                    {active ? 'ON AIR' : 'SCENE'}
+                  </span>
+                  <span className="text-xs leading-tight line-clamp-2">{sc.name}</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              data-testid="remote-inc-win"
-              onClick={() => sendCommand('inc_win', '', 'Added +1 Win')}
-              className="py-3 rounded-xl bg-[#10B981]/15 border border-[#10B981]/35 text-center active:scale-[0.98]"
-            >
-              <div className="font-mono text-base font-bold text-[#34D399]">{snapshot.wins}</div>
-              <div className="text-[11px] font-semibold text-[#D4D4D8]">+1 Win</div>
-            </button>
-            <button
-              type="button"
-              data-testid="remote-inc-kill"
-              onClick={() => sendCommand('inc_kill', '', 'Added +1 Kill')}
-              className="py-3 rounded-xl bg-[#16161B] border border-white/[0.1] text-center active:scale-[0.98]"
-            >
-              <div className="font-mono text-base font-bold text-[#FAFAFA]">{snapshot.kills}</div>
-              <div className="text-[11px] font-semibold text-[#D4D4D8]">+1 Kill</div>
-            </button>
-            <button
-              type="button"
-              data-testid="remote-inc-death"
-              onClick={() => sendCommand('inc_death', '', 'Added +1 Death')}
-              className="py-3 rounded-xl bg-[#16161B] border border-white/[0.1] text-center active:scale-[0.98]"
-            >
-              <div className="font-mono text-base font-bold text-[#FB7185]">{snapshot.deaths}</div>
-              <div className="text-[11px] font-semibold text-[#D4D4D8]">+1 Death</div>
-            </button>
+        )}
+
+        {activeSection === 'sfx' && (
+          <div className="grid grid-cols-2 gap-3">
+            {snapshot.soundPads.map((pad) => (
+              <button
+                key={pad.id}
+                type="button"
+                onClick={() => void sendCommand('play_sfx', pad.id, `Played ${pad.label}`)}
+                className="h-24 p-3 rounded-2xl bg-[#16161C] border border-white/[0.1] flex flex-col items-start justify-between text-left active:scale-95 transition-all"
+                style={{ borderTopWidth: 3, borderTopColor: pad.accent || '#E11D48' }}
+              >
+                <Volume2 className="w-4 h-4 text-[#A1A1AA]" />
+                <span className="text-xs font-bold text-[#FAFAFA]">{pad.label}</span>
+              </button>
+            ))}
           </div>
-        </section>
+        )}
+
+        {activeSection === 'stats' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="p-3 rounded-2xl bg-[#141418] border border-white/[0.08]">
+                <div className="text-[10px] uppercase text-[#71717A]">Wins</div>
+                <div className="font-mono text-2xl font-bold text-[#34D399] mt-1 tabular-nums">
+                  {snapshot.wins}
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-[#141418] border border-white/[0.08]">
+                <div className="text-[10px] uppercase text-[#71717A]">Kills</div>
+                <div className="font-mono text-2xl font-bold text-[#FAFAFA] mt-1 tabular-nums">
+                  {snapshot.kills}
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-[#141418] border border-white/[0.08]">
+                <div className="text-[10px] uppercase text-[#71717A]">Deaths</div>
+                <div className="font-mono text-2xl font-bold text-[#FB7185] mt-1 tabular-nums">
+                  {snapshot.deaths}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void sendCommand('inc_win', '', '+1 Win')}
+                className="h-20 rounded-2xl bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-bold text-[#6EE7B7] active:scale-95 transition-all"
+              >
+                +1 Win
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendCommand('inc_kill', '', '+1 Kill')}
+                className="h-20 rounded-2xl bg-[#16161C] border border-white/[0.15] text-xs font-bold text-[#FAFAFA] active:scale-95 transition-all"
+              >
+                +1 Kill
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendCommand('inc_death', '', '+1 Death')}
+                className="h-20 rounded-2xl bg-[#E11D48]/15 border border-[#E11D48]/40 text-xs font-bold text-[#FDA4AF] active:scale-95 transition-all"
+              >
+                +1 Death
+              </button>
+            </div>
+          </div>
+        )}
       </main>
+
+      {/* Action Confirmation Toast */}
+      {lastActionFeedback && (
+        <div
+          role="status"
+          data-testid="remote-feedback-toast"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-[#FAFAFA] text-[#09090B] text-xs font-bold shadow-xl flex items-center gap-1.5 z-30"
+        >
+          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
+          <span>{lastActionFeedback}</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -58,7 +58,7 @@ import { DiskTargetInfo, StudioMediaEngine } from '../engine/mediaEngine';
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import {
   computeCompositorFrameIntervalMs,
-  computePreviewBackingSize,
+  computeProgramBackingSize,
 } from '../utils/companionBridge';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { DiskSpaceHealth } from '../utils/marathonSafety';
@@ -83,6 +83,7 @@ import {
   getFormatSpec,
   getResolutionSpec,
   KNOWN_GAMES,
+  resolveOutputResolution,
 } from '../utils/gameDetection';
 import {
   PinnedChatOverlay,
@@ -460,13 +461,18 @@ export function StudioView({
   const liveCaptionTextRef = useRef(liveCaptionText);
   liveCaptionTextRef.current = liveCaptionText;
 
-  const resSpec = getResolutionSpec(state.settings.resolution);
+  const recordingResSpec = resolveOutputResolution(state.settings);
+  const resSpec = isLive && !isRecording ? getResolutionSpec(streamConfig.resolution) : recordingResSpec;
   const formatSpec = getFormatSpec(state.settings.format);
   const isVerticalCanvas = resSpec.orientation === 'vertical';
-  const progBacking = computePreviewBackingSize(
-    isVerticalCanvas,
-    lowOverheadPreview && !isRecording && !isLive
-  );
+  const progBacking = computeProgramBackingSize({
+    targetWidth: resSpec.width,
+    targetHeight: resSpec.height,
+    isRecording,
+    isLive,
+    replayBufferActive,
+    lowOverheadPreview,
+  });
   const progBackingW = progBacking.width;
   const progBackingH = progBacking.height;
   const prevBackingW = isVerticalCanvas ? 360 : 640;

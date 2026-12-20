@@ -1,9 +1,15 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
+import {
+  isValidRemoteCommand,
+  RemoteRelayStore,
+  sanitizeRemoteSessionId,
+} from './src/utils/remoteRelay.ts';
 import { type AppUpdateManifest, buildServerUpdateManifest, KEXO_RELEASE_HIGHLIGHTS } from './src/utils/appUpdater.ts';
 import {
   buildWindowsCompanionScript,
@@ -39,6 +45,33 @@ interface GuestSignalRoom {
 
 const guestSignalRooms = new Map<string, GuestSignalRoom>();
 const GUEST_ROOM_TTL_MS = 15 * 60 * 1000;
+const remoteRelayStore = new RemoteRelayStore();
+
+function getLocalLanIpv4Addresses(): string[] {
+  const results: string[] = [];
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      if (
+        info &&
+        info.family === 'IPv4' &&
+        !info.internal &&
+        info.address &&
+        !info.address.startsWith('169.254.')
+      ) {
+        results.push(info.address);
+      }
+    }
+  }
+  const unique = Array.from(new Set(results));
+  unique.sort((a, b) => {
+    const score = (ip: string) =>
+      ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : ip.startsWith('172.') ? 2 : 3;
+    return score(a) - score(b);
+  });
+  return unique;
+}
 
 function pruneExpiredGuestRooms() {
   const now = Date.now();
@@ -278,6 +311,144 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.use('/api/guest', express.json({ limit: '128kb' }));
+  app.use('/api/remote', express.json({ limit: '128kb' }));
+
+  // Discover LAN IPv4 addresses so Phone Stream Deck QR codes work over local Wi-Fi
+  app.get('/api/network-info', (req, res) => {
+    const rawHost = String(req.get('host') || `localhost:${PORT}`).trim();
+    const portMatch = rawHost.match(/:(\d{1,5})$/);
+    const activePort = portMatch ? Number(portMatch[1]) : PORT;
+    const lanAddresses = getLocalLanIpv4Addresses();
+    const lanUrls = lanAddresses.map((ip) => `http://${ip}:${activePort}`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      port: activePort,
+      lanAddresses,
+      lanUrls,
+    });
+  });
+
+  // Real-time zero-login cross-device Phone Stream Deck relay (HTTP + Server-Sent Events)
+  app.post('/api/remote/:sessionId/state', (req, res) => {
+    const sessionId = sanitizeRemoteSessionId(req.params.sessionId);
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: 'Invalid remote session ID.' });
+      return;
+    }
+    const body = (req.body || {}) as { snapshot?: unknown };
+    if (!body.snapshot || typeof body.snapshot !== 'object') {
+      res.status(400).json({ ok: false, error: 'Missing snapshot payload.' });
+      return;
+    }
+    const result = remoteRelayStore.updateHostState(
+      sessionId,
+      body.snapshot as Parameters<RemoteRelayStore['updateHostState']>[1]
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, ...result });
+  });
+
+  app.get('/api/remote/:sessionId/state', (req, res) => {
+    const sessionId = sanitizeRemoteSessionId(req.params.sessionId);
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: 'Invalid remote session ID.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, ...remoteRelayStore.getState(sessionId) });
+  });
+
+  app.post('/api/remote/:sessionId/command', (req, res) => {
+    const sessionId = sanitizeRemoteSessionId(req.params.sessionId);
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: 'Invalid remote session ID.' });
+      return;
+    }
+    const body = (req.body || {}) as { command?: unknown; arg?: unknown; nonce?: unknown };
+    if (!isValidRemoteCommand(body.command)) {
+      res.status(400).json({ ok: false, error: 'Unsupported remote command.' });
+      return;
+    }
+    const arg = typeof body.arg === 'string' ? body.arg : '';
+    const nonce = typeof body.nonce === 'number' ? body.nonce : Date.now();
+    const entry = remoteRelayStore.pushCommand(sessionId, body.command, arg, nonce);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, seq: entry.seq, nonce: entry.nonce });
+  });
+
+  app.get('/api/remote/:sessionId/commands', (req, res) => {
+    const sessionId = sanitizeRemoteSessionId(req.params.sessionId);
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: 'Invalid remote session ID.' });
+      return;
+    }
+    const since = Math.max(0, Number.parseInt(String(req.query.since || '0'), 10) || 0);
+    const commands = remoteRelayStore.getCommandsSince(sessionId, since);
+    const stateInfo = remoteRelayStore.getState(sessionId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      commands,
+      connectedPhones: stateInfo.connectedPhones,
+    });
+  });
+
+  app.get('/api/remote/:sessionId/events', (req, res) => {
+    const sessionId = sanitizeRemoteSessionId(req.params.sessionId);
+    const role = req.query.role === 'host' ? 'host' : 'phone';
+    const since = Math.max(0, Number.parseInt(String(req.query.since || '0'), 10) || 0);
+    if (!sessionId) {
+      res.status(400).json({ ok: false, error: 'Invalid remote session ID.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (eventName: string, data: unknown) => {
+      try {
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        // ignore write after close
+      }
+    };
+
+    const unsubscribe = remoteRelayStore.subscribe(sessionId, role, (ev) => {
+      writeEvent(ev.type, ev.data);
+    });
+
+    const current = remoteRelayStore.getState(sessionId);
+    writeEvent('clients', {
+      connectedPhones: current.connectedPhones,
+      hostConnected: current.hostConnected,
+    });
+
+    if (role === 'phone' && current.snapshot) {
+      writeEvent('state', { snapshot: current.snapshot });
+    } else if (role === 'host') {
+      const missed = remoteRelayStore.getCommandsSince(sessionId, since);
+      for (const cmd of missed) {
+        writeEvent('command', cmd);
+      }
+    }
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        // ignore
+      }
+    }, 15_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
 
   // Built-in WebRTC Co-Stream Guest Cam signaling (zero-account room relay, 15-min TTL)
   app.post('/api/guest/signal', (req, res) => {

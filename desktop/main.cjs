@@ -16,19 +16,47 @@ const {
 } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
 
 let mainWindow = null;
 let hudWindow = null;
+let hudTopmostTimer = null;
 let tray = null;
 let staticServer = null;
 let localAppOrigin = '';
+let localServerPort = 0;
 let isQuitting = false;
+
+/** Active native Node.js disk write streams for 100GB+ zero-RAM recording */
+const activeDiskStreams = new Map();
+let diskStreamCounter = 0;
+
+/** In-memory LAN Phone Remote Deck relay (zero-login, works 100% offline over Wi-Fi) */
+const remoteSessions = new Map();
+const VALID_REMOTE_COMMANDS = new Set([
+  'idle',
+  'toggle_record',
+  'toggle_pause',
+  'save_replay',
+  'instant_replay',
+  'toggle_mic_mute',
+  'toggle_privacy',
+  'screenshot',
+  'switch_scene',
+  'play_sfx',
+  'trigger_alert',
+  'inc_win',
+  'inc_kill',
+  'inc_death',
+  'toggle_timer',
+  'reset_timer',
+]);
 
 let liveState = {
   isRecording: false,
@@ -37,9 +65,35 @@ let liveState = {
   recordDurationSec: 0,
   liveFps: 60,
   gameName: '',
-  hudEnabled: false,
+  hudEnabled: true,
   hudCorner: 'top-right',
+  hudOpacity: 0.92,
+  hudShowFps: true,
+  hudShowTimer: true,
+  hudShowGameName: true,
+  resolutionLabel: '1920×1080',
+  bitrateKbps: 16000,
+  codecLabel: 'VP9',
+  micMuted: false,
   privacyShieldActive: false,
+  hotkeyStart: 'F9',
+  hotkeyPause: 'F10',
+  hotkeyStop: 'Shift+F9',
+};
+
+let activeHotkeysConfig = {
+  enabled: true,
+  hotkeys: {
+    startRecord: 'F9',
+    pauseResume: 'F10',
+    stopRecord: 'Shift+F9',
+    toggleHud: 'F8',
+    privacyShield: 'F7',
+    screenshot: 'F11',
+    saveReplay: 'F6',
+    toggleMuteMic: 'Ctrl+Shift+M',
+    transition: 'Space',
+  },
 };
 
 const MIME_TYPES = {
@@ -84,10 +138,245 @@ function resolveWebDistDir() {
   return null;
 }
 
+function getLanIpv4Addresses() {
+  const ifaces = os.networkInterfaces();
+  const addresses = [];
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (
+        entry.family === 'IPv4' &&
+        !entry.internal &&
+        entry.address &&
+        !entry.address.startsWith('169.254.')
+      ) {
+        addresses.push(entry.address);
+      }
+    }
+  }
+  const unique = Array.from(new Set(addresses));
+  unique.sort((a, b) => {
+    const score = (ip) =>
+      ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : ip.startsWith('172.') ? 2 : 3;
+    return score(a) - score(b);
+  });
+  return unique;
+}
+
+function sanitizeRemoteSessionId(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return /^[A-Za-z0-9_-]{4,64}$/.test(trimmed) ? trimmed : null;
+}
+
+function getOrCreateRemoteSession(sessionId) {
+  let rec = remoteSessions.get(sessionId);
+  if (!rec) {
+    rec = {
+      snapshot: null,
+      commands: [],
+      nextSeq: 1,
+      hostClients: new Set(),
+      remoteClients: new Set(),
+      updatedAt: Date.now(),
+    };
+    remoteSessions.set(sessionId, rec);
+  }
+  return rec;
+}
+
+function writeSseEvent(res, eventName, data) {
+  try {
+    res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    // closed client socket
+  }
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total <= 512 * 1024) chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', () => resolve({}));
+  });
+}
+
+function handleEmbeddedApi(req, res, reqUrl) {
+  const pathname = reqUrl.pathname;
+
+  if (pathname === '/api/network-info' && req.method === 'GET') {
+    const lanAddresses = getLanIpv4Addresses();
+    const port = localServerPort || 3000;
+    const lanUrls = lanAddresses.map((ip) => `http://${ip}:${port}`);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        port,
+        lanAddresses,
+        lanUrls,
+        preferredOrigin: lanUrls[0] || localAppOrigin,
+      })
+    );
+    return true;
+  }
+
+  const remoteMatch = pathname.match(/^\/api\/remote\/([^/]+)\/(state|command|commands|events)$/);
+  if (!remoteMatch) return false;
+
+  const sessionId = sanitizeRemoteSessionId(remoteMatch[1]);
+  const endpoint = remoteMatch[2];
+  if (!sessionId) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Invalid remote session ID.' }));
+    return true;
+  }
+
+  const rec = getOrCreateRemoteSession(sessionId);
+
+  if (endpoint === 'state' && req.method === 'POST') {
+    readJsonBody(req).then((body) => {
+      const snap = body && typeof body === 'object' ? (body.snapshot || body) : null;
+      if (!snap || typeof snap !== 'object') {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Missing state snapshot.' }));
+        return;
+      }
+      rec.snapshot = snap;
+      rec.updatedAt = Date.now();
+      for (const client of rec.remoteClients) {
+        writeSseEvent(client, 'state', snap);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, remoteCount: rec.remoteClients.size }));
+    });
+    return true;
+  }
+
+  if (endpoint === 'state' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        sessionId,
+        snapshot: rec.snapshot,
+        updatedAt: rec.updatedAt,
+        remoteCount: rec.remoteClients.size,
+        hostCount: rec.hostClients.size,
+      })
+    );
+    return true;
+  }
+
+  if (endpoint === 'command' && req.method === 'POST') {
+    readJsonBody(req).then((body) => {
+      const command = body && typeof body.command === 'string' ? body.command : '';
+      if (!VALID_REMOTE_COMMANDS.has(command)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Invalid remote command.' }));
+        return;
+      }
+      const item = {
+        seq: rec.nextSeq++,
+        command,
+        arg: typeof body.arg === 'string' ? body.arg.slice(0, 120) : '',
+        nonce:
+          typeof body.nonce === 'number' && Number.isFinite(body.nonce) ? body.nonce : Date.now(),
+        ts: Date.now(),
+      };
+      rec.commands.push(item);
+      if (rec.commands.length > 60) rec.commands.splice(0, rec.commands.length - 60);
+      rec.updatedAt = Date.now();
+      for (const host of rec.hostClients) {
+        writeSseEvent(host, 'command', item);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, seq: item.seq, hostCount: rec.hostClients.size }));
+    });
+    return true;
+  }
+
+  if (endpoint === 'commands' && req.method === 'GET') {
+    const since = Number(reqUrl.searchParams.get('since') || 0);
+    const items = rec.commands.filter((c) => c.seq > since);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        commands: items,
+        remoteCount: rec.remoteClients.size,
+      })
+    );
+    return true;
+  }
+
+  if (endpoint === 'events' && req.method === 'GET') {
+    const role = reqUrl.searchParams.get('role') === 'host' ? 'host' : 'remote';
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write('retry: 1500\n\n');
+
+    if (role === 'host') {
+      rec.hostClients.add(res);
+      writeSseEvent(res, 'clients', { remoteCount: rec.remoteClients.size });
+    } else {
+      rec.remoteClients.add(res);
+      if (rec.snapshot) {
+        writeSseEvent(res, 'state', rec.snapshot);
+      }
+      for (const host of rec.hostClients) {
+        writeSseEvent(host, 'clients', { remoteCount: rec.remoteClients.size });
+      }
+    }
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      if (role === 'host') {
+        rec.hostClients.delete(res);
+      } else {
+        rec.remoteClients.delete(res);
+        for (const host of rec.hostClients) {
+          writeSseEvent(host, 'clients', { remoteCount: rec.remoteClients.size });
+        }
+      }
+    });
+    return true;
+  }
+
+  return false;
+}
+
 /**
- * Serves the bundled Vite production app over a strict loopback-only HTTP server
- * (127.0.0.1 on an ephemeral OS port) so WebRTC, MediaRecorder, OPFS, File System Access,
- * and AudioWorklet run inside a secure localhost origin completely offline.
+ * Serves the bundled Vite production app + LAN Phone QR Remote Deck Relay over
+ * 0.0.0.0 so the native desktop window loads offline via http://127.0.0.1:<port>
+ * while any phone on the same Wi-Fi can scan the QR code and connect via LAN IP.
  */
 function startLocalBundleServer(distDir) {
   return new Promise((resolve, reject) => {
@@ -95,6 +384,10 @@ function startLocalBundleServer(distDir) {
     const server = http.createServer((req, res) => {
       try {
         const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        if (handleEmbeddedApi(req, res, reqUrl)) {
+          return;
+        }
+
         let relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, '');
         if (!relPath) relPath = 'index.html';
 
@@ -123,13 +416,14 @@ function startLocalBundleServer(distDir) {
     });
 
     server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, '0.0.0.0', () => {
       const addr = server.address();
       if (!addr || typeof addr === 'string') {
-        reject(new Error('Failed to bind local loopback port.'));
+        reject(new Error('Failed to bind local desktop server port.'));
         return;
       }
-      resolve({ server, origin: `http://127.0.0.1:${addr.port}` });
+      localServerPort = addr.port;
+      resolve({ server, origin: `http://127.0.0.1:${addr.port}/?studio=1` });
     });
   });
 }
@@ -143,21 +437,38 @@ function sendHotkeyToStudio(action) {
 function positionHudWindow() {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const display = screen.getPrimaryDisplay();
-  const { x, y, width, height } = display.workArea;
-  const hudW = 264;
-  const hudH = 68;
-  const margin = 16;
+  const { x, y, width, height } = display.bounds;
+  const hudW = 324;
+  const hudH = 92;
+  const margin = 18;
   const corner = String(liveState.hudCorner || 'top-right');
   const targetX = corner.includes('left') ? x + margin : x + width - hudW - margin;
   const targetY = corner.includes('bottom') ? y + height - hudH - margin : y + margin;
   hudWindow.setBounds({ x: targetX, y: targetY, width: hudW, height: hudH });
 }
 
+function startHudTopmostHeartbeat() {
+  if (hudTopmostTimer) return;
+  hudTopmostTimer = setInterval(() => {
+    if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
+      hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+      hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+  }, 1500);
+}
+
+function stopHudTopmostHeartbeat() {
+  if (hudTopmostTimer) {
+    clearInterval(hudTopmostTimer);
+    hudTopmostTimer = null;
+  }
+}
+
 function ensureHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) return hudWindow;
   hudWindow = new BrowserWindow({
-    width: 264,
-    height: 68,
+    width: 324,
+    height: 92,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -178,17 +489,22 @@ function ensureHudWindow() {
   // Hide HUD from screen capture on Windows & macOS so recordings stay clean
   hudWindow.setContentProtection(true);
   hudWindow.setIgnoreMouseEvents(true, { forward: true });
-  hudWindow.setAlwaysOnTop(true, 'screen-saver');
+  hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  hudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   positionHudWindow();
   hudWindow.loadFile(path.join(__dirname, 'hud.html'));
   hudWindow.on('closed', () => {
     hudWindow = null;
+    stopHudTopmostHeartbeat();
   });
   return hudWindow;
 }
 
 function syncHudWindow() {
-  if (!liveState.hudEnabled) {
+  // Show HUD whenever explicitly enabled OR while actively recording/live if HUD is not disabled
+  const shouldShow = Boolean(liveState.hudEnabled);
+  if (!shouldShow) {
+    stopHudTopmostHeartbeat();
     if (hudWindow && !hudWindow.isDestroyed()) {
       hudWindow.hide();
     }
@@ -196,9 +512,11 @@ function syncHudWindow() {
   }
   const win = ensureHudWindow();
   positionHudWindow();
+  win.setAlwaysOnTop(true, 'screen-saver', 1);
   if (!win.isVisible()) {
     win.showInactive();
   }
+  startHudTopmostHeartbeat();
   if (!win.webContents.isLoading()) {
     win.webContents.send('kexo:hud-state', liveState);
   } else {
@@ -212,14 +530,19 @@ function syncHudWindow() {
 
 function updateTrayMenu() {
   if (!tray) return;
+  const hk = activeHotkeysConfig.hotkeys || {};
+  const startKey = hk.startRecord || 'F9';
+  const pauseKey = hk.pauseResume || 'F10';
+  const hudKey = hk.toggleHud || 'F8';
+  const shieldKey = hk.privacyShield || 'F7';
   const recLabel = liveState.isRecording
     ? liveState.isPaused
-      ? 'Resume Recording (F10)'
-      : 'Stop Recording (F9)'
-    : 'Start Recording (F9)';
+      ? `Resume Recording (${pauseKey})`
+      : `Stop Recording (${startKey})`
+    : `Start Recording (${startKey})`;
   const menu = Menu.buildFromTemplate([
     {
-      label: `Kexo Studio v${APP_VERSION}`,
+      label: `Kexo Studio v${APP_VERSION} (Native)`,
       enabled: false,
     },
     { type: 'separator' },
@@ -237,11 +560,18 @@ function updateTrayMenu() {
       click: () => sendHotkeyToStudio('toggle_record'),
     },
     {
-      label: liveState.hudEnabled ? 'Hide In-Game HUD (F8)' : 'Show In-Game HUD (F8)',
+      label: liveState.isPaused ? `Resume (${pauseKey})` : `Pause (${pauseKey})`,
+      enabled: liveState.isRecording,
+      click: () => sendHotkeyToStudio('pause_resume'),
+    },
+    {
+      label: liveState.hudEnabled ? `Hide In-Game HUD (${hudKey})` : `Show In-Game HUD (${hudKey})`,
       click: () => sendHotkeyToStudio('toggle_hud'),
     },
     {
-      label: liveState.privacyShieldActive ? 'Disable Privacy Shield (F7)' : 'Enable Privacy Shield (F7)',
+      label: liveState.privacyShieldActive
+        ? `Disable Privacy Shield (${shieldKey})`
+        : `Enable Privacy Shield (${shieldKey})`,
       click: () => sendHotkeyToStudio('privacy_shield'),
     },
     { type: 'separator' },
@@ -256,28 +586,80 @@ function updateTrayMenu() {
   tray.setContextMenu(menu);
   tray.setToolTip(
     liveState.isRecording
-      ? 'Kexo Studio — RECORDING'
+      ? `Kexo Studio — RECORDING (${liveState.resolutionLabel})`
       : liveState.isLive
         ? 'Kexo Studio — LIVE'
         : `Kexo Studio v${APP_VERSION}`
   );
 }
 
-function registerGlobalHotkeys() {
+/**
+ * Converts Kexo hotkey strings (e.g., "Ctrl+Shift+M", "F9", "Shift+F9", "Space")
+ * into Electron globalShortcut accelerators.
+ */
+function toElectronAccelerator(hotkeyStr) {
+  if (!hotkeyStr || typeof hotkeyStr !== 'string') return null;
+  const parts = hotkeyStr
+    .split('+')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const mapped = parts.map((part) => {
+    const lower = part.toLowerCase();
+    if (lower === 'ctrl' || lower === 'control') return 'CommandOrControl';
+    if (lower === 'cmd' || lower === 'meta' || lower === 'super') return 'Super';
+    if (lower === 'alt' || lower === 'option') return 'Alt';
+    if (lower === 'shift') return 'Shift';
+    if (lower === 'space' || lower === ' ') return 'Space';
+    if (lower === 'esc' || lower === 'escape') return 'Escape';
+    if (/^f([1-9]|1[0-2])$/i.test(part)) return part.toUpperCase();
+    if (part.length === 1) return part.toUpperCase();
+    return part;
+  });
+
+  // Never globally hijack bare Space across the whole OS (breaks typing in games/apps)
+  if (mapped.length === 1 && mapped[0] === 'Space') {
+    return null;
+  }
+  return mapped.join('+');
+}
+
+function registerDynamicGlobalHotkeys(config) {
+  globalShortcut.unregisterAll();
+  const registered = {};
+  if (!config || config.enabled === false) {
+    return registered;
+  }
+  const hk = config.hotkeys || {};
   const bindings = [
-    ['F9', 'toggle_record'],
-    ['F10', 'pause_resume'],
-    ['F8', 'toggle_hud'],
-    ['F7', 'privacy_shield'],
-    ['Shift+F9', 'stop_record'],
+    ['startRecord', hk.startRecord, 'toggle_record'],
+    ['pauseResume', hk.pauseResume, 'pause_resume'],
+    ['stopRecord', hk.stopRecord, 'stop_record'],
+    ['toggleHud', hk.toggleHud, 'toggle_hud'],
+    ['privacyShield', hk.privacyShield, 'privacy_shield'],
+    ['screenshot', hk.screenshot, 'screenshot'],
+    ['saveReplay', hk.saveReplay, 'save_replay'],
+    ['toggleMuteMic', hk.toggleMuteMic, 'toggle_mute_mic'],
+    ['transition', hk.transition, 'transition'],
   ];
-  for (const [accel, action] of bindings) {
+
+  const seenAccelerators = new Set();
+  for (const [keyName, rawCombo, action] of bindings) {
+    const accel = toElectronAccelerator(rawCombo);
+    if (!accel || seenAccelerators.has(accel)) {
+      registered[keyName] = false;
+      continue;
+    }
+    seenAccelerators.add(accel);
     try {
-      globalShortcut.register(accel, () => sendHotkeyToStudio(action));
+      const ok = globalShortcut.register(accel, () => sendHotkeyToStudio(action));
+      registered[keyName] = Boolean(ok);
     } catch {
-      // Shortcut may already be bound by another desktop app
+      registered[keyName] = false;
     }
   }
+  return registered;
 }
 
 function setupDisplayCaptureHandler() {
@@ -334,6 +716,11 @@ function createApplicationMenu() {
           label: 'Start / Stop Recording',
           accelerator: 'F9',
           click: () => sendHotkeyToStudio('toggle_record'),
+        },
+        {
+          label: 'Pause / Resume Recording',
+          accelerator: 'F10',
+          click: () => sendHotkeyToStudio('pause_resume'),
         },
         {
           label: 'Toggle In-Game HUD',
@@ -426,16 +813,42 @@ async function createMainWindow() {
   await mainWindow.loadURL(localAppOrigin);
 }
 
+function sanitizeFilename(raw) {
+  const base = path.basename(String(raw || 'Kexo_Recording.webm'));
+  const clean = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  return clean || `Kexo_Recording_${Date.now()}.webm`;
+}
+
 function setupIpcHandlers() {
-  ipcMain.handle('kexo:platform-info', () => ({
-    isNativeDesktop: true,
-    platform: process.platform,
-    arch: process.arch,
-    appVersion: APP_VERSION,
-    electronVersion: process.versions.electron,
-    hotkeysSupported: true,
-    captureExcludedHudSupported: IS_WIN || IS_MAC,
-  }));
+  ipcMain.handle('kexo:platform-info', () => {
+    const lanIps = getLanIpv4Addresses();
+    const port = localServerPort || 3000;
+    return {
+      isNativeDesktop: true,
+      platform: process.platform,
+      arch: process.arch,
+      appVersion: APP_VERSION,
+      electronVersion: process.versions.electron,
+      hotkeysSupported: true,
+      captureExcludedHudSupported: IS_WIN || IS_MAC,
+      lanOrigins: lanIps.map((ip) => `http://${ip}:${port}`),
+    };
+  });
+
+  ipcMain.handle('kexo:register-hotkeys', (_event, config) => {
+    if (config && typeof config === 'object') {
+      activeHotkeysConfig = {
+        enabled: config.enabled !== false,
+        hotkeys: {
+          ...activeHotkeysConfig.hotkeys,
+          ...(config.hotkeys || {}),
+        },
+      };
+    }
+    const registered = registerDynamicGlobalHotkeys(activeHotkeysConfig);
+    updateTrayMenu();
+    return { ok: true, registered };
+  });
 
   ipcMain.handle('kexo:sync-state', (_event, patch) => {
     if (!patch || typeof patch !== 'object') return { ok: false };
@@ -453,7 +866,25 @@ function setupIpcHandlers() {
         patch.hudCorner === 'bottom-right'
           ? patch.hudCorner
           : 'top-right',
+      hudOpacity:
+        typeof patch.hudOpacity === 'number'
+          ? Math.max(0.3, Math.min(1, patch.hudOpacity))
+          : 0.92,
+      hudShowFps: patch.hudShowFps !== false,
+      hudShowTimer: patch.hudShowTimer !== false,
+      hudShowGameName: patch.hudShowGameName !== false,
+      resolutionLabel:
+        typeof patch.resolutionLabel === 'string'
+          ? patch.resolutionLabel.slice(0, 32)
+          : '1920×1080',
+      bitrateKbps: Math.max(500, Math.min(250000, Number(patch.bitrateKbps) || 16000)),
+      codecLabel: typeof patch.codecLabel === 'string' ? patch.codecLabel.slice(0, 24) : 'VP9',
+      micMuted: Boolean(patch.micMuted),
       privacyShieldActive: Boolean(patch.privacyShieldActive),
+      hotkeyStart: typeof patch.hotkeyStart === 'string' ? patch.hotkeyStart.slice(0, 24) : 'F9',
+      hotkeyPause: typeof patch.hotkeyPause === 'string' ? patch.hotkeyPause.slice(0, 24) : 'F10',
+      hotkeyStop:
+        typeof patch.hotkeyStop === 'string' ? patch.hotkeyStop.slice(0, 24) : 'Shift+F9',
     };
     syncHudWindow();
     updateTrayMenu();
@@ -484,6 +915,56 @@ function setupIpcHandlers() {
     }
     return { ok: true, path: result.filePaths[0] };
   });
+
+  // Native Node.js direct-to-disk recording stream (100GB+ zero-RAM capture)
+  ipcMain.handle('kexo:disk-open', (_event, opts) => {
+    try {
+      const safeName = sanitizeFilename(opts?.filename);
+      const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
+      const targetDir =
+        opts?.directoryPath && typeof opts.directoryPath === 'string' && fs.existsSync(opts.directoryPath)
+          ? opts.directoryPath
+          : defaultDir;
+      fs.mkdirSync(targetDir, { recursive: true });
+      const filePath = path.join(targetDir, safeName);
+      const stream = fs.createWriteStream(filePath);
+      const streamId = `kexo-disk-${++diskStreamCounter}`;
+      activeDiskStreams.set(streamId, { stream, filePath, totalBytes: 0 });
+      return { ok: true, streamId, filePath };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to open native disk file.',
+      };
+    }
+  });
+
+  ipcMain.handle('kexo:disk-write', (_event, streamId, bytes) => {
+    const entry = activeDiskStreams.get(streamId);
+    if (!entry) return { ok: false, error: 'Stream closed.' };
+    try {
+      const buf = Buffer.from(bytes);
+      entry.stream.write(buf);
+      entry.totalBytes += buf.length;
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Disk write failed.',
+      };
+    }
+  });
+
+  ipcMain.handle('kexo:disk-close', (_event, streamId) => {
+    const entry = activeDiskStreams.get(streamId);
+    if (!entry) return { ok: false };
+    activeDiskStreams.delete(streamId);
+    return new Promise((resolve) => {
+      entry.stream.end(() => {
+        resolve({ ok: true, filePath: entry.filePath, totalBytes: entry.totalBytes });
+      });
+    });
+  });
 }
 
 // Ensure single native desktop instance
@@ -506,7 +987,7 @@ if (!gotLock) {
     setupIpcHandlers();
 
     if (DEV_URL && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(DEV_URL)) {
-      localAppOrigin = DEV_URL;
+      localAppOrigin = DEV_URL.includes('?') ? DEV_URL : `${DEV_URL}/?studio=1`;
     } else {
       const distDir = resolveWebDistDir();
       if (!distDir) {
@@ -535,7 +1016,7 @@ if (!gotLock) {
       });
     }
 
-    registerGlobalHotkeys();
+    registerDynamicGlobalHotkeys(activeHotkeysConfig);
     await createMainWindow();
 
     app.on('activate', () => {
@@ -548,7 +1029,16 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    stopHudTopmostHeartbeat();
     globalShortcut.unregisterAll();
+    for (const [, entry] of activeDiskStreams) {
+      try {
+        entry.stream.end();
+      } catch {
+        // ignore
+      }
+    }
+    activeDiskStreams.clear();
     staticServer?.close();
   });
 

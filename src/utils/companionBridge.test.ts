@@ -4,6 +4,7 @@ import {
   buildStudioAudioConstraints,
   computeCompositorFrameIntervalMs,
   computePreviewBackingSize,
+  computeProgramBackingSize,
   normalizeDetectedProcessToGame,
   STUDIO_AUDIO_BITRATE_BPS,
   STUDIO_AUDIO_SAMPLE_RATE,
@@ -60,6 +61,39 @@ test('computePreviewBackingSize scales down cleanly in Eco Preview mode', () => 
   assert.deepEqual(computePreviewBackingSize(false, false), { width: 1280, height: 720 });
   assert.deepEqual(computePreviewBackingSize(false, true), { width: 960, height: 540 });
   assert.deepEqual(computePreviewBackingSize(true, true), { width: 540, height: 960 });
+});
+
+test('computeProgramBackingSize outputs true target recording and streaming resolutions without 720p clamping', () => {
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 1920, targetHeight: 1080, isRecording: true, isLive: false, lowOverheadPreview: true }),
+    { width: 1920, height: 1080 }
+  );
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 2560, targetHeight: 1440, isRecording: true, isLive: false, lowOverheadPreview: true }),
+    { width: 2560, height: 1440 }
+  );
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 3840, targetHeight: 2160, isRecording: false, isLive: true, lowOverheadPreview: true }),
+    { width: 3840, height: 2160 }
+  );
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 7680, targetHeight: 4320, isRecording: true, isLive: false, lowOverheadPreview: false }),
+    { width: 7680, height: 4320 }
+  );
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 1080, targetHeight: 1920, isRecording: false, isLive: false, lowOverheadPreview: false }),
+    { width: 1080, height: 1920 }
+  );
+  // Custom ultrawide 2560x1080 stays exact and even
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 2561, targetHeight: 1080, isRecording: true, isLive: false }),
+    { width: 2560, height: 1080 }
+  );
+  // Idle Eco Preview scales proportionally while preserving aspect ratio
+  assert.deepEqual(
+    computeProgramBackingSize({ targetWidth: 3840, targetHeight: 2160, isRecording: false, isLive: false, lowOverheadPreview: true }),
+    { width: 1280, height: 720 }
+  );
 });
 
 test('buildStudioAudioConstraints produces crisp 48kHz stereo unprocessed constraints', () => {
