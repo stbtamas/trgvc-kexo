@@ -1594,7 +1594,7 @@ export function SettingsView({
                 </h2>
               </div>
               <p className="text-xs text-[#A1A1AA] mt-0.5">
-                Part of the TRGVC ecosystem — install immediately on any device as an offline-ready standalone desktop app, or export the Tauri v2 native installer kit.
+                Standalone 100% offline Electron desktop app for Windows (.exe), macOS (.dmg), and Linux (.AppImage / .deb) — zero browser dependency, real OS hotkeys, and capture-excluded In-Game HUD.
               </p>
             </div>
             <PWAInstallButton showFallbackAction />
@@ -1638,7 +1638,7 @@ export function SettingsView({
 
           <div className="pt-3.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-[#A1A1AA]">
-              Native Tauri v2 bundle config (<code className="font-mono text-[#D4D4D8]">club.trgvc.kexo</code>) for{' '}
+              Native Electron package (<code className="font-mono text-[#D4D4D8]">club.trgvc.kexo</code>) for{' '}
               <strong className="text-[#FAFAFA]">
                 {NATIVE_PLATFORM_SPECS.find((p) => p.id === selectedPlatform)?.name}
               </strong>{' '}
@@ -1658,7 +1658,7 @@ export function SettingsView({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.09] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Download tauri.conf.json</span>
+                <span>Download Config JSON</span>
               </button>
 
               <button
@@ -1686,7 +1686,7 @@ export function SettingsView({
               <div className="flex items-center gap-2">
                 <GitBranch className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
                 <h3 className="text-xs font-semibold text-[#FAFAFA]">
-                  GitHub Releases Auto-Updater &amp; Hardware NVENC Desktop Pipeline
+                  GitHub Releases Auto-Publisher &amp; Direct Native Binaries
                 </h3>
               </div>
               <span className="font-mono text-[11px] text-[#A1A1AA]">
@@ -1694,7 +1694,7 @@ export function SettingsView({
               </span>
             </div>
             <p className="text-[11px] text-[#A1A1AA]">
-              Connect your GitHub repository so the built-in Auto-Updater pulls Windows NSIS, macOS DMG, and Linux AppImage installers automatically whenever you push a release tag.
+              Every push to main compiles and publishes real offline Kexo-Studio-Setup-{KEXO_APP_VERSION}.exe, macOS Universal .dmg, and Linux .AppImage / .deb binaries directly to your GitHub Releases page.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
               <div>

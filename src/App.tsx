@@ -3039,6 +3039,7 @@ export default function App() {
         <DesktopInstallerModal
           open={installerOpen}
           onClose={() => setInstallerOpen(false)}
+          initialGithubRepo={state.settings.githubReleaseRepo}
           defaultVerticalMonitor={
             typeof window !== 'undefined'
               ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'
@@ -3736,6 +3737,7 @@ export default function App() {
       <DesktopInstallerModal
         open={installerOpen}
         onClose={() => setInstallerOpen(false)}
+        initialGithubRepo={state.settings.githubReleaseRepo}
         defaultVerticalMonitor={
           typeof window !== 'undefined'
             ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'

@@ -637,6 +637,112 @@ async function startServer() {
     res.json(manifest);
   });
 
+  // Fetch real compiled native desktop binaries (Electron .exe, .dmg, .AppImage, .deb) from GitHub Releases
+  app.get('/api/download/native-release', async (req, res) => {
+    const requestedRepo = String(req.query.repo || process.env.KEXO_GITHUB_REPO || '').trim();
+    const cleanRepo = sanitizeGitHubRepoSlug(requestedRepo);
+    if (!cleanRepo) {
+      res.status(400).json({
+        ok: false,
+        error: 'Provide a valid GitHub repository in owner/repo format.',
+      });
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `KexoStudio/${KEXO_APP_VERSION}`,
+      };
+      if (process.env.GITHUB_TOKEN) {
+        headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+      }
+      const ghRes = await fetch(`https://api.github.com/repos/${cleanRepo}/releases?per_page=5`, {
+        headers,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!ghRes.ok) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: false,
+          repo: cleanRepo,
+          releasesUrl: `https://github.com/${cleanRepo}/releases`,
+          actionsUrl: `https://github.com/${cleanRepo}/actions`,
+          error:
+            ghRes.status === 404
+              ? 'Repository not found or private. Make sure the repository is public or download directly from GitHub Actions.'
+              : `GitHub returned HTTP ${ghRes.status}.`,
+          assets: [],
+        });
+        return;
+      }
+
+      type GhAsset = { name?: string; size?: number; browser_download_url?: string };
+      type GhRelease = {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        published_at?: string;
+        assets?: GhAsset[];
+      };
+
+      const releases = (await ghRes.json()) as GhRelease[];
+      const releaseWithBinaries =
+        releases.find((r) =>
+          (r.assets || []).some(
+            (a) =>
+              typeof a.name === 'string' && /\.(exe|dmg|AppImage|deb)$/i.test(a.name)
+          )
+        ) || releases[0];
+
+      const assets = (releaseWithBinaries?.assets || [])
+        .filter(
+          (a): a is Required<GhAsset> =>
+            typeof a.name === 'string' &&
+            typeof a.browser_download_url === 'string' &&
+            /\.(exe|dmg|AppImage|deb)$/i.test(a.name)
+        )
+        .map((a) => {
+          const lower = a.name.toLowerCase();
+          const platform: 'windows' | 'macos' | 'linux' = lower.endsWith('.exe')
+            ? 'windows'
+            : lower.endsWith('.dmg')
+              ? 'macos'
+              : 'linux';
+          return {
+            name: a.name,
+            sizeBytes: Number(a.size) || 0,
+            downloadUrl: a.browser_download_url,
+            platform,
+            isPortable: lower.includes('portable'),
+          };
+        });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        repo: cleanRepo,
+        tag: releaseWithBinaries?.tag_name || `v${KEXO_APP_VERSION}`,
+        releaseName: releaseWithBinaries?.name || `Kexo Studio v${KEXO_APP_VERSION}`,
+        releaseUrl: releaseWithBinaries?.html_url || `https://github.com/${cleanRepo}/releases`,
+        releasesUrl: `https://github.com/${cleanRepo}/releases`,
+        actionsUrl: `https://github.com/${cleanRepo}/actions`,
+        publishedAt: releaseWithBinaries?.published_at || null,
+        assets,
+      });
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: false,
+        repo: cleanRepo,
+        releasesUrl: `https://github.com/${cleanRepo}/releases`,
+        actionsUrl: `https://github.com/${cleanRepo}/actions`,
+        error: 'Could not reach GitHub Releases right now.',
+        assets: [],
+      });
+    }
+  });
+
   // Direct Windows Game Companion download for standalone refresh or in-app companion updates
   app.get('/api/download/KexoCompanion.ps1', (_req, res) => {
     const script = buildWindowsCompanionScript(KEXO_APP_VERSION);

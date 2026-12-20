@@ -1,26 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowRight,
   Check,
   Copy,
   Download,
   Laptop,
-  Loader2,
   Monitor,
-  SlidersHorizontal,
   Terminal,
 } from 'lucide-react';
 import heroStudioPhoto from '../assets/images/kexo_promo_hero_1797689204244.jpg';
 import deskRigPhoto from '../assets/images/kexo_promo_desk_rig_1797689205860.jpg';
-import {
-  formatBytesCompact,
-  generateUnixDesktopInstaller,
-  generateWindowsSetupExe,
-  KEXO_APP_VERSION,
-  KEXO_DIRECT_SETUP_FILENAME,
-  triggerBinaryDownload,
-  triggerFileDownload,
-} from '../utils/desktopInstaller';
+import { KEXO_APP_VERSION } from '../utils/desktopInstaller';
 import { KexoLogoMark } from './KexoIcons';
 
 type PromoOs = 'windows' | 'macos' | 'linux';
@@ -28,12 +18,6 @@ type PromoOs = 'windows' | 'macos' | 'linux';
 interface PromoLandingPageProps {
   onLaunchStudio: () => void;
   onOpenInstallerModal: () => void;
-}
-
-interface SetupMeta {
-  sizeBytes: number;
-  sha256: string;
-  peChecksum: string;
 }
 
 function detectVisitorOs(): PromoOs {
@@ -49,110 +33,9 @@ export function PromoLandingPage({
   onOpenInstallerModal,
 }: PromoLandingPageProps) {
   const [selectedOs, setSelectedOs] = useState<PromoOs>(detectVisitorOs);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
-  const [setupMeta, setSetupMeta] = useState<SetupMeta | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [rigImgFailed, setRigImgFailed] = useState(false);
-
-  const appUrl =
-    typeof window !== 'undefined' && window.location.origin
-      ? window.location.origin
-      : 'https://kexo.trgvc.club';
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/download/setup-info?url=${encodeURIComponent(appUrl)}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.ok) {
-          setSetupMeta({
-            sizeBytes: Number(data.sizeBytes) || 0,
-            sha256: String(data.sha256 || ''),
-            peChecksum: String(data.peChecksum || ''),
-          });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [appUrl]);
-
-  const handleDownloadWindowsExe = async () => {
-    if (downloading) return;
-    setDownloading(true);
-    setDownloadMessage(null);
-    try {
-      let bytes: Uint8Array | null = null;
-      try {
-        const res = await fetch(`/setup.exe?url=${encodeURIComponent(appUrl)}`, {
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const buf = new Uint8Array(await res.arrayBuffer());
-          if (buf.length >= 1024 && buf[0] === 0x4d && buf[1] === 0x5a) {
-            bytes = buf;
-          }
-        }
-      } catch {
-        // Fallback to in-browser PE32+ builder
-      }
-
-      if (!bytes) {
-        let iconPngBytes: Uint8Array | null = null;
-        try {
-          const iconRes = await fetch('/pwa-192x192.png');
-          if (iconRes.ok) {
-            iconPngBytes = new Uint8Array(await iconRes.arrayBuffer());
-          }
-        } catch {
-          iconPngBytes = null;
-        }
-        const built = generateWindowsSetupExe({
-          appUrl,
-          verticalMonitorDefault: true,
-          createDesktopShortcut: true,
-          createStartMenuShortcut: true,
-          autoLaunchAfterInstall: true,
-          version: KEXO_APP_VERSION,
-          iconPngBytes,
-          outputFilename: KEXO_DIRECT_SETUP_FILENAME,
-        });
-        bytes = built.bytes;
-      }
-
-      triggerBinaryDownload({
-        filename: KEXO_DIRECT_SETUP_FILENAME,
-        mimeType: 'application/vnd.microsoft.portable-executable',
-        bytes,
-        sizeBytes: bytes.length,
-        version: KEXO_APP_VERSION,
-      });
-      setDownloadMessage(
-        `Saved setup.exe (${formatBytesCompact(bytes.length)}) — double-click on Windows 10/11 to install.`
-      );
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  const handleDownloadUnix = (platform: 'macos' | 'linux') => {
-    const artifact = generateUnixDesktopInstaller(platform, appUrl);
-    triggerFileDownload(artifact);
-    setDownloadMessage(
-      `Saved ${artifact.filename} (${formatBytesCompact(artifact.sizeBytes)}).`
-    );
-  };
-
-  const handlePrimaryDownload = () => {
-    if (selectedOs === 'windows') {
-      void handleDownloadWindowsExe();
-    } else {
-      handleDownloadUnix(selectedOs);
-    }
-  };
 
   const handleCopy = async (value: string, key: string) => {
     try {
@@ -166,17 +49,17 @@ export function PromoLandingPage({
 
   const primaryDownloadLabel =
     selectedOs === 'windows'
-      ? 'Download setup.exe'
+      ? `Download Native Windows App (.exe)`
       : selectedOs === 'macos'
-        ? 'Download for macOS'
-        : 'Download for Linux';
+        ? `Download Native macOS App (.dmg)`
+        : `Download Native Linux App (.AppImage)`;
 
   const offlineBuildCommand =
     selectedOs === 'windows'
-      ? 'npm --prefix desktop install && npm --prefix desktop run build:win'
+      ? 'npm install && npm --prefix desktop install && npm --prefix desktop run build:win'
       : selectedOs === 'macos'
-        ? 'npm --prefix desktop install && npm --prefix desktop run build:mac'
-        : 'npm --prefix desktop install && npm --prefix desktop run build:linux';
+        ? 'npm install && npm --prefix desktop install && npm --prefix desktop run build:mac'
+        : 'npm install && npm --prefix desktop install && npm --prefix desktop run build:linux';
 
   return (
     <div
@@ -264,17 +147,12 @@ export function PromoLandingPage({
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
-                onClick={handlePrimaryDownload}
-                disabled={downloading}
+                onClick={onOpenInstallerModal}
                 data-testid="promo-hero-download-btn"
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-60 px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
               >
-                {downloading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>{downloading ? 'Preparing download...' : primaryDownloadLabel}</span>
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>{primaryDownloadLabel}</span>
               </button>
 
               <button
@@ -285,27 +163,7 @@ export function PromoLandingPage({
               >
                 <span>Open Web Studio</span>
               </button>
-
-              <button
-                type="button"
-                onClick={onOpenInstallerModal}
-                data-testid="promo-hero-customize-btn"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-3 text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Installer Options</span>
-              </button>
             </div>
-
-            {downloadMessage && (
-              <p
-                role="status"
-                data-testid="promo-download-feedback"
-                className="mt-4 text-xs font-medium text-[#34D399]"
-              >
-                {downloadMessage}
-              </p>
-            )}
           </div>
 
           {/* Dominant 16:9 Focal Visual */}
@@ -330,7 +188,7 @@ export function PromoLandingPage({
                 Multi-scene compositor, live audio mixer, and dual 16:9 + 9:16 recording
               </span>
               <span className="font-mono text-[#A1A1AA] tabular-nums">
-                {setupMeta ? `setup.exe · ${formatBytesCompact(setupMeta.sizeBytes)}` : `v${KEXO_APP_VERSION} · x64`}
+                Native Win · macOS · Linux · v{KEXO_APP_VERSION}
               </span>
             </figcaption>
           </figure>
@@ -628,7 +486,7 @@ export function PromoLandingPage({
           </div>
 
           <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Primary 1-File Ready-to-Download Card */}
+            {/* Primary Standalone Native Binary Card */}
             <div
               data-testid="promo-download-card"
               className="lg:col-span-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-7 flex flex-col justify-between gap-6"
@@ -637,67 +495,41 @@ export function PromoLandingPage({
                 <div className="flex items-center justify-between gap-4">
                   <h3 className="font-display text-xl font-bold text-[#FAFAFA]">
                     {selectedOs === 'windows'
-                      ? 'Windows 10 / 11 · setup.exe'
+                      ? `Windows 10 / 11 · Kexo-Studio-Setup-${KEXO_APP_VERSION}.exe`
                       : selectedOs === 'macos'
-                        ? 'macOS 12+ · Universal App Installer'
-                        : 'Linux x64 · Desktop App Installer'}
+                        ? `macOS 12+ · Kexo-Studio-${KEXO_APP_VERSION}-macOS-universal.dmg`
+                        : `Linux x64 · Kexo-Studio-${KEXO_APP_VERSION}-Linux.AppImage + .deb`}
                   </h3>
                   <span className="font-mono text-xs text-[#34D399] tabular-nums whitespace-nowrap">
-                    {selectedOs === 'windows' && setupMeta
-                      ? formatBytesCompact(setupMeta.sizeBytes)
-                      : `v${KEXO_APP_VERSION}`}
+                    100% Offline
                   </span>
                 </div>
 
                 <p className="mt-2 text-sm text-[#A1A1AA] leading-relaxed">
                   {selectedOs === 'windows'
-                    ? 'Single 64-bit Windows GUI executable with embedded Kexo icon, asInvoker manifest (no admin UAC prompt), Start Menu uninstaller, and the Kexo Windows Game Companion.'
+                    ? 'True standalone native Electron executable (NSIS Setup + Portable .exe) — runs 100% offline with zero browser, OS-level in-game hotkeys, WDA_EXCLUDEFROMCAPTURE private HUD, and 100GB+ direct disk writer.'
                     : selectedOs === 'macos'
-                      ? 'Installs Kexo.app into ~/Applications for Apple Silicon (M1–M4) and Intel Macs with native full-window launch.'
-                      : 'Installs a native XDG desktop launcher entry for Ubuntu, Fedora, Arch, and SteamOS desktop mode.'}
+                      ? 'Universal native macOS Electron app for Apple Silicon (M1–M4) and Intel Macs with native system tray, global shortcuts, and offline local server.'
+                      : 'Standalone native Linux AppImage and Debian (.deb) packages for Ubuntu, Fedora, Arch, and SteamOS with zero browser dependency.'}
                 </p>
-
-                {selectedOs === 'windows' && setupMeta && (
-                  <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-4 text-xs">
-                    <div className="min-w-0 flex items-center gap-2">
-                      <span className="text-[#71717A] shrink-0">SHA-256</span>
-                      <span className="font-mono text-[#D4D4D8] truncate">
-                        {setupMeta.sha256}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(setupMeta.sha256, 'sha')}
-                      className="inline-flex items-center gap-1 text-[#A1A1AA] hover:text-[#FAFAFA] shrink-0"
-                    >
-                      {copiedKey === 'sha' ? (
-                        <Check className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      <span>{copiedKey === 'sha' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={handlePrimaryDownload}
-                  disabled={downloading}
+                  onClick={onOpenInstallerModal}
                   data-testid="promo-section-download-btn"
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-60 px-5 py-2.5 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] px-5 py-2.5 text-xs font-semibold text-white transition-colors whitespace-nowrap"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   <span>{primaryDownloadLabel}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={onOpenInstallerModal}
+                  onClick={onLaunchStudio}
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] px-4 py-2.5 text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
                 >
-                  <span>Customize Options</span>
+                  <span>Open Web Studio</span>
                 </button>
               </div>
             </div>
