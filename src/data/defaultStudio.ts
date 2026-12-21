@@ -713,7 +713,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   activePresetId: 'preset-1440p-balanced',
   resolution: '2560x1440',
   fps: 60,
-  videoBitrateKbps: 24000,
+  videoBitrateKbps: 32000,
   format: 'h264-mp4',
   storagePreset: 'archive-quality',
   rateControl: 'CQP',

@@ -1144,7 +1144,7 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in ctx) {
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = 'medium';
   }
   if (ch > cw) {
     // Vertical 9:16 output: scale proportionally by height and center horizontally (no stretching)

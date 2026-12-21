@@ -500,7 +500,7 @@ export function StudioView({
     };
   }, [transitionTrigger, state.transitionKind, state.transitionDurationMs, state.plugins]);
 
-  // Adaptive zero-lag compositor loop: full 60fps during capture/recording, relaxed idle/modal pacing
+  // High-precision zero-lag compositor loop: full 60/120fps with Web Worker anti-throttling while recording behind fullscreen DX12 games
   const shouldRunLoop = isVisible || isRecording || replayBufferActive || isLive;
 
   useEffect(() => {
@@ -509,32 +509,37 @@ export function StudioView({
     let lastDraw = 0;
     let drawnFrames = 0;
     let fpsWindowStart = performance.now();
+    let disposed = false;
 
-    const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
+    const renderFrame = (now: number) => {
+      if (disposed) return;
 
       const cur = stateRef.current;
       const programScene = cur.scenes.find((s) => s.id === cur.activeSceneId) || cur.scenes[0];
       const previewScene = cur.scenes.find((s) => s.id === cur.previewSceneId) || programScene;
       const hasAnimatedMotion =
         sceneHasMotionLayer(programScene) || (cur.studioMode && sceneHasMotionLayer(previewScene));
-      const targetInterval = computeCompositorFrameIntervalMs({
-        targetFps: cur.settings.fps,
-        isRecording: isRecordingRef.current,
-        isLive: isLiveRef.current,
-        displayLive: displayLiveRef.current,
-        cameraLive: cameraLiveRef.current,
-        isDraggingOrTransitioning:
-          Boolean(activeTransitionRef.current) ||
-          Boolean(dragRef.current) ||
-          Boolean(activeAlertRef.current) ||
-          Boolean(instantReplayRef.current),
-        hasAnimatedMotion,
-        lowOverheadPreview: lowOverheadPreviewRef.current,
-        modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
-      });
+      const directPassthroughActive = isRecordingRef.current && mediaEngine.isUsingDirectPassthrough();
+      const targetInterval = directPassthroughActive
+        ? 33 // GPU VideoEncoder captures display track directly at full 60/120fps; keep UI preview gentle to spare game GPU
+        : computeCompositorFrameIntervalMs({
+            targetFps: cur.settings.fps,
+            isRecording: isRecordingRef.current,
+            isLive: isLiveRef.current,
+            displayLive: displayLiveRef.current,
+            cameraLive: cameraLiveRef.current,
+            isDraggingOrTransitioning:
+              Boolean(activeTransitionRef.current) ||
+              Boolean(dragRef.current) ||
+              Boolean(activeAlertRef.current) ||
+              Boolean(instantReplayRef.current),
+            hasAnimatedMotion,
+            lowOverheadPreview: lowOverheadPreviewRef.current,
+            modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
+          });
 
-      if (now - lastDraw < targetInterval) return;
+      // Use 0.78 tolerance so 60Hz/120Hz VSync jitter (e.g. 15.8ms vs 16ms) NEVER double-skips frames down to 30fps
+      if (now - lastDraw < targetInterval * 0.78) return;
       lastDraw = now;
       drawnFrames += 1;
 
@@ -547,9 +552,13 @@ export function StudioView({
           !hasAnimatedMotion &&
           !activeTransitionRef.current &&
           !dragRef.current;
-        const measured = isPowerSaveIdle
-          ? cur.settings.fps
-          : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
+        const hwEncodedFps = isRecordingRef.current ? mediaEngine.getActiveEncodedFps() : 0;
+        const measured =
+          hwEncodedFps > 0
+            ? hwEncodedFps
+            : isPowerSaveIdle
+              ? cur.settings.fps
+              : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
         const clamped = Math.min(cur.settings.fps, Math.max(1, measured));
         setLiveFps(clamped);
         onLiveFpsChangeRef.current?.(clamped);
@@ -578,7 +587,7 @@ export function StudioView({
 
       const progCanvas = programCanvasRef.current;
       if (progCanvas && programScene) {
-        const ctx = progCanvas.getContext('2d');
+        const ctx = progCanvas.getContext('2d', { alpha: false, desynchronized: true });
         if (ctx) {
           const trans = activeTransitionRef.current;
           if (trans) {
@@ -628,7 +637,7 @@ export function StudioView({
       }
 
       if (isVisible && cur.studioMode && previewCanvasRef.current && previewScene) {
-        const pCtx = previewCanvasRef.current.getContext('2d');
+        const pCtx = previewCanvasRef.current.getContext('2d', { alpha: false });
         if (pCtx) {
           renderSceneToCanvas({
             ctx: pCtx,
@@ -651,9 +660,50 @@ export function StudioView({
       }
     };
 
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      renderFrame(now);
+    };
+
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [addSourceOpen, isVisible, mediaEngine, obsImportOpen, programCanvasRef, shouldRunLoop]);
+
+    // Inline Web Worker ticker: prevents Windows DWM from throttling canvas recording when behind fullscreen DX12 games!
+    let bgWorker: Worker | null = null;
+    let bgWorkerUrl: string | null = null;
+    if ((isRecording || isLive) && typeof Worker !== 'undefined') {
+      try {
+        const targetMs = Math.max(8, Math.floor(1000 / Math.min(120, Math.max(30, stateRef.current.settings.fps || 60))));
+        const workerSrc = `let t=setInterval(()=>postMessage(0),${targetMs});onmessage=e=>{if(e.data==='stop')clearInterval(t);};`;
+        const blob = new Blob([workerSrc], { type: 'application/javascript' });
+        bgWorkerUrl = URL.createObjectURL(blob);
+        bgWorker = new Worker(bgWorkerUrl);
+        bgWorker.onmessage = () => {
+          // Only drive draw from worker if rAF fell behind (e.g. window minimized or behind fullscreen game)
+          if (performance.now() - lastDraw >= targetMs * 1.15) {
+            renderFrame(performance.now());
+          }
+        };
+      } catch {
+        bgWorker = null;
+      }
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      if (bgWorker) {
+        try {
+          bgWorker.postMessage('stop');
+          bgWorker.terminate();
+        } catch {
+          // ignore
+        }
+      }
+      if (bgWorkerUrl) {
+        URL.revokeObjectURL(bgWorkerUrl);
+      }
+    };
+  }, [addSourceOpen, isLive, isRecording, isVisible, mediaEngine, obsImportOpen, programCanvasRef, shouldRunLoop]);
 
   const editableSceneId = state.studioMode ? state.previewSceneId : state.activeSceneId;
   const editableScene = state.scenes.find((s) => s.id === editableSceneId) || state.scenes[0];

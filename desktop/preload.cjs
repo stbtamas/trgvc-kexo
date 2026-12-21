@@ -12,8 +12,11 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   getCaptureSources: () => ipcRenderer.invoke('kexo:get-capture-sources'),
   pickRecordingFolder: () => ipcRenderer.invoke('kexo:pick-recording-folder'),
   openRecordingsFolder: (dirPath) => ipcRenderer.invoke('kexo:open-recordings-folder', dirPath),
+  openFile: (filePath) => ipcRenderer.invoke('kexo:open-file', filePath),
+  showInFolder: (filePath) => ipcRenderer.invoke('kexo:show-in-folder', filePath),
   openDiskStream: (opts) => ipcRenderer.invoke('kexo:disk-open', opts),
-  writeDiskChunk: (streamId, bytes) => ipcRenderer.invoke('kexo:disk-write', streamId, bytes),
+  writeDiskChunk: (streamId, bytes, position) =>
+    ipcRenderer.invoke('kexo:disk-write', streamId, bytes, position),
   closeDiskStream: (streamId) => ipcRenderer.invoke('kexo:disk-close', streamId),
   consumeCrashRecovery: () => ipcRenderer.invoke('kexo:consume-crash-recovery'),
   getUpdaterInfo: () => ipcRenderer.invoke('kexo:updater-info'),

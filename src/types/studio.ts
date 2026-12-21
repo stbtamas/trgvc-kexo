@@ -385,6 +385,7 @@ export interface RecordingItem {
   storageMode?: 'direct-disk' | 'opfs' | 'memory';
   segmentCount?: number;
   savedPathHint?: string;
+  nativeFilePath?: string;
   micTrackUrl?: string;
   micTrackFilename?: string;
   srtUrl?: string;
@@ -425,6 +426,7 @@ export interface StudioSettings {
   autoSwitchGameplayScene: boolean;
   autoRecordReplayBuffer: boolean;
   githubReleaseRepo: string;
+  recordingFolderPath?: string;
   zeroCopyCapture: boolean;
   replayBufferSeconds: 15 | 30 | 60;
   audioSampleRate: 48000 | 44100;

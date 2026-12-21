@@ -513,7 +513,7 @@ export function buildCloudBackupPayload(
   return {
     ownerUid: ownerUid.trim().slice(0, 128),
     profileName: (profileName || 'Main Studio').trim().slice(0, 48) || 'Main Studio',
-    appVersion: (appVersion || '2.9.0').trim().slice(0, 24),
+    appVersion: (appVersion || '2.10.0').trim().slice(0, 24),
     sceneCount: Math.max(1, Math.min(32, state.scenes.length)),
     sceneNames: safeSceneNames,
     settings: {

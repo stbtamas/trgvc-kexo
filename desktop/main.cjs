@@ -20,19 +20,19 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
 
-// Hardware video encoding & anti-throttling flags for rock-solid multi-hour 2K/4K/8K recording
+// Hardware video encoding, Windows Graphics Capture (WGC for DX12 60/120fps games), & anti-throttling flags
 try {
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch(
     'enable-features',
-    'MediaRecorderUseHardwareEncoder,PlatformHEVCEncoderSupport'
+    'AllowWgcScreenCapturer,AllowWgcWindowCapturer,AllowWgcDesktopCapturer,MediaRecorderUseHardwareEncoder,PlatformHEVCEncoderSupport'
   );
 } catch {
   // ignore if unsupported
@@ -115,6 +115,21 @@ const GAME_PROCESS_MAP = {
 /** Active native Node.js FileHandle disk writers for 100GB+ zero-RAM crash-proof recording */
 const activeDiskStreams = new Map();
 let diskStreamCounter = 0;
+/** Strict allowlist of files/folders recorded by Kexo for safe local HTTP Range playback */
+const recordedFilePaths = new Set();
+const allowedRecordingDirs = new Set();
+
+function isAllowedRecordingFile(candidatePath) {
+  if (!candidatePath || typeof candidatePath !== 'string') return false;
+  const resolved = path.resolve(candidatePath);
+  if (recordedFilePaths.has(resolved)) return true;
+  const defaultDir = path.resolve(path.join(app.getPath('videos'), 'Kexo Recordings'));
+  if (resolved.startsWith(defaultDir + path.sep)) return true;
+  for (const dir of allowedRecordingDirs) {
+    if (resolved.startsWith(dir + path.sep)) return true;
+  }
+  return false;
+}
 
 /** In-memory LAN Phone Remote Deck relay (zero-login, works 100% offline over Wi-Fi) */
 const remoteSessions = new Map();
@@ -358,6 +373,81 @@ function handleEmbeddedApi(req, res, reqUrl) {
           })
         );
       });
+    return true;
+  }
+
+  if (pathname === '/api/recording-file' && (req.method === 'GET' || req.method === 'HEAD')) {
+    const rawPath = reqUrl.searchParams.get('path') || '';
+    if (!isAllowedRecordingFile(rawPath)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Recording path not authorized.' }));
+      return true;
+    }
+    const resolvedPath = path.resolve(rawPath);
+    try {
+      if (!fs.existsSync(resolvedPath)) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return true;
+      }
+      const stat = fs.statSync(resolvedPath);
+      if (!stat.isFile()) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return true;
+      }
+      const totalSize = stat.size;
+      const ext = path.extname(resolvedPath).toLowerCase();
+      const contentType =
+        ext === '.mp4'
+          ? 'video/mp4'
+          : ext === '.mkv'
+            ? 'video/x-matroska'
+            : ext === '.png'
+              ? 'image/png'
+              : 'video/webm';
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+        const parts = rangeHeader.replace(/bytes=/, '').split('-');
+        const start = Math.max(0, Number.parseInt(parts[0], 10) || 0);
+        const end = parts[1]
+          ? Math.min(totalSize - 1, Number.parseInt(parts[1], 10))
+          : Math.min(totalSize - 1, start + 4 * 1024 * 1024 - 1);
+        if (start >= totalSize || end < start) {
+          res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` });
+          res.end();
+          return true;
+        }
+        const chunkSize = end - start + 1;
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': chunkSize,
+          'Content-Type': contentType,
+          'Cache-Control': 'no-store',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return true;
+        }
+        fs.createReadStream(resolvedPath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, {
+          'Accept-Ranges': 'bytes',
+          'Content-Length': totalSize,
+          'Content-Type': contentType,
+          'Cache-Control': 'no-store',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return true;
+        }
+        fs.createReadStream(resolvedPath).pipe(res);
+      }
+    } catch {
+      res.writeHead(500);
+      res.end('Unable to stream recording file');
+    }
     return true;
   }
 
@@ -1524,7 +1614,9 @@ function setupIpcHandlers() {
     if (result.canceled || result.filePaths.length === 0) {
       return { ok: false };
     }
-    return { ok: true, path: result.filePaths[0] };
+    const chosen = path.resolve(result.filePaths[0]);
+    allowedRecordingDirs.add(chosen);
+    return { ok: true, path: chosen };
   });
 
   ipcMain.handle('kexo:open-recordings-folder', async (_event, dirPath) => {
@@ -1533,10 +1625,44 @@ function setupIpcHandlers() {
       const target =
         dirPath && typeof dirPath === 'string' && fs.existsSync(dirPath) ? dirPath : defaultDir;
       fs.mkdirSync(target, { recursive: true });
+      allowedRecordingDirs.add(path.resolve(target));
       await shell.openPath(target);
       return { ok: true, path: target };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Unable to open folder.' };
+    }
+  });
+
+  ipcMain.handle('kexo:open-file', async (_event, filePath) => {
+    try {
+      if (!isAllowedRecordingFile(filePath)) {
+        return { ok: false, error: 'File path is not an authorized Kexo recording.' };
+      }
+      const resolved = path.resolve(filePath);
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: 'Recording file not found on disk.' };
+      }
+      const errMsg = await shell.openPath(resolved);
+      if (errMsg) return { ok: false, error: errMsg };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to open file.' };
+    }
+  });
+
+  ipcMain.handle('kexo:show-in-folder', async (_event, filePath) => {
+    try {
+      if (!isAllowedRecordingFile(filePath)) {
+        return { ok: false, error: 'File path is not an authorized Kexo recording.' };
+      }
+      const resolved = path.resolve(filePath);
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: 'Recording file not found on disk.' };
+      }
+      shell.showItemInFolder(resolved);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Unable to locate file.' };
     }
   });
 
@@ -1563,18 +1689,20 @@ function setupIpcHandlers() {
     return downloadAndInstallNativeUpdate(opts || {});
   });
 
-  // Crash-proof low-level Node.js FileHandle disk writer (true backpressure + 5s datasync!)
+  // Crash-proof low-level Node.js FileHandle disk writer (positional + sequential writes, true backpressure & 5s datasync!)
   ipcMain.handle('kexo:disk-open', async (_event, opts) => {
     try {
       const safeName = sanitizeFilename(opts?.filename);
       const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
       const targetDir =
         opts?.directoryPath && typeof opts.directoryPath === 'string' && fs.existsSync(opts.directoryPath)
-          ? opts.directoryPath
+          ? path.resolve(opts.directoryPath)
           : defaultDir;
       fs.mkdirSync(targetDir, { recursive: true });
-      const filePath = path.join(targetDir, safeName);
+      allowedRecordingDirs.add(targetDir);
+      const filePath = path.resolve(path.join(targetDir, safeName));
       const fh = await fs.promises.open(filePath, 'w');
+      recordedFilePaths.add(filePath);
       const streamId = `kexo-disk-${++diskStreamCounter}`;
       activeDiskStreams.set(streamId, {
         fh,
@@ -1592,7 +1720,7 @@ function setupIpcHandlers() {
     }
   });
 
-  ipcMain.handle('kexo:disk-write', async (_event, streamId, bytes) => {
+  ipcMain.handle('kexo:disk-write', async (_event, streamId, bytes, position) => {
     const entry = activeDiskStreams.get(streamId);
     if (!entry) return { ok: false, error: 'Stream closed.' };
     try {
@@ -1605,9 +1733,15 @@ function setupIpcHandlers() {
         return { ok: true, bytesWritten: entry.totalBytes };
       }
 
+      const hasExplicitPos = typeof position === 'number' && Number.isFinite(position) && position >= 0;
       const task = entry.writeChain.then(async () => {
-        await entry.fh.write(buf);
-        entry.totalBytes += buf.length;
+        if (hasExplicitPos) {
+          await entry.fh.write(buf, 0, buf.length, position);
+          entry.totalBytes = Math.max(entry.totalBytes, position + buf.length);
+        } else {
+          await entry.fh.write(buf);
+          entry.totalBytes += buf.length;
+        }
         const now = Date.now();
         if (now - entry.lastSyncTs >= 5000) {
           entry.lastSyncTs = now;
@@ -1633,6 +1767,7 @@ function setupIpcHandlers() {
       await entry.writeChain.catch(() => {});
       await entry.fh.datasync().catch(() => {});
       await entry.fh.close().catch(() => {});
+      recordedFilePaths.add(path.resolve(entry.filePath));
       return { ok: true, filePath: entry.filePath, totalBytes: entry.totalBytes };
     } catch {
       return { ok: false, filePath: entry.filePath, totalBytes: entry.totalBytes };

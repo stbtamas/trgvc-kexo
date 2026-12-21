@@ -93,13 +93,16 @@ export interface NativeDesktopBridgeApi {
   openRecordingsFolder?: (
     dirPath?: string
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  openFile?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  showInFolder?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   openDiskStream?: (opts: {
     filename: string;
     directoryPath?: string;
   }) => Promise<{ ok: boolean; streamId?: string; filePath?: string; error?: string }>;
   writeDiskChunk?: (
     streamId: string,
-    bytes: Uint8Array
+    bytes: Uint8Array,
+    position?: number
   ) => Promise<{ ok: boolean; error?: string }>;
   closeDiskStream?: (
     streamId: string

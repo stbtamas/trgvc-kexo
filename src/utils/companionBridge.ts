@@ -182,8 +182,8 @@ export function computeCompositorFrameIntervalMs(opts: {
     if (opts.lowOverheadPreview && !opts.isRecording && !opts.isLive) {
       return 33; // 30fps eco preview when just previewing
     }
-    const fps = Math.min(60, Math.max(24, opts.targetFps || 60));
-    return Math.max(15, Math.floor(1000 / fps));
+    const fps = Math.min(120, Math.max(24, opts.targetFps || 60));
+    return Math.max(7, Math.floor(1000 / fps));
   }
   if (opts.hasAnimatedMotion) {
     return opts.lowOverheadPreview ? 66 : 33;

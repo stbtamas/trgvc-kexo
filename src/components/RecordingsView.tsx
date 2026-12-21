@@ -13,6 +13,7 @@ import {
   Layers,
   Mic,
   Pencil,
+  Play,
   Scissors,
   Search,
   Share2,
@@ -441,15 +442,46 @@ export function RecordingsView({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 border-t border-white/[0.06]">
                     <div className="flex flex-wrap items-center gap-2">
-                      {item.url && (
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(item.url, item.filename)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-[#09090B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Download</span>
-                        </button>
+                      {item.nativeFilePath && typeof window !== 'undefined' && window.kexoDesktop?.openFile ? (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="open-native-recording-btn"
+                            onClick={() => {
+                              void window.kexoDesktop?.openFile?.(item.nativeFilePath!).then((res) => {
+                                if (!res?.ok && res?.error) onNotice?.(res.error);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-[#09090B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>Open in Player</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="show-native-recording-btn"
+                            onClick={() => {
+                              void window.kexoDesktop?.showInFolder?.(item.nativeFilePath!).then((res) => {
+                                if (!res?.ok && res?.error) onNotice?.(res.error);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-[#10B981]/35 text-[#34D399] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            <span>Show on SSD</span>
+                          </button>
+                        </>
+                      ) : (
+                        item.url && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(item.url, item.filename)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-[#09090B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                        )
                       )}
 
                       {item.kind !== 'screenshot' && item.url && (

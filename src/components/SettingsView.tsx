@@ -535,22 +535,36 @@ export function SettingsView({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Select Recording Folder</span>
+                <span>Choose SSD Folder</span>
               </button>
-              <button
-                type="button"
-                onClick={onPickDiskFile}
-                data-testid="pick-disk-file-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
-              >
-                <HardDrive className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-                <span>Pick Output File</span>
-              </button>
+              {typeof window !== 'undefined' && window.kexoDesktop?.openRecordingsFolder ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void window.kexoDesktop?.openRecordingsFolder?.(settings.recordingFolderPath);
+                  }}
+                  data-testid="open-ssd-folder-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-[#10B981]/30 text-xs font-medium text-[#34D399] transition-colors whitespace-nowrap"
+                >
+                  <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open SSD Folder</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onPickDiskFile}
+                  data-testid="pick-disk-file-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
+                >
+                  <HardDrive className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                  <span>Pick Output File</span>
+                </button>
+              )}
               {diskTargetInfo.mode === 'direct-disk' && (
                 <button
                   type="button"
                   onClick={onClearDiskTarget}
-                  title="Reset to automatic OPFS zero-RAM disk cache"
+                  title="Reset recording folder to default"
                   className="p-2 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]"
                 >
                   <X className="w-3.5 h-3.5" />

@@ -106,6 +106,7 @@ import {
   createCustomPreset,
   evaluateMacros,
 } from './utils/presetsAndDesktop';
+import { shouldUseDirectDisplayPassthrough } from './utils/recordingPipeline';
 import {
   addScene,
   addSceneObject,
@@ -428,6 +429,18 @@ export default function App() {
     mediaEngineRef.current!.getDiskTargetInfo()
   );
 
+  // Hydrate persisted SSD folder (Electron localStorage/Cloud Sync or Web IndexedDB DirectoryHandle) on startup
+  useEffect(() => {
+    const engine = mediaEngineRef.current;
+    if (!engine) return;
+    if (state.settings.recordingFolderPath) {
+      engine.setNativeDiskDirectoryPath(state.settings.recordingFolderPath);
+    }
+    void engine.hydratePersistedDiskTarget().then((info) => {
+      setDiskTargetInfo(info);
+    });
+  }, [state.settings.recordingFolderPath]);
+
   const formatStatuses = useMemo(
     () => mediaEngineRef.current?.getSupportedFormatStatuses() ?? [],
     []
@@ -445,7 +458,13 @@ export default function App() {
     const res = await engine.pickRecordingDirectory();
     setDiskTargetInfo(engine.getDiskTargetInfo());
     if (res.ok) {
-      flashStatus(`100GB+ Direct-to-Disk ready → folder "${res.name}" (0 MB RAM buffering)`);
+      if (typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop && res.name) {
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, recordingFolderPath: res.name },
+        }));
+      }
+      flashStatus(`Direct-to-SSD folder saved → "${res.name}" (remembered across restarts)`);
     } else if (res.error && !res.error.toLowerCase().includes('cancel')) {
       flashStatus(res.error);
     }
@@ -473,8 +492,16 @@ export default function App() {
     const engine = mediaEngineRef.current;
     if (!engine) return;
     engine.clearDiskTarget();
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, recordingFolderPath: undefined },
+    }));
     setDiskTargetInfo(engine.getDiskTargetInfo());
-    flashStatus('Cleared direct folder — using automatic OPFS zero-RAM disk cache');
+    flashStatus(
+      typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop
+        ? 'Reset to default SSD folder (Videos/Kexo Recordings)'
+        : 'Cleared direct folder — using automatic OPFS zero-RAM disk cache'
+    );
   }, [flashStatus]);
 
   // Query real available browser/disk storage quota for the Private HUD & Storage Calculator
@@ -719,7 +746,42 @@ export default function App() {
       return;
     }
 
+    const activeSceneObj = state.scenes.find((s) => s.id === state.activeSceneId) || state.scenes[0];
+    const outRes = resolveOutputResolution(state.settings);
+    const hasVisibleOverlaySources = Boolean(
+      activeSceneObj?.sources.some(
+        (s) =>
+          s.visible &&
+          (s.kind === 'text' ||
+            s.kind === 'browser' ||
+            s.kind === 'image' ||
+            s.kind === 'motion' ||
+            s.kind === 'color')
+      )
+    );
+    const hasActiveWidgetsOrCaptions = Boolean(
+      state.captions.enabled ||
+        state.widgets.goal.enabled ||
+        state.widgets.poll.enabled ||
+        state.widgets.counter.enabled ||
+        state.widgets.ticker.enabled ||
+        state.widgets.timer.enabled
+    );
+    const directPassthrough = shouldUseDirectDisplayPassthrough({
+      displayLive: engine.isDisplayLive(),
+      zeroCopyCapture: state.settings.zeroCopyCapture,
+      privacyShieldActive,
+      cameraLive: engine.isCameraLive(),
+      secondaryCameraLive: engine.isSecondaryCameraLive(),
+      guestLive: engine.isGuestLive(),
+      hasVisibleOverlaySources,
+      hasActiveWidgetsOrCaptions,
+      hasActiveAlertsOrReplay: Boolean(activeAlert || instantReplayFeed || pinnedChat),
+      isVerticalOutput: outRes.height > outRes.width,
+    });
+
     const res = await engine.startRecording(canvas, state.settings, {
+      directPassthrough,
       onBytesRecorded: (bytes) => {
         setRecordedBytes(bytes);
       },
@@ -776,16 +838,37 @@ export default function App() {
     }
 
     const fmt = getFormatSpec(state.settings.format);
+    const encTag = res.encoderLabel || fmt.codecLabel;
     const modeTag =
       res.storageMode === 'direct-disk'
-        ? 'Direct-to-Disk 100GB+'
+        ? res.directPassthrough
+          ? 'Zero-Copy Direct SSD'
+          : 'Direct-to-SSD'
         : res.storageMode === 'opfs'
           ? 'OPFS Disk Cache'
           : 'Memory Safe';
     flashStatus(
-      `Recording ${state.settings.activeGameName || 'Gameplay'} (${fmt.codecLabel} · ${modeTag})`
+      `Recording ${state.settings.activeGameName || 'Gameplay'} (${encTag} · ${modeTag})`
     );
-  }, [flashStatus, isRecording, state.macros, state.plugins, state.settings]);
+  }, [
+    activeAlert,
+    flashStatus,
+    instantReplayFeed,
+    isRecording,
+    pinnedChat,
+    privacyShieldActive,
+    state.activeSceneId,
+    state.captions.enabled,
+    state.macros,
+    state.plugins,
+    state.scenes,
+    state.settings,
+    state.widgets.counter.enabled,
+    state.widgets.goal.enabled,
+    state.widgets.poll.enabled,
+    state.widgets.ticker.enabled,
+    state.widgets.timer.enabled,
+  ]);
 
   const handleStartRecording = useCallback(() => {
     if (isRecording || preRollRemainingSec > 0) return;
@@ -832,7 +915,7 @@ export default function App() {
 
     if (result && (result.totalBytes > 0 || (result.blob && result.blob.size > 0))) {
       const sizeBytes = result.totalBytes > 0 ? result.totalBytes : result.blob?.size || 0;
-      const url = result.blob ? URL.createObjectURL(result.blob) : '';
+      const url = result.playbackUrl || (result.blob ? URL.createObjectURL(result.blob) : '');
       const micTrackUrl =
         result.micTrackBlob && result.micTrackBlob.size > 0
           ? URL.createObjectURL(result.micTrackBlob)
@@ -867,7 +950,7 @@ export default function App() {
         sizeBytes,
         resolution: state.settings.resolution,
         fps: state.settings.fps,
-        codecLabel: fmt.codecLabel,
+        codecLabel: result.encoderLabel || fmt.codecLabel,
         mimeType: result.mimeType,
         kind: 'recording',
         url,
@@ -875,6 +958,7 @@ export default function App() {
         storageMode: result.storageMode,
         segmentCount: result.segmentCount,
         savedPathHint: result.savedPathHint,
+        nativeFilePath: result.nativeFilePath,
         micTrackUrl,
         micTrackFilename: micTrackUrl ? result.micTrackFilename : undefined,
         srtUrl,

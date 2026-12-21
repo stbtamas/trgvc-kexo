@@ -40,10 +40,10 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  'Invisible Click-Through In-Game HUD: 100% transparent background with crisp drop-shadowed text, true OS click-through, only visible in-game or while recording, and closes cleanly with the app',
-  'Full Cloud Sync for All Settings & Shortcuts: sign in once to automatically save and restore custom hotkeys, HUD preferences, audio mixer filters, custom presets, widgets, macros, and stream metadata',
-  'Redesigned Clean Promo Landing Page: distraction-free product introduction with direct Windows, macOS, and Linux downloads',
-  'Crash-Proof Direct-to-Disk Recording & Built-In Auto-Updater: low-level file writer with 5-second fsync flush and 1-click in-app updates',
+  'New WebCodecs Hardware GPU Recording Engine: true NVENC/AMF/QSV quality-mode MP4 recording with forced 2-second keyframes and OBS-grade bitrate floors — zero macroblock smearing or pixelation',
+  'Locked 60/120 FPS DirectX 12 Capture: Windows Graphics Capture (WGC), zero-copy direct display passthrough, and Web Worker anti-throttling keep recordings silky smooth behind high-FPS games',
+  'Persistent Direct-to-SSD Recording & Instant Playback: remembers your chosen SSD folder across restarts & Cloud Sync, streams straight to disk with 0 MB RAM, and opens recordings directly in your media player or folder',
+  'Invisible Click-Through In-Game HUD & Full Cloud Sync: transparent overlay only visible in-game or while recording, with every setting & shortcut synced automatically',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {

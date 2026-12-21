@@ -1,0 +1,633 @@
+import { Muxer, StreamTarget } from 'mp4-muxer';
+import { RecordingFormatId, StoragePresetId } from '../types/studio';
+import {
+  alignEncoderDimensions,
+  buildVideoEncoderCodecCandidates,
+  computeProVideoBitrateBps,
+  Mp4MuxerVideoCodec,
+} from '../utils/recordingPipeline';
+
+export interface PositionalDiskSink {
+  writeAt: (data: Uint8Array, position: number) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+export interface WebCodecsRecorderStartOptions {
+  videoTrack: MediaStreamTrack;
+  audioTrack?: MediaStreamTrack | null;
+  width: number;
+  height: number;
+  fps: number;
+  requestedBitrateKbps: number;
+  formatId: RecordingFormatId;
+  storagePreset: StoragePresetId;
+  audioBitrateBps: number;
+  sink: PositionalDiskSink;
+  onBytesWritten?: (totalBytes: number, encodedFps: number) => void;
+  onError?: (err: Error) => void;
+}
+
+export interface WebCodecsRecorderStopStats {
+  totalBytes: number;
+  encodedFrames: number;
+  droppedFrames: number;
+  codecLabel: string;
+  mimeType: string;
+}
+
+interface MediaStreamTrackProcessorLike<T> {
+  readable: ReadableStream<T>;
+}
+
+interface WindowWithTrackProcessor extends Window {
+  MediaStreamTrackProcessor?: new <T>(init: { track: MediaStreamTrack }) => MediaStreamTrackProcessorLike<T>;
+}
+
+const KEYFRAME_INTERVAL_US = 2_000_000; // Forced I-frame every 2.0 seconds (zero datamoshing/smearing)
+const MAX_VIDEO_ENCODE_QUEUE = 4; // Strict VRAM backpressure guard
+
+/**
+ * Hardware-accelerated WebCodecs + mp4-muxer recording engine.
+ *
+ * Unlike Chromium's MediaRecorder (which runs in WebRTC realtime mode with aggressive
+ * downscaling, infinite GOPs, and broken fMP4 muxing under heavy DX12 game load),
+ * this engine drives the OS GPU encoder (NVENC / AMD AMF / Intel QSV / VideoToolbox)
+ * in explicit `latencyMode: 'quality'` with forced 2s I-frames, OBS-grade bitrate floors,
+ * and positional direct-to-SSD chunked streaming (0 MB RAM accumulation!).
+ */
+export class WebCodecsProRecorder {
+  private muxer: Muxer<StreamTarget> | null = null;
+  private videoEncoder: VideoEncoder | null = null;
+  private audioEncoder: AudioEncoder | null = null;
+  private videoReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
+  private audioReader: ReadableStreamDefaultReader<AudioData> | null = null;
+  private sink: PositionalDiskSink | null = null;
+
+  private writeChain: Promise<void> = Promise.resolve();
+  private totalBytesWritten = 0;
+  private maxFileOffset = 0;
+  private encodedFrames = 0;
+  private droppedFrames = 0;
+  private recentFrameTimestamps: number[] = [];
+  private activeCodecLabel = 'H.264 GPU';
+  private activeMimeType = 'video/mp4';
+
+  private running = false;
+  private paused = false;
+  private pauseStartedUs: number | null = null;
+  private pausedAccumulatedUs = 0;
+  private firstVideoTsUs: number | null = null;
+  private lastVideoOutTsUs = -1;
+  private lastKeyframeTsUs = -KEYFRAME_INTERVAL_US;
+  private firstAudioTsUs: number | null = null;
+  private lastAudioOutTsUs = -1;
+
+  private videoPumpPromise: Promise<void> | null = null;
+  private audioPumpPromise: Promise<void> | null = null;
+  private fallbackVideoEl: HTMLVideoElement | null = null;
+  private fallbackTimerId: number | null = null;
+
+  public static isSupported(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      typeof VideoEncoder === 'function' &&
+      typeof VideoFrame === 'function'
+    );
+  }
+
+  public getCodecLabel(): string {
+    return this.activeCodecLabel;
+  }
+
+  public getMimeType(): string {
+    return this.activeMimeType;
+  }
+
+  public getCurrentEncodedFps(): number {
+    const now = performance.now();
+    while (this.recentFrameTimestamps.length > 0 && now - this.recentFrameTimestamps[0] > 1200) {
+      this.recentFrameTimestamps.shift();
+    }
+    if (this.recentFrameTimestamps.length < 2) return 0;
+    const spanSec =
+      (this.recentFrameTimestamps[this.recentFrameTimestamps.length - 1] -
+        this.recentFrameTimestamps[0]) /
+      1000;
+    if (spanSec <= 0.05) return 0;
+    return Math.round((this.recentFrameTimestamps.length - 1) / spanSec);
+  }
+
+  public async start(opts: WebCodecsRecorderStartOptions): Promise<{
+    ok: boolean;
+    codecLabel?: string;
+    mimeType?: string;
+    bitrateBps?: number;
+    error?: string;
+  }> {
+    if (!WebCodecsProRecorder.isSupported()) {
+      return { ok: false, error: 'WebCodecs VideoEncoder is not available in this browser.' };
+    }
+
+    try {
+      const aligned = alignEncoderDimensions(opts.width, opts.height);
+      const targetFps = Math.min(120, Math.max(24, Math.round(opts.fps || 60)));
+      const targetBitrateBps = computeProVideoBitrateBps({
+        width: aligned.width,
+        height: aligned.height,
+        fps: targetFps,
+        requestedBitrateKbps: opts.requestedBitrateKbps,
+        formatId: opts.formatId,
+        storagePreset: opts.storagePreset,
+      });
+
+      // Probe hardware GPU codecs in priority order
+      const candidates = buildVideoEncoderCodecCandidates(
+        opts.formatId,
+        aligned.width,
+        aligned.height,
+        targetFps
+      );
+
+      let chosenVideoConfig: VideoEncoderConfig | null = null;
+      let chosenMuxerCodec: Mp4MuxerVideoCodec = 'avc';
+      let chosenLabel = 'H.264 High GPU';
+
+      for (const cand of candidates) {
+        const cfg: VideoEncoderConfig = {
+          codec: cand.codec,
+          width: aligned.width,
+          height: aligned.height,
+          bitrate: targetBitrateBps,
+          framerate: targetFps,
+          bitrateMode: 'variable',
+          latencyMode: 'quality',
+          hardwareAcceleration: cand.hardwareAcceleration,
+          ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
+          ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(cfg);
+          if (support.supported) {
+            chosenVideoConfig = support.config || cfg;
+            chosenMuxerCodec = cand.muxerCodec;
+            chosenLabel = cand.label;
+            break;
+          }
+        } catch {
+          // Try next codec candidate
+        }
+      }
+
+      if (!chosenVideoConfig) {
+        return { ok: false, error: 'No supported hardware WebCodecs video profile found.' };
+      }
+
+      // Probe AudioEncoder (AAC-LC 48kHz stereo 320kbps preferred for universal MP4 VLC/Premiere compatibility; Opus fallback)
+      let chosenAudioConfig: AudioEncoderConfig | null = null;
+      let chosenAudioMuxerCodec: 'aac' | 'opus' | null = null;
+      if (opts.audioTrack && typeof AudioEncoder === 'function') {
+        const trackSettings = opts.audioTrack.getSettings?.() || {};
+        const sampleRate = trackSettings.sampleRate || 48000;
+        const numberOfChannels = Math.min(2, Math.max(1, trackSettings.channelCount || 2));
+        const audioCandidates: Array<{ codec: string; muxer: 'aac' | 'opus'; bitrate: number }> = [
+          { codec: 'mp4a.40.2', muxer: 'aac', bitrate: Math.min(320_000, Math.max(128_000, opts.audioBitrateBps || 256_000)) },
+          { codec: 'mp4a.40.2', muxer: 'aac', bitrate: 192_000 },
+          { codec: 'opus', muxer: 'opus', bitrate: 256_000 },
+        ];
+        for (const ac of audioCandidates) {
+          const cfg: AudioEncoderConfig = {
+            codec: ac.codec,
+            sampleRate,
+            numberOfChannels,
+            bitrate: ac.bitrate,
+          };
+          try {
+            const sup = await AudioEncoder.isConfigSupported(cfg);
+            if (sup.supported) {
+              chosenAudioConfig = sup.config || cfg;
+              chosenAudioMuxerCodec = ac.muxer;
+              break;
+            }
+          } catch {
+            // Try next audio codec
+          }
+        }
+      }
+
+      this.sink = opts.sink;
+      this.writeChain = Promise.resolve();
+      this.totalBytesWritten = 0;
+      this.maxFileOffset = 0;
+      this.encodedFrames = 0;
+      this.droppedFrames = 0;
+      this.recentFrameTimestamps = [];
+      this.firstVideoTsUs = null;
+      this.lastVideoOutTsUs = -1;
+      this.lastKeyframeTsUs = -KEYFRAME_INTERVAL_US;
+      this.firstAudioTsUs = null;
+      this.lastAudioOutTsUs = -1;
+      this.paused = false;
+      this.pauseStartedUs = null;
+      this.pausedAccumulatedUs = 0;
+      this.activeCodecLabel = chosenLabel;
+      this.activeMimeType = 'video/mp4';
+
+      // Create mp4-muxer StreamTarget streaming directly onto SSD with positional writes (0 MB RAM ceiling!)
+      const streamTarget = new StreamTarget({
+        chunked: true,
+        chunkSize: 2 * 1024 * 1024, // 2 MB aligned SSD bursts for optimal NVMe throughput
+        onData: (data: Uint8Array, position: number) => {
+          // Copy slice immediately because mp4-muxer may reuse its internal chunk buffer
+          const copy = new Uint8Array(data.byteLength);
+          copy.set(data);
+          const endOffset = position + copy.byteLength;
+          this.writeChain = this.writeChain
+            .then(async () => {
+              if (!this.sink) return;
+              await this.sink.writeAt(copy, position);
+              this.maxFileOffset = Math.max(this.maxFileOffset, endOffset);
+              this.totalBytesWritten = this.maxFileOffset;
+              opts.onBytesWritten?.(this.totalBytesWritten, this.getCurrentEncodedFps());
+            })
+            .catch((err) => {
+              opts.onError?.(err instanceof Error ? err : new Error('SSD write failed'));
+            });
+        },
+      });
+
+      this.muxer = new Muxer({
+        target: streamTarget,
+        video: {
+          codec: chosenMuxerCodec,
+          width: aligned.width,
+          height: aligned.height,
+          frameRate: targetFps,
+        },
+        ...(chosenAudioConfig && chosenAudioMuxerCodec
+          ? {
+              audio: {
+                codec: chosenAudioMuxerCodec,
+                numberOfChannels: chosenAudioConfig.numberOfChannels,
+                sampleRate: chosenAudioConfig.sampleRate,
+              },
+            }
+          : {}),
+        fastStart: false, // Streams mdat straight to SSD with 0 RAM; writes clean standard moov atom on stop
+        firstTimestampBehavior: 'offset',
+      });
+
+      let fatalError: Error | null = null;
+      this.videoEncoder = new VideoEncoder({
+        output: (chunk, meta) => {
+          if (!this.muxer) return;
+          try {
+            this.muxer.addVideoChunk(chunk, meta);
+            this.encodedFrames += 1;
+            this.recentFrameTimestamps.push(performance.now());
+          } catch (err) {
+            fatalError = err instanceof Error ? err : new Error('Video mux error');
+            opts.onError?.(fatalError);
+          }
+        },
+        error: (err) => {
+          fatalError = err instanceof Error ? err : new Error(String(err));
+          opts.onError?.(fatalError);
+        },
+      });
+      this.videoEncoder.configure(chosenVideoConfig);
+
+      if (chosenAudioConfig && opts.audioTrack) {
+        this.audioEncoder = new AudioEncoder({
+          output: (chunk, meta) => {
+            if (!this.muxer) return;
+            try {
+              this.muxer.addAudioChunk(chunk, meta);
+            } catch {
+              // ignore stray audio chunk after close
+            }
+          },
+          error: () => {
+            // keep video recording alive even if an audio glitch occurs
+          },
+        });
+        this.audioEncoder.configure(chosenAudioConfig);
+      }
+
+      this.running = true;
+
+      // Start video frame intake: prefer zero-copy MediaStreamTrackProcessor
+      const ProcessorCtor = (window as WindowWithTrackProcessor).MediaStreamTrackProcessor;
+      if (typeof ProcessorCtor === 'function') {
+        const videoProcessor = new ProcessorCtor<VideoFrame>({ track: opts.videoTrack });
+        this.videoReader = videoProcessor.readable.getReader();
+        this.videoPumpPromise = this.pumpVideoTrackFrames(aligned.width, aligned.height);
+
+        if (this.audioEncoder && opts.audioTrack) {
+          try {
+            const audioProcessor = new ProcessorCtor<AudioData>({ track: opts.audioTrack });
+            this.audioReader = audioProcessor.readable.getReader();
+            this.audioPumpPromise = this.pumpAudioTrackFrames();
+          } catch {
+            // Audio track processor unsupported — video still records crisply
+          }
+        }
+      } else {
+        // Clean fallback for browsers lacking MediaStreamTrackProcessor
+        this.startFallbackVideoPump(opts.videoTrack, targetFps);
+      }
+
+      return {
+        ok: true,
+        codecLabel: chosenLabel,
+        mimeType: this.activeMimeType,
+        bitrateBps: targetBitrateBps,
+      };
+    } catch (err) {
+      await this.abortQuietly();
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to start WebCodecs GPU recorder.',
+      };
+    }
+  }
+
+  private async pumpVideoTrackFrames(targetW: number, targetH: number): Promise<void> {
+    const reader = this.videoReader;
+    if (!reader) return;
+    try {
+      while (this.running) {
+        const { done, value: frame } = await reader.read();
+        if (done || !frame) break;
+
+        if (!this.running || !this.videoEncoder || this.videoEncoder.state !== 'configured') {
+          frame.close();
+          break;
+        }
+
+        const rawTsUs = typeof frame.timestamp === 'number' ? frame.timestamp : performance.now() * 1000;
+        if (this.paused) {
+          frame.close();
+          continue;
+        }
+
+        // Strict VRAM backpressure: never let GPU frames pile up and cause OOM crashes!
+        if (this.videoEncoder.encodeQueueSize > MAX_VIDEO_ENCODE_QUEUE) {
+          this.droppedFrames += 1;
+          frame.close();
+          continue;
+        }
+
+        if (this.firstVideoTsUs === null) {
+          this.firstVideoTsUs = rawTsUs;
+        }
+        let adjustedTsUs = Math.max(0, Math.round(rawTsUs - this.firstVideoTsUs - this.pausedAccumulatedUs));
+        if (adjustedTsUs <= this.lastVideoOutTsUs) {
+          adjustedTsUs = this.lastVideoOutTsUs + 1000; // guarantee strictly monotonic timestamps
+        }
+        this.lastVideoOutTsUs = adjustedTsUs;
+
+        const needsKeyframe =
+          this.encodedFrames === 0 || adjustedTsUs - this.lastKeyframeTsUs >= KEYFRAME_INTERVAL_US;
+        if (needsKeyframe) {
+          this.lastKeyframeTsUs = adjustedTsUs;
+        }
+
+        // Wrap frame with monotonic timestamp (zero pixel copy on GPU!)
+        let frameToEncode: VideoFrame = frame;
+        let cloned = false;
+        if (
+          frame.codedWidth !== targetW ||
+          frame.codedHeight !== targetH ||
+          frame.timestamp !== adjustedTsUs
+        ) {
+          try {
+            frameToEncode = new VideoFrame(frame, {
+              timestamp: adjustedTsUs,
+              ...(frame.duration ? { duration: frame.duration } : {}),
+            });
+            cloned = true;
+          } catch {
+            frameToEncode = frame;
+          }
+        }
+
+        try {
+          this.videoEncoder.encode(frameToEncode, { keyFrame: needsKeyframe });
+        } finally {
+          if (cloned) frameToEncode.close();
+          frame.close();
+        }
+      }
+    } catch {
+      // Stream ended or cancelled on stop
+    }
+  }
+
+  private async pumpAudioTrackFrames(): Promise<void> {
+    const reader = this.audioReader;
+    if (!reader) return;
+    try {
+      while (this.running) {
+        const { done, value: audioData } = await reader.read();
+        if (done || !audioData) break;
+
+        if (!this.running || !this.audioEncoder || this.audioEncoder.state !== 'configured') {
+          audioData.close();
+          break;
+        }
+
+        if (this.paused) {
+          audioData.close();
+          continue;
+        }
+
+        if (this.audioEncoder.encodeQueueSize > 24) {
+          audioData.close();
+          continue;
+        }
+
+        const rawTsUs =
+          typeof audioData.timestamp === 'number' ? audioData.timestamp : performance.now() * 1000;
+        if (this.firstAudioTsUs === null) {
+          this.firstAudioTsUs = rawTsUs;
+        }
+        let adjustedTsUs = Math.max(0, Math.round(rawTsUs - this.firstAudioTsUs - this.pausedAccumulatedUs));
+        if (adjustedTsUs <= this.lastAudioOutTsUs) {
+          adjustedTsUs = this.lastAudioOutTsUs + 1000;
+        }
+        this.lastAudioOutTsUs = adjustedTsUs;
+
+        try {
+          this.audioEncoder.encode(audioData);
+        } finally {
+          audioData.close();
+        }
+      }
+    } catch {
+      // Audio stream ended
+    }
+  }
+
+  private startFallbackVideoPump(videoTrack: MediaStreamTrack, targetFps: number) {
+    const videoEl = document.createElement('video');
+    videoEl.muted = true;
+    videoEl.playsInline = true;
+    videoEl.autoplay = true;
+    videoEl.srcObject = new MediaStream([videoTrack]);
+    void videoEl.play().catch(() => {});
+    this.fallbackVideoEl = videoEl;
+
+    const intervalMs = Math.max(8, Math.floor(1000 / targetFps));
+    const startPerfUs = performance.now() * 1000;
+    this.fallbackTimerId = window.setInterval(() => {
+      if (!this.running || this.paused || !this.videoEncoder || this.videoEncoder.state !== 'configured') {
+        return;
+      }
+      if (videoEl.readyState < 2 || this.videoEncoder.encodeQueueSize > MAX_VIDEO_ENCODE_QUEUE) {
+        return;
+      }
+      const tsUs = Math.max(
+        this.lastVideoOutTsUs + 1000,
+        Math.round(performance.now() * 1000 - startPerfUs - this.pausedAccumulatedUs)
+      );
+      this.lastVideoOutTsUs = tsUs;
+      const needsKeyframe =
+        this.encodedFrames === 0 || tsUs - this.lastKeyframeTsUs >= KEYFRAME_INTERVAL_US;
+      if (needsKeyframe) this.lastKeyframeTsUs = tsUs;
+
+      const vf = new VideoFrame(videoEl, { timestamp: tsUs });
+      try {
+        this.videoEncoder.encode(vf, { keyFrame: needsKeyframe });
+      } finally {
+        vf.close();
+      }
+    }, intervalMs);
+  }
+
+  public pause() {
+    if (!this.running || this.paused) return;
+    this.paused = true;
+    this.pauseStartedUs = performance.now() * 1000;
+  }
+
+  public resume() {
+    if (!this.running || !this.paused) return;
+    if (this.pauseStartedUs !== null) {
+      this.pausedAccumulatedUs += Math.max(0, performance.now() * 1000 - this.pauseStartedUs);
+      this.pauseStartedUs = null;
+    }
+    this.paused = false;
+  }
+
+  public async stop(): Promise<WebCodecsRecorderStopStats> {
+    this.running = false;
+
+    if (this.fallbackTimerId !== null) {
+      window.clearInterval(this.fallbackTimerId);
+      this.fallbackTimerId = null;
+    }
+    if (this.fallbackVideoEl) {
+      this.fallbackVideoEl.srcObject = null;
+      this.fallbackVideoEl = null;
+    }
+
+    try {
+      await this.videoReader?.cancel();
+    } catch {
+      // ignore
+    }
+    try {
+      await this.audioReader?.cancel();
+    } catch {
+      // ignore
+    }
+    this.videoReader = null;
+    this.audioReader = null;
+
+    await Promise.allSettled([
+      this.videoPumpPromise ?? Promise.resolve(),
+      this.audioPumpPromise ?? Promise.resolve(),
+    ]);
+
+    if (this.videoEncoder) {
+      try {
+        if (this.videoEncoder.state === 'configured') {
+          await this.videoEncoder.flush();
+        }
+        this.videoEncoder.close();
+      } catch {
+        // ignore flush errors on shutdown
+      }
+      this.videoEncoder = null;
+    }
+
+    if (this.audioEncoder) {
+      try {
+        if (this.audioEncoder.state === 'configured') {
+          await this.audioEncoder.flush();
+        }
+        this.audioEncoder.close();
+      } catch {
+        // ignore
+      }
+      this.audioEncoder = null;
+    }
+
+    if (this.muxer) {
+      try {
+        this.muxer.finalize();
+      } catch {
+        // ignore finalize error if 0 frames recorded
+      }
+      this.muxer = null;
+    }
+
+    // Wait for every positional SSD write (including final MP4 moov atom) to complete
+    await this.writeChain.catch(() => {});
+
+    if (this.sink) {
+      try {
+        await this.sink.close();
+      } catch {
+        // ignore
+      }
+      this.sink = null;
+    }
+
+    return {
+      totalBytes: this.totalBytesWritten,
+      encodedFrames: this.encodedFrames,
+      droppedFrames: this.droppedFrames,
+      codecLabel: this.activeCodecLabel,
+      mimeType: this.activeMimeType,
+    };
+  }
+
+  private async abortQuietly() {
+    this.running = false;
+    try {
+      await this.videoReader?.cancel();
+    } catch {
+      // ignore
+    }
+    try {
+      await this.audioReader?.cancel();
+    } catch {
+      // ignore
+    }
+    try {
+      this.videoEncoder?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      this.audioEncoder?.close();
+    } catch {
+      // ignore
+    }
+    this.videoEncoder = null;
+    this.audioEncoder = null;
+    this.muxer = null;
+    this.sink = null;
+  }
+}
