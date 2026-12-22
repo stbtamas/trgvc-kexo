@@ -12,6 +12,12 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: 'Include macOS Universal (.dmg) build'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -36,10 +42,6 @@ jobs:
             os_label: Windows x64 (Setup + Portable .exe)
             package_cmd: npm --prefix desktop run package:win
             artifact_glob: desktop/release/*.exe
-          - os: macos-latest
-            os_label: macOS Universal (.dmg)
-            package_cmd: npm --prefix desktop run package:mac
-            artifact_glob: desktop/release/*.dmg
           - os: ubuntu-latest
             os_label: Linux x64 (.AppImage + .deb)
             package_cmd: npm --prefix desktop run package:linux
@@ -68,10 +70,6 @@ jobs:
       - name: Inject built-in Auto-Updater feed config
         run: node desktop/scripts/write-release-config.cjs
 
-      - name: Disable macOS Spotlight indexing (prevents hdiutil DMG hangs)
-        if: runner.os == 'macOS'
-        run: sudo mdutil -a -i off || true
-
       - name: Package native installer (${{ matrix.os_label }})
         run: ${{ matrix.package_cmd }}
 
@@ -82,10 +80,69 @@ jobs:
           path: ${{ matrix.artifact_glob }}
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS Universal (.dmg)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_macos != false }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      CI: 'true'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build Kexo Studio web bundle
+        run: npm run build
+
+      - name: Install desktop shell dependencies
+        run: npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Inject built-in Auto-Updater feed config
+        run: node desktop/scripts/write-release-config.cjs
+
+      - name: Package macOS Universal .app & fast UDZO .dmg
+        run: |
+          set -euo pipefail
+          npm --prefix desktop exec -- electron-builder --mac dir --universal --config electron-builder.yml
+          VER=$(node -p "require('./desktop/package.json').version")
+          APP_DIR=$(find desktop/release -maxdepth 2 -name "Kexo Studio.app" -type d | head -n 1)
+          if [ -z "$APP_DIR" ]; then
+            echo "ERROR: Could not locate packaged Kexo Studio.app"
+            ls -la desktop/release
+            exit 1
+          fi
+          rm -rf /tmp/kexo-dmg-stage
+          mkdir -p /tmp/kexo-dmg-stage
+          cp -R "$APP_DIR" /tmp/kexo-dmg-stage/
+          ln -s /Applications /tmp/kexo-dmg-stage/Applications
+          hdiutil create -volname "Kexo Studio" -srcfolder /tmp/kexo-dmg-stage -ov -format UDZO "desktop/release/Kexo-Studio-${VER}-macOS-universal.dmg"
+          rm -rf /tmp/kexo-dmg-stage
+          ls -lh desktop/release/*.dmg
+
+      - name: Upload macOS build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: kexo-native-macos-15
+          path: desktop/release/*.dmg
+          if-no-files-found: error
+
   publish-release:
     name: Publish Native Installers to GitHub Releases
-    needs: build-native
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))
+    needs:
+      - build-native
+      - build-macos
+    if: always() && needs.build-native.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -118,10 +175,11 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Kexo Studio ${{ steps.meta.outputs.tag }} — Native Windows, macOS & Linux
           make_latest: true
+          fail_on_unmatched_files: false
           body: |
             ## Kexo Studio ${{ steps.meta.outputs.tag }} — 100% Standalone Native Desktop App
 
-            Runs completely offline with zero browser or external URL dependency, native OS-level in-game hotkeys, capture-excluded In-Game HUD (`WDA_EXCLUDEFROMCAPTURE`), 100GB+ direct-to-disk recording, embedded Wi-Fi Phone QR Remote Deck server, and automatic Google Cloud Settings Sync.
+            Runs completely offline with zero browser or external URL dependency, 1-click built-in FFmpeg GPU engine, native OS-level in-game hotkeys, capture-excluded click-through In-Game HUD (`WDA_EXCLUDEFROMCAPTURE`), 100GB+ direct-to-disk recording, embedded Wi-Fi Phone QR Remote Deck server, and automatic Google Cloud Settings Sync.
 
             ### Downloads
             - **Windows 10/11 (Recommended):** `Kexo-Studio-Setup-*.exe` (NSIS Installer) or `Kexo-Studio-Portable-*.exe` (No-install portable)
@@ -132,4 +190,3 @@ jobs:
             release-assets/*.dmg
             release-assets/*.AppImage
             release-assets/*.deb
-
