@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,7 +7,7 @@
     <title>Kexo Studio — Native 8K Gameplay Recorder &amp; Broadcast Studio</title>
     <meta
       name="description"
-      content="Direct-to-disk 8K gameplay recording, an invisible click-through HUD, cloud-synced settings, and live co-streaming in one clean native desktop app."
+      content="Direct-to-SSD 8K 120 FPS GPU recording, an invisible click-through in-game HUD, live multi-streaming, Auto-Clipper, and 1-click clip finishing in one native desktop app for Windows, macOS, and Linux."
     />
     <meta name="author" content="TRGVC" />
     <meta name="application-name" content="Kexo Studio" />
@@ -17,25 +17,25 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Kexo Studio" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Kexo Studio — Capture Every Frame. Stream Like a Studio." />
+    <meta property="og:title" content="Kexo Studio — Record at 120 FPS. Stream Like a Studio." />
     <meta
       property="og:description"
-      content="Direct-to-disk 8K gameplay recording, an invisible in-game HUD, and cloud-synced settings for Windows, macOS, and Linux."
+      content="Direct-to-SSD GPU recording, invisible click-through in-game HUD, live multi-streaming, Auto-Clipper, and cloud-synced settings for Windows, macOS, and Linux."
     />
-    <meta property="og:image" content="/pwa-512x512.png" />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="512" />
-    <meta property="og:image:height" content="512" />
-    <meta property="og:image:alt" content="Kexo Studio Emblem" />
+    <meta property="og:image" content="/promo-hero.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
+    <meta property="og:image:alt" content="Kexo Studio dual-monitor gameplay recording and broadcast workspace" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Kexo Studio — Capture Every Frame. Stream Like a Studio." />
+    <meta name="twitter:title" content="Kexo Studio — Record at 120 FPS. Stream Like a Studio." />
     <meta
       name="twitter:description"
-      content="Direct-to-disk 8K gameplay recording, invisible in-game HUD, and cloud-synced settings for Windows, macOS, and Linux."
+      content="Direct-to-SSD 8K 120 FPS GPU recording, invisible click-through HUD, Auto-Clipper, and multi-platform streaming for Windows, macOS, and Linux."
     />
-    <meta name="twitter:image" content="/pwa-512x512.png" />
+    <meta name="twitter:image" content="/promo-hero.jpg" />
 
     <!-- Theme & App Shell -->
     <meta name="theme-color" content="#09090B" />
@@ -69,7 +69,7 @@
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS, Linux, Web",
         "softwareVersion": "2.13.0",
-        "description": "Direct-to-disk 8K gameplay recorder and broadcast studio with invisible click-through in-game HUD, live co-streaming, and cloud-synced settings.",
+        "description": "Direct-to-SSD 8K 120 FPS GPU gameplay recorder and live broadcast studio with an invisible click-through in-game HUD, 1-click FFmpeg engine installer, Auto-Clipper, live input overlay, hardware telemetry, Multi-Action Macros, and cloud-synced settings.",
         "publisher": {
           "@type": "Organization",
           "name": "TRGVC"
@@ -84,71 +84,270 @@
   </head>
   <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-[#E11D48]/30 selection:text-white">
     <div id="root">
-      <!-- Centered Responsive Promo Pre-Hydration Markup -->
-      <header class="border-b border-white/10 bg-[#09090B]">
-        <div class="mx-auto grid h-16 max-w-5xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-6">
-          <a href="/" class="justify-self-start inline-flex items-center gap-2.5 font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+      <!-- Pre-Hydration Professional Promo Page (Instant First Paint & Crawler Ready) -->
+      <header class="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/95 backdrop-blur-md">
+        <div class="mx-auto grid h-16 max-w-6xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-8 px-4 sm:px-6">
+          <a href="#top" class="justify-self-start inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             <img src="/icon.svg" alt="" width="24" height="24" />
             <span>Kexo Studio</span>
           </a>
-          <nav aria-label="Primary" class="hidden md:flex items-center justify-center gap-8 text-sm text-[#A1A1AA]">
-            <a href="#features" class="hover:text-white whitespace-nowrap">Features</a>
-            <a href="#download" class="hover:text-white whitespace-nowrap">Download</a>
+          <nav aria-label="Primary" class="hidden md:flex items-center justify-center gap-7 text-sm font-medium text-[#A1A1AA]">
+            <a href="#features" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Capabilities</a>
+            <a href="#workflow" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Workflow</a>
+            <a href="/docs.html" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Docs</a>
+            <a href="#download" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Download</a>
           </nav>
-          <div class="justify-self-end">
+          <div class="justify-self-end shrink-0">
             <a
               href="/?studio=1"
-              class="inline-flex items-center justify-center rounded-lg bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-[#09090B] whitespace-nowrap shrink-0"
+              class="inline-flex items-center justify-center rounded-lg bg-[#FAFAFA] hover:bg-white px-4 py-2 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
             >
               Open Studio
             </a>
           </div>
         </div>
       </header>
-      <main class="mx-auto max-w-5xl px-4 sm:px-6 py-14 sm:py-20">
-        <div class="mx-auto flex max-w-3xl flex-col items-center text-center">
-          <p class="text-xs text-[#A1A1AA]">Kexo Studio 2.13.0 · Windows, macOS &amp; Linux</p>
-          <h1 class="mt-4 text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-white leading-[1.06] text-balance">
-            Capture every frame. Stream like a studio.
-          </h1>
-          <p class="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-            Direct-to-disk 8K gameplay recording, an invisible click-through HUD, and live
-            co-streaming — built into one clean native app.
-          </p>
-          <div class="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-            <a
-              href="#download"
-              class="inline-flex items-center justify-center rounded-lg bg-[#E11D48] px-6 py-3 text-sm font-semibold text-white whitespace-nowrap"
-            >
-              Download Kexo Studio
-            </a>
-            <a
-              href="/?studio=1"
-              class="inline-flex items-center justify-center rounded-lg border border-white/15 px-6 py-3 text-sm font-semibold text-white whitespace-nowrap"
-            >
-              Open Web Studio
-            </a>
+
+      <main id="top">
+        <!-- Hero -->
+        <section class="mx-auto max-w-6xl px-4 sm:px-6 pt-14 pb-16 sm:pt-20 sm:pb-24">
+          <div class="mx-auto flex max-w-3xl flex-col items-center text-center">
+            <p class="text-xs font-medium tracking-wide text-[#A1A1AA]">
+              Kexo Studio 2.13.0 · Windows, macOS &amp; Linux
+            </p>
+            <h1 class="mt-4 text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-white leading-[1.05] text-balance">
+              Record at 120 FPS. Stream like a studio.
+            </h1>
+            <p class="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
+              Direct-to-SSD GPU recording, an invisible click-through in-game HUD, live multi-streaming,
+              and 1-click clip finishing in one native desktop app.
+            </p>
+            <div class="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+              <a
+                href="#download"
+                class="inline-flex items-center justify-center rounded-lg bg-[#E11D48] hover:bg-[#BE123C] px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Download Kexo Studio
+              </a>
+              <a
+                href="/?studio=1"
+                class="inline-flex items-center justify-center rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.12] px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Open Web Studio
+              </a>
+            </div>
+            <p class="mt-4 text-xs text-[#A1A1AA]">
+              Free for Windows, macOS &amp; Linux ·
+              <a href="/docs.html" class="text-[#FAFAFA] underline-offset-4 hover:underline">Read Documentation</a>
+            </p>
           </div>
-        </div>
-        <section class="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/10 py-8 text-center text-sm">
-          <div>
-            <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">8K · 120 FPS</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Hardware-accelerated capture</p>
+
+          <figure class="mx-auto mt-10 sm:mt-14 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111114]">
+            <div class="aspect-[16/9] w-full bg-[#111114]">
+              <img
+                src="/promo-hero.jpg"
+                alt="Kexo Studio dual-monitor gameplay recording and broadcast workspace"
+                class="h-full w-full object-cover"
+              />
+            </div>
+          </figure>
+
+          <div class="mt-10 sm:mt-12 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/[0.08] py-8 text-center">
+            <div>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">8K · 120 FPS</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">NVENC, AMF, QSV &amp; AV1 capture</p>
+            </div>
+            <div>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">100+ GB</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Direct-to-SSD &amp; auto-cleanup</p>
+            </div>
+            <div>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">Invisible HUD</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Click-through, in-game only</p>
+            </div>
+            <div>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">1-Click Engine</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Built-in FFmpeg &amp; cloud sync</p>
+            </div>
           </div>
-          <div>
-            <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">100+ GB</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Direct-to-disk recording</p>
+        </section>
+
+        <!-- Core Capabilities -->
+        <section id="features" class="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
+          <div class="mx-auto max-w-2xl text-center">
+            <p class="text-xs font-medium text-[#E11D48]">Engineered for Gameplay</p>
+            <h2 class="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-white text-balance">
+              Every tool built in. Nothing slowing your frames.
+            </h2>
           </div>
-          <div>
-            <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">Invisible HUD</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Click-through, in-game only</p>
+
+          <div class="mt-10 sm:mt-12 grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6">
+            <article class="md:col-span-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div>
+                <p class="font-mono text-xs text-[#71717A]">01</p>
+                <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Direct-to-SSD GPU Capture &amp; Built-In FFmpeg Engine</h3>
+                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Install the verified hardware FFmpeg engine in one click and stream 60–120 FPS NVENC, AMF, QSV,
+                  or AV1 video straight to your NVMe/SSD with flat memory usage, crash recovery, and Smart SSD Quota auto-cleanup.
+                </p>
+              </div>
+              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                Dual-Canvas 16:9 + 9:16 · Zero-RAM disk queue · Protected highlights
+              </p>
+            </article>
+
+            <article class="md:col-span-5 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div>
+                <p class="font-mono text-xs text-[#71717A]">02</p>
+                <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Invisible In-Game HUD &amp; Telemetry</h3>
+                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Appears only when you are in-game or recording — transparent, click-through, excluded from capture,
+                  and paired with live CPU, GPU, VRAM, and frame-time sparkline readouts.
+                </p>
+              </div>
+              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                Auto game detect · Frame-time graph · Global hotkeys
+              </p>
+            </article>
+
+            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+              <div>
+                <p class="font-mono text-xs text-[#71717A]">03</p>
+                <h3 class="mt-2 text-lg font-bold text-white">Auto-Clipper &amp; Multi-Action Macros</h3>
+                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Stamp kills, clutches, and victories mid-match for automatic combo trimming, and chain scenes,
+                  replays, alerts, and SFX from one shortcut.
+                </p>
+              </div>
+              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                Ctrl+Alt+1–4 · Batch FFmpeg trim
+              </p>
+            </article>
+
+            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+              <div>
+                <p class="font-mono text-xs text-[#71717A]">04</p>
+                <h3 class="mt-2 text-lg font-bold text-white">Live Input Overlay &amp; Multi-Stream</h3>
+                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Display live WASD, mouse, and Xbox/PS5 controller inputs on canvas while broadcasting to YouTube,
+                  Twitch, Kick, and TikTok Live with WebRTC guest cam.
+                </p>
+              </div>
+              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                KBM + Gamepad · Multi-RTMP · Phone QR Deck
+              </p>
+            </article>
+
+            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+              <div>
+                <p class="font-mono text-xs text-[#71717A]">05</p>
+                <h3 class="mt-2 text-lg font-bold text-white">Thumbnails, Discord &lt;10 MB &amp; Audio DSP</h3>
+                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Build 16:9 YouTube or 9:16 TikTok thumbnails, compress clips under 10 MB for Discord, strip dead air,
+                  and isolate game music from VOD tracks.
+                </p>
+              </div>
+              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                Thumbnail Studio · RNNoise + Ducking · Cloud Sync
+              </p>
+            </article>
           </div>
-          <div>
-            <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">Cloud Sync</p>
-            <p class="mt-1 text-xs text-[#A1A1AA]">Settings &amp; shortcuts synced</p>
+        </section>
+
+        <!-- Workflow -->
+        <section id="workflow" class="mx-auto max-w-6xl px-4 sm:px-6 py-12 sm:py-16 border-t border-white/[0.08]">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div>
+              <p class="font-mono text-xs text-[#E11D48]">01 · Capture</p>
+              <h3 class="mt-2 text-base font-semibold text-white">Launch and play</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Kexo detects your game, reveals the invisible click-through HUD, and writes crisp hardware-encoded video straight to your SSD.
+              </p>
+            </div>
+            <div>
+              <p class="font-mono text-xs text-[#E11D48]">02 · Broadcast</p>
+              <h3 class="mt-2 text-base font-semibold text-white">Go live anywhere</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Control scenes from your phone over local Wi-Fi QR, invite squad mates via WebRTC, and push multi-platform streams simultaneously.
+              </p>
+            </div>
+            <div>
+              <p class="font-mono text-xs text-[#E11D48]">03 · Publish</p>
+              <h3 class="mt-2 text-base font-semibold text-white">Ship in minutes</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Auto-trim tagged clutches, render 16:9 or 9:16 thumbnails, compress for Discord, and copy timestamped YouTube chapters in one click.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Native Download -->
+        <section id="download" class="border-t border-white/[0.08] bg-[#0C0C0F]">
+          <div class="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-24">
+            <div class="mx-auto max-w-xl text-center">
+              <p class="text-xs font-medium text-[#E11D48]">Native Desktop App</p>
+              <h2 class="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-white text-balance">
+                Ready on Windows, macOS &amp; Linux.
+              </h2>
+            </div>
+
+            <div class="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+              <div class="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[340px]">
+                <img
+                  src="/promo-desk.jpg"
+                  alt="Creator desk with vertical side monitor, camera, and audio interface"
+                  class="h-full w-full object-cover"
+                />
+              </div>
+
+              <div class="lg:col-span-5 flex flex-col items-center justify-between gap-6 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 text-center">
+                <div>
+                  <p class="font-mono text-xs text-[#D4D4D8]">v2.13.0 · Standalone Offline Installers</p>
+                  <p class="mt-4 text-sm leading-relaxed text-[#A1A1AA]">
+                    Windows 10/11 (.exe Setup &amp; Portable), macOS Apple Silicon + Intel Universal (.dmg),
+                    and Linux x64 (.AppImage &amp; .deb) — with 1-click built-in FFmpeg installation, automatic updates,
+                    and cloud-synced shortcuts.
+                  </p>
+                </div>
+                <div class="flex w-full flex-col gap-3 border-t border-white/[0.08] pt-6">
+                  <a
+                    href="/?studio=1"
+                    class="inline-flex items-center justify-center rounded-lg bg-[#E11D48] hover:bg-[#BE123C] px-5 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap"
+                  >
+                    Open Kexo Studio
+                  </a>
+                  <a
+                    href="/docs.html"
+                    class="inline-flex items-center justify-center rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] px-4 py-2.5 text-sm font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
+                  >
+                    Read Full Documentation
+                  </a>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>
+
+      <footer class="border-t border-white/[0.08] bg-[#09090B]">
+        <div class="mx-auto max-w-6xl px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-xs text-[#71717A]">
+          <div class="inline-flex items-center gap-2">
+            <img src="/icon.svg" alt="" width="20" height="20" />
+            <span class="text-sm font-bold text-white">Kexo Studio</span>
+            <span aria-hidden="true">·</span>
+            <span>v2.13.0</span>
+            <span aria-hidden="true">·</span>
+            <span>TRGVC</span>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-6">
+            <a href="#features" class="hover:text-white transition-colors">Capabilities</a>
+            <a href="#workflow" class="hover:text-white transition-colors">Workflow</a>
+            <a href="/docs.html" class="hover:text-white transition-colors">Documentation</a>
+            <a href="#download" class="hover:text-white transition-colors">Download</a>
+            <a href="/?studio=1" class="text-white font-medium hover:underline">Open Studio</a>
+          </div>
+        </div>
+      </footer>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

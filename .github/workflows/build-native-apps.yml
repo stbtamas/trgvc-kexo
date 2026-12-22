@@ -16,11 +16,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: native-desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-native:
     name: Build ${{ matrix.os_label }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
+      CI: 'true'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     strategy:
       fail-fast: false
@@ -62,6 +68,10 @@ jobs:
       - name: Inject built-in Auto-Updater feed config
         run: node desktop/scripts/write-release-config.cjs
 
+      - name: Disable macOS Spotlight indexing (prevents hdiutil DMG hangs)
+        if: runner.os == 'macOS'
+        run: sudo mdutil -a -i off || true
+
       - name: Package native installer (${{ matrix.os_label }})
         run: ${{ matrix.package_cmd }}
 
@@ -75,7 +85,7 @@ jobs:
   publish-release:
     name: Publish Native Installers to GitHub Releases
     needs: build-native
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="en" class="dark scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Documentation — Kexo Studio v2.13.0</title>
+    <meta
+      name="description"
+      content="Complete documentation for Kexo Studio v2.13.0: 1-Click FFmpeg GPU engine, Direct-to-SSD 8K 120 FPS recording, invisible in-game HUD, global hotkeys, Auto-Clipper, Macros, Multi-RTMP, and Smart SSD Quota."
+    />
+    <meta name="theme-color" content="#09090B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #09090b;
+        --surface: #111114;
+        --surface-2: #16161b;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --text: #fafafa;
+        --muted: #a1a1aa;
+        --dim: #71717a;
+        --accent: #e11d48;
+        --accent-hover: #be123c;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        line-height: 1.65;
+      }
+
+      h1,
+      h2,
+      h3,
+      .font-display {
+        font-family: 'Outfit', 'Manrope', sans-serif;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+
+      code,
+      kbd,
+      pre,
+      .font-mono {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      /* Header */
+      .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        background: rgba(9, 9, 11, 0.94);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .header-inner {
+        max-width: 1152px;
+        margin: 0 auto;
+        height: 64px;
+        padding: 0 24px;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 32px;
+      }
+
+      .brand {
+        justify-self: start;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.05rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .nav-links a {
+        white-space: nowrap;
+        transition: color 0.15s ease;
+      }
+
+      .nav-links a:hover,
+      .nav-links a[aria-current='page'] {
+        color: var(--text);
+      }
+
+      .header-cta {
+        justify-self: end;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 16px;
+        border-radius: 8px;
+        background: var(--text);
+        color: #09090b;
+        font-size: 0.78rem;
+        font-weight: 700;
+        white-space: nowrap;
+        transition: background 0.15s ease;
+      }
+
+      .header-cta:hover {
+        background: #ffffff;
+      }
+
+      /* Layout */
+      .docs-shell {
+        max-width: 1152px;
+        margin: 0 auto;
+        padding: 40px 24px 80px;
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        gap: 48px;
+        align-items: start;
+      }
+
+      /* Sidebar */
+      .docs-sidebar {
+        position: sticky;
+        top: 88px;
+        max-height: calc(100vh - 112px);
+        overflow-y: auto;
+        padding-right: 12px;
+      }
+
+      .search-box {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 0.8125rem;
+        font-family: inherit;
+        outline: none;
+        margin-bottom: 20px;
+      }
+
+      .search-box::placeholder {
+        color: var(--dim);
+      }
+
+      .search-box:focus {
+        border-color: rgba(255, 255, 255, 0.32);
+      }
+
+      .toc-group-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--dim);
+        margin: 18px 0 8px;
+      }
+
+      .toc-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .toc-list a {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 6px;
+        font-size: 0.825rem;
+        color: var(--muted);
+        transition: color 0.15s ease, background 0.15s ease;
+      }
+
+      .toc-list a:hover {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.04);
+      }
+
+      /* Main Content */
+      .docs-main {
+        min-width: 0;
+      }
+
+      .docs-hero {
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 36px;
+      }
+
+      .kicker {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: var(--muted);
+        margin: 0 0 10px;
+      }
+
+      .docs-hero h1 {
+        font-size: clamp(2rem, 3.6vw, 2.85rem);
+        line-height: 1.1;
+        text-wrap: balance;
+      }
+
+      .docs-hero .lead {
+        margin: 14px 0 0;
+        max-width: 64ch;
+        color: var(--muted);
+        font-size: 0.98rem;
+      }
+
+      .quick-actions {
+        margin-top: 22px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px 18px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: background 0.15s ease;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px 18px;
+        border-radius: 8px;
+        background: var(--surface-2);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        font-size: 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+        transition: background 0.15s ease;
+      }
+
+      .btn-secondary:hover {
+        background: #202028;
+      }
+
+      .doc-section {
+        scroll-margin-top: 84px;
+        padding-bottom: 36px;
+        margin-bottom: 36px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .doc-section:last-of-type {
+        border-bottom: none;
+        margin-bottom: 0;
+      }
+
+      .section-num {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.75rem;
+        color: var(--accent);
+        margin: 0 0 6px;
+      }
+
+      .doc-section h2 {
+        font-size: 1.5rem;
+        margin-bottom: 12px;
+      }
+
+      .doc-section h3 {
+        font-size: 1.05rem;
+        margin: 22px 0 8px;
+        color: var(--text);
+      }
+
+      .doc-section p {
+        margin: 0 0 14px;
+        color: var(--muted);
+        font-size: 0.9375rem;
+        max-width: 72ch;
+      }
+
+      .doc-section ul,
+      .doc-section ol {
+        margin: 0 0 16px;
+        padding-left: 20px;
+        color: var(--muted);
+        font-size: 0.9375rem;
+        max-width: 72ch;
+      }
+
+      .doc-section li {
+        margin-bottom: 8px;
+      }
+
+      .doc-section strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      code {
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 2px 6px;
+        font-size: 0.82em;
+        color: #e4e4e7;
+      }
+
+      kbd {
+        display: inline-block;
+        background: var(--surface-2);
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        padding: 2px 8px;
+        font-size: 0.78rem;
+        color: var(--text);
+        white-space: nowrap;
+      }
+
+      .callout {
+        margin: 18px 0;
+        padding: 16px 18px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-size: 0.88rem;
+        color: var(--muted);
+      }
+
+      .callout strong {
+        color: var(--text);
+      }
+
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 16px 0;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+        text-align: left;
+      }
+
+      th,
+      td {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      th {
+        color: var(--text);
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.02);
+        white-space: nowrap;
+      }
+
+      td {
+        color: var(--muted);
+      }
+
+      td:first-child {
+        white-space: nowrap;
+      }
+
+      td code {
+        white-space: nowrap;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        margin: 16px 0;
+      }
+
+      .info-card {
+        padding: 18px 20px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+
+      .info-card h3 {
+        margin: 0 0 6px;
+        font-size: 0.98rem;
+      }
+
+      .info-card p {
+        margin: 0;
+        font-size: 0.86rem;
+      }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        padding: 28px 24px;
+      }
+
+      .footer-inner {
+        max-width: 1152px;
+        margin: 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 0.78rem;
+        color: var(--dim);
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 22px;
+      }
+
+      .footer-links a:hover {
+        color: var(--text);
+      }
+
+      .hidden-section {
+        display: none;
+      }
+
+      @media (max-width: 900px) {
+        .header-inner {
+          grid-template-columns: 1fr auto;
+          gap: 16px;
+          padding: 0 16px;
+        }
+
+        .nav-links {
+          display: none;
+        }
+
+        .docs-shell {
+          grid-template-columns: 1fr;
+          gap: 28px;
+          padding: 24px 16px 64px;
+        }
+
+        .docs-sidebar {
+          position: static;
+          max-height: none;
+          padding: 16px;
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          background: var(--surface);
+        }
+
+        .grid-2 {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a href="/" class="brand">
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>Kexo Studio</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/">Overview</a>
+          <a href="/#features">Capabilities</a>
+          <a href="/docs.html" aria-current="page">Docs</a>
+          <a href="/#download">Download</a>
+        </nav>
+        <a href="/?studio=1" class="header-cta">Open Studio</a>
+      </div>
+    </header>
+
+    <div class="docs-shell">
+      <aside class="docs-sidebar" aria-label="Documentation sections">
+        <input
+          id="docs-search"
+          type="search"
+          class="search-box"
+          placeholder="Filter topics (e.g. FFmpeg, HUD, SSD)..."
+          aria-label="Filter documentation sections"
+        />
+        <p class="toc-group-label">Getting Started</p>
+        <ul class="toc-list">
+          <li><a href="#install">01. Install &amp; Setup</a></li>
+          <li><a href="#ffmpeg">02. 1-Click FFmpeg GPU Engine</a></li>
+          <li><a href="#recording">03. Direct-to-SSD 120 FPS</a></li>
+        </ul>
+
+        <p class="toc-group-label">In-Game &amp; Overlays</p>
+        <ul class="toc-list">
+          <li><a href="#hud">04. Invisible In-Game HUD</a></li>
+          <li><a href="#hotkeys">05. Global Hotkeys</a></li>
+          <li><a href="#macros">06. Macros &amp; Auto-Clipper</a></li>
+          <li><a href="#overlays">07. Input Overlay &amp; Telemetry</a></li>
+        </ul>
+
+        <p class="toc-group-label">Audio, Live &amp; Finishing</p>
+        <ul class="toc-list">
+          <li><a href="#audio">08. Audio DSP &amp; VOD Track</a></li>
+          <li><a href="#broadcast">09. Multi-RTMP &amp; Phone Deck</a></li>
+          <li><a href="#vault">10. Thumbnails &amp; Discord &lt;10 MB</a></li>
+          <li><a href="#ssd-quota">11. Smart SSD Auto-Cleanup</a></li>
+          <li><a href="#sync">12. Cloud Sync &amp; OBS Import</a></li>
+          <li><a href="#faq">13. Troubleshooting</a></li>
+        </ul>
+      </aside>
+
+      <main class="docs-main">
+        <div class="docs-hero">
+          <p class="kicker">Kexo Studio 2.13.0 · Official Documentation</p>
+          <h1>Everything you need to record, stream, and ship clips cleanly.</h1>
+          <p class="lead">
+            Setup guides, GPU encoder recommendations, global shortcuts, invisible HUD behavior,
+            Auto-Clipper workflows, and troubleshooting for Windows, macOS, Linux, and Web Studio.
+          </p>
+          <div class="quick-actions">
+            <a href="/?studio=1" class="btn-primary">Open Web Studio</a>
+            <a href="/#download" class="btn-secondary">Download Desktop App</a>
+          </div>
+        </div>
+
+        <section id="install" class="doc-section" data-doc-section>
+          <p class="section-num">01</p>
+          <h2>Installation &amp; First Launch</h2>
+          <p>
+            Kexo Studio ships as a standalone offline desktop application for Windows, macOS, and Linux,
+            plus an instant Web Studio in Chromium browsers.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Installer Package</th>
+                  <th>Key Capabilities</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Windows 10 / 11</strong></td>
+                  <td><code>Kexo-Studio-Setup-2.13.0.exe</code> or <code>Portable</code></td>
+                  <td>Direct GPU NVENC/AMF/QSV/AV1 capture, transparent capture-excluded HUD, global hotkeys, auto-updates</td>
+                </tr>
+                <tr>
+                  <td><strong>macOS</strong></td>
+                  <td><code>Kexo-Studio-2.13.0-macOS-universal.dmg</code></td>
+                  <td>Apple Silicon (M1–M4) &amp; Intel Universal, VideoToolbox hardware capture, ScreenCaptureKit</td>
+                </tr>
+                <tr>
+                  <td><strong>Linux x64</strong></td>
+                  <td><code>.AppImage</code> or <code>.deb</code></td>
+                  <td>Ubuntu, Fedora, Arch, SteamOS; PipeWire / X11 capture, VA-API &amp; NVENC, static FFmpeg setup</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="ffmpeg" class="doc-section" data-doc-section>
+          <p class="section-num">02</p>
+          <h2>1-Click Built-In FFmpeg GPU Engine</h2>
+          <p>
+            The Desktop App unlocks 60–120 FPS Direct GPU recording, simultaneous Multi-RTMP streaming,
+            Discord <code>&lt;10 MB</code> compression, and lossless Auto-Clipper batch trimming via FFmpeg.
+          </p>
+          <ol>
+            <li>Open <strong>Settings → Desktop App &amp; Builds</strong>.</li>
+            <li>Find the <strong>1-Click Built-In FFmpeg GPU Engine</strong> card.</li>
+            <li>Click <strong>1-Click Install FFmpeg Engine</strong>.</li>
+            <li>Kexo downloads the verified static FFmpeg binary into <code>userData/bin/</code> over HTTPS, verifies it, and enables hardware encoders automatically — zero manual PATH edits required.</li>
+          </ol>
+        </section>
+
+        <section id="recording" class="doc-section" data-doc-section>
+          <p class="section-num">03</p>
+          <h2>Direct-to-SSD 60–120 FPS Recording &amp; Quality Guide</h2>
+          <p>
+            Choose an NVMe/SSD folder in <strong>Settings → Storage &amp; Marathon</strong> so Kexo streams
+            encoded chunks directly to disk with flat RAM usage even across 100 GB+ sessions.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Workflow</th>
+                  <th>Resolution &amp; FPS</th>
+                  <th>Codec &amp; Rate Control</th>
+                  <th>Target Bitrate / CQ</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Competitive FPS</strong></td>
+                  <td><code>1920×1080 · 60–120 FPS</code></td>
+                  <td><code>H.264 / NVENC · CQP 18–20</code></td>
+                  <td><code>16–24 Mbps</code></td>
+                </tr>
+                <tr>
+                  <td><strong>YouTube 2K Master</strong></td>
+                  <td><code>2560×1440 · 60 FPS</code></td>
+                  <td><code>HEVC or AV1 · CQP 18</code></td>
+                  <td><code>24–38 Mbps</code></td>
+                </tr>
+                <tr>
+                  <td><strong>4K / 8K Archive</strong></td>
+                  <td><code>3840×2160</code> or <code>7680×4320 · 60 FPS</code></td>
+                  <td><code>AV1 or HEVC · CQP 15–18</code></td>
+                  <td><code>50–110 Mbps</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Dual-Canvas Shorts</strong></td>
+                  <td><code>16:9 + 9:16 Simultaneous</code></td>
+                  <td>Enable in <strong>Capture ▾ → Dual-Canvas</strong></td>
+                  <td>Saves both masters in one pass</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout">
+            <strong>Sharpness Tip:</strong> Always use the Desktop App with the built-in FFmpeg GPU engine
+            and <strong>CQP 18</strong> (or 24–42 Mbps for 1440p60) so fast camera movement stays razor-sharp
+            with zero macroblocking.
+          </div>
+        </section>
+
+        <section id="hud" class="doc-section" data-doc-section>
+          <p class="section-num">04</p>
+          <h2>Invisible Click-Through In-Game HUD</h2>
+          <p>
+            Kexo's Desktop HUD stays invisible on your normal desktop and appears strictly when you are
+            in-game or actively recording/streaming.
+          </p>
+          <ul>
+            <li><strong>Transparent &amp; Click-Through:</strong> Mouse clicks pass straight through the HUD so you can interact with menus and windows underneath it.</li>
+            <li><strong>Hidden From Capture:</strong> Uses OS-level capture exclusion (<code>WDA_EXCLUDEFROMCAPTURE</code>) so viewers and saved MP4/MKV files never show the HUD.</li>
+            <li><strong>Clean App Exit:</strong> Closing Kexo Studio automatically tears down the HUD process immediately.</li>
+          </ul>
+        </section>
+
+        <section id="hotkeys" class="doc-section" data-doc-section>
+          <p class="section-num">05</p>
+          <h2>Global Keyboard Shortcuts</h2>
+          <p>
+            All shortcuts work system-wide inside fullscreen games on the Desktop App and can be
+            customized in <strong>Settings → HUD &amp; Hotkeys</strong>.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Shortcut</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><kbd>F9</kbd></td><td>Start / Stop Recording</td></tr>
+                <tr><td><kbd>Shift + F9</kbd></td><td>Force Stop Recording</td></tr>
+                <tr><td><kbd>F10</kbd></td><td>Pause / Resume Recording</td></tr>
+                <tr><td><kbd>F8</kbd></td><td>Toggle Private In-Game HUD</td></tr>
+                <tr><td><kbd>F7</kbd></td><td>Privacy Shield (Instant Blur + Mic Mute)</td></tr>
+                <tr><td><kbd>F6</kbd></td><td>Save Rolling Replay Buffer Clip</td></tr>
+                <tr><td><kbd>F11</kbd></td><td>Capture Lossless Screenshot</td></tr>
+                <tr><td><kbd>F12</kbd></td><td>Toggle Microphone Mute</td></tr>
+                <tr><td><kbd>Ctrl + Shift + T</kbd></td><td>Studio Mode Scene Transition</td></tr>
+                <tr><td><kbd>Ctrl + Alt + 1–4</kbd></td><td>Trigger Multi-Action Macros (Clutch Clip, BRB, Back Live, GG Victory)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="macros" class="doc-section" data-doc-section>
+          <p class="section-num">06</p>
+          <h2>Multi-Action Macro Sequencer &amp; Auto-Clipper</h2>
+          <p>
+            Open <strong>FX &amp; Alerts → Macros &amp; HUD</strong> in the right Studio dock.
+          </p>
+          <div class="grid-2">
+            <div class="info-card">
+              <h3>Multi-Action Macros</h3>
+              <p>
+                Chain scene changes, mic mute/unmute, replay buffer saves, highlight markers, soundboard
+                SFX, and animated stream alerts into one click or hotkey. Click <strong>+ New</strong> to
+                create custom macro sequences.
+              </p>
+            </div>
+            <div class="info-card">
+              <h3>Auto-Clipper Events</h3>
+              <p>
+                Tap <strong>Kill</strong>, <strong>Clutch</strong>, <strong>Victory</strong>, <strong>Death</strong>,
+                or <strong>Hype</strong> mid-match. Rapid combos auto-merge into clean clip windows inside
+                <strong>Record → Recordings</strong> for 1-click FFmpeg trimming.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section id="overlays" class="doc-section" data-doc-section>
+          <p class="section-num">07</p>
+          <h2>Live Input Overlay &amp; Hardware Telemetry Graph</h2>
+          <p>
+            Enable either overlay inside <strong>FX &amp; Alerts → Macros &amp; HUD</strong>:
+          </p>
+          <ul>
+            <li><strong>Live Input Overlay:</strong> Renders WASD, Shift, Space, Mouse LMB/RMB, and auto-detected Xbox/PS5 controller sticks, triggers, and buttons directly onto the 60 FPS compositor canvas.</li>
+            <li><strong>Live Hardware Telemetry &amp; Frame-Time Graph:</strong> Streams real CPU, RAM, NVIDIA GPU load/temp/VRAM, and <code>avgFrameMs</code> / <code>p99FrameMs</code> sparkline graphs to your Private HUD and optional on-canvas benchmark badge.</li>
+          </ul>
+        </section>
+
+        <section id="audio" class="doc-section" data-doc-section>
+          <p class="section-num">08</p>
+          <h2>Broadcast Audio Mixer, DSP Chain &amp; VOD Track</h2>
+          <ul>
+            <li><strong>Studio DSP Filters:</strong> Per-channel Noise Gate, RNNoise Suppression, Voice Compressor, and Brickwall Limiter in the <strong>Mixer</strong> tab.</li>
+            <li><strong>Voice Ducking:</strong> Automatically attenuates game/desktop audio while you speak.</li>
+            <li><strong>VOD Audio Exclusion:</strong> Keep music playing on your live broadcast while excluding it from saved VODs and local recordings.</li>
+          </ul>
+        </section>
+
+        <section id="broadcast" class="doc-section" data-doc-section>
+          <p class="section-num">09</p>
+          <h2>Multi-RTMP Streaming, Guest Cam &amp; Phone QR Deck</h2>
+          <ul>
+            <li><strong>Multi-Stream RTMP:</strong> Configure YouTube, Twitch, Kick, TikTok Live, X, or custom WHIP endpoints in <strong>Broadcast → Go Live</strong> with masked stream keys.</li>
+            <li><strong>WebRTC Co-Stream Guest Cam:</strong> Share an invite link or QR code from <strong>Broadcast ▾</strong> so teammates drop directly onto your scene with zero signup.</li>
+            <li><strong>Zero-Login Phone QR Remote Deck:</strong> Scan the QR code from any phone on the same Wi-Fi to switch scenes, trigger soundboard pads, and control recording over the local LAN relay.</li>
+          </ul>
+        </section>
+
+        <section id="vault" class="doc-section" data-doc-section>
+          <p class="section-num">10</p>
+          <h2>Post-Production Vault: Thumbnails &amp; Discord &lt;10 MB</h2>
+          <ul>
+            <li><strong>1-Click 16:9 &amp; 9:16 Thumbnail Studio:</strong> Scrub any recording frame, switch between YouTube (<code>1280×720</code>) and TikTok (<code>1080×1920</code>), apply pro presets, export PNG, or save back to your Recordings gallery.</li>
+            <li><strong>1-Click Discord &lt;10 MB Compressor:</strong> Automatically targets bitrates to fit cleanly under Discord's 10 MB file limit.</li>
+            <li><strong>Waveform Auto-Cut Dead Air &amp; YouTube Packager:</strong> Strip silent pauses, trim clips frame-accurately, stitch montages, and generate timestamped <code>0:00</code> YouTube chapters.</li>
+          </ul>
+        </section>
+
+        <section id="ssd-quota" class="doc-section" data-doc-section>
+          <p class="section-num">11</p>
+          <h2>Smart SSD Quota &amp; Auto-Cleanup Manager</h2>
+          <p>
+            Configure a maximum SSD recording budget in <strong>Settings → Storage &amp; Marathon</strong>.
+            Star any clip in <strong>Record → Recordings</strong> to protect it permanently while Kexo
+            automatically prunes the oldest unstarred raw sessions when your budget fills up.
+          </p>
+        </section>
+
+        <section id="sync" class="doc-section" data-doc-section>
+          <p class="section-num">12</p>
+          <h2>Cloud Settings Sync &amp; OBS Studio Migration</h2>
+          <ul>
+            <li><strong>Cloud Sync:</strong> Sign in under <strong>Settings → Account &amp; Cloud Sync</strong> to automatically back up and restore your shortcuts, presets, scenes, audio mixer, and macros across devices and reinstalls.</li>
+            <li><strong>OBS Scene Import &amp; WebSocket v5:</strong> Click <strong>OBS</strong> in the Scenes panel to import OBS <code>.json</code> collections or connect to OBS WebSocket v5.</li>
+          </ul>
+        </section>
+
+        <section id="faq" class="doc-section" data-doc-section>
+          <p class="section-num">13</p>
+          <h2>Troubleshooting &amp; FAQ</h2>
+          <h3>Windows SmartScreen warning on installer launch</h3>
+          <p>
+            Community GitHub Releases builds are unsigned. Click <strong>More info → Run anyway</strong>
+            when installing a binary downloaded from your official GitHub Releases page.
+          </p>
+          <h3>macOS Gatekeeper "unverified developer" notice</h3>
+          <p>
+            Right-click <code>Kexo Studio.app</code> in Applications, select <strong>Open</strong>, and
+            confirm — or allow it once in <strong>System Settings → Privacy &amp; Security</strong>.
+          </p>
+          <h3>Phone QR Deck cannot reach PC</h3>
+          <p>
+            Confirm both devices share the same Wi-Fi network and allow private-network access through
+            your firewall for port <code>4468</code> (Desktop) or <code>3000</code> (Web dev server).
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>Kexo Studio v2.13.0 · TRGVC</span>
+        <div class="footer-links">
+          <a href="/">Overview</a>
+          <a href="/#features">Capabilities</a>
+          <a href="/#download">Download</a>
+          <a href="/?studio=1">Open Studio</a>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        var input = document.getElementById('docs-search');
+        var sections = Array.prototype.slice.call(document.querySelectorAll('[data-doc-section]'));
+        if (!input) return;
+        input.addEventListener('input', function () {
+          var q = input.value.trim().toLowerCase();
+          sections.forEach(function (sec) {
+            var match = !q || sec.textContent.toLowerCase().indexOf(q) !== -1;
+            sec.classList.toggle('hidden-section', !match);
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Download,
   Laptop,
   Monitor,
@@ -33,28 +34,32 @@ const OS_META: Record<
     cta: string;
     subtitle: string;
     packageLabel: string;
+    hardwareNote: string;
   }
 > = {
   windows: {
     label: 'Windows',
     cta: 'Download for Windows',
     subtitle:
-      'Windows 10 & 11 (64-bit) with built-in auto-updates, global in-game shortcuts, and transparent HUD.',
-    packageLabel: 'Installer (.exe) & Portable',
+      'Windows 10 & 11 (64-bit) with 1-click built-in FFmpeg NVENC/AMF/QSV capture, capture-excluded click-through HUD, and built-in auto-updates.',
+    packageLabel: 'NSIS Installer (.exe) & Portable',
+    hardwareNote: 'DXGI · NVENC · AMD AMF · Intel QSV · AV1',
   },
   macos: {
     label: 'macOS',
     cta: 'Download for macOS',
     subtitle:
-      'Universal app for Apple Silicon and Intel Macs with native shortcuts and built-in auto-updates.',
+      'Universal app for Apple Silicon (M1–M4) and Intel Macs with VideoToolbox hardware capture, global hotkeys, and built-in auto-updates.',
     packageLabel: 'Universal (.dmg)',
+    hardwareNote: 'ScreenCaptureKit · Apple VideoToolbox · HEVC / H.264',
   },
   linux: {
     label: 'Linux',
     cta: 'Download for Linux',
     subtitle:
-      'Ready for Ubuntu, Fedora, Arch, and SteamOS with zero browser dependency and built-in updates.',
-    packageLabel: 'AppImage & .deb',
+      'Ready for Ubuntu, Fedora, Arch, and SteamOS with 1-click static FFmpeg setup, direct NVMe disk streaming, and zero browser dependency.',
+    packageLabel: 'AppImage & .deb (x64)',
+    hardwareNote: 'PipeWire / X11 · VA-API · NVENC · Vulkan Video',
   },
 };
 
@@ -73,9 +78,9 @@ export function PromoLandingPage({
       data-testid="promo-landing-page"
       className="min-h-screen w-full bg-[#09090B] text-[#FAFAFA] overflow-x-hidden flex flex-col"
     >
-      {/* Top Navigation — True Centered 3-Column Grid on md+ */}
+      {/* Top Navigation — Strict 3-Zone Centered Contract */}
       <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/95 backdrop-blur-md">
-        <div className="mx-auto grid h-16 max-w-5xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-6">
+        <div className="mx-auto grid h-16 max-w-6xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-8 px-4 sm:px-6">
           <a
             href="#top"
             className="justify-self-start inline-flex items-center gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight text-[#FAFAFA] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
@@ -86,13 +91,26 @@ export function PromoLandingPage({
 
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center justify-center gap-8 text-sm font-medium text-[#A1A1AA]"
+            className="hidden md:flex items-center justify-center gap-7 text-sm font-medium text-[#A1A1AA]"
           >
             <a
               href="#features"
               className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
             >
-              Features
+              Capabilities
+            </a>
+            <a
+              href="#workflow"
+              className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+            >
+              Workflow
+            </a>
+            <a
+              href="/docs.html"
+              data-testid="promo-nav-docs"
+              className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+            >
+              Docs
             </a>
             <a
               href="#download"
@@ -102,7 +120,7 @@ export function PromoLandingPage({
             </a>
           </nav>
 
-          <div className="justify-self-end">
+          <div className="justify-self-end shrink-0">
             <button
               type="button"
               onClick={onLaunchStudio}
@@ -118,22 +136,22 @@ export function PromoLandingPage({
 
       <main id="top" className="flex-1">
         {/* Centered Hero */}
-        <section className="mx-auto max-w-5xl px-4 sm:px-6 pt-12 pb-14 sm:pt-16 sm:pb-20 lg:pt-20">
+        <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-12 pb-16 sm:pt-18 sm:pb-22 lg:pt-20">
           <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
             <p className="text-xs font-medium tracking-wide text-[#A1A1AA]">
               Kexo Studio {KEXO_APP_VERSION} · Windows, macOS &amp; Linux
             </p>
 
             <h1
-              className="mt-4 font-display font-bold tracking-tight text-[#FAFAFA] leading-[1.06] text-balance"
-              style={{ fontSize: 'clamp(2.1rem, 5vw, 4.15rem)' }}
+              className="mt-4 font-display font-bold tracking-tight text-[#FAFAFA] leading-[1.05] text-balance"
+              style={{ fontSize: 'clamp(2.25rem, 5vw, 4.25rem)' }}
             >
-              Capture every frame. Stream like a studio.
+              Record at 120 FPS. Stream like a studio.
             </h1>
 
             <p className="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-              Direct-to-disk 8K gameplay recording, an invisible click-through HUD, and live
-              co-streaming — built into one clean native app.
+              Direct-to-SSD GPU recording, an invisible click-through in-game HUD, live
+              multi-streaming, and 1-click clip finishing in one native desktop app.
             </p>
 
             <div className="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -156,40 +174,51 @@ export function PromoLandingPage({
                 <span>Open Web Studio</span>
               </button>
             </div>
+
+            <p className="mt-4 text-xs text-[#A1A1AA]">
+              Free &amp; offline-ready ·{' '}
+              <a
+                href="/docs.html"
+                data-testid="promo-hero-docs-link"
+                className="text-[#FAFAFA] underline-offset-4 hover:underline"
+              >
+                Read Documentation
+              </a>
+            </p>
           </div>
 
-          {/* Centered Showcase Visual */}
-          <figure className="mx-auto mt-10 sm:mt-12 overflow-hidden rounded-xl sm:rounded-2xl border border-white/[0.09] bg-[#111114]">
+          {/* Dominant 16:9 Showcase Visual */}
+          <figure className="mx-auto mt-10 sm:mt-14 overflow-hidden rounded-xl sm:rounded-2xl border border-white/[0.09] bg-[#111114]">
             <div className="aspect-[16/9] w-full bg-[#111114]">
               {!heroImgFailed ? (
                 <img
                   src={heroStudioPhoto}
-                  alt="Kexo Studio dual-monitor broadcast and recording workspace"
+                  alt="Kexo Studio dual-monitor gameplay recording and broadcast workspace"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}
                   className="h-full w-full object-cover"
                 />
               ) : (
                 <div className="h-full w-full bg-[#111114] flex items-center justify-center text-sm text-[#A1A1AA]">
-                  Kexo Studio
+                  Kexo Studio Broadcast Workspace
                 </div>
               )}
             </div>
           </figure>
 
-          {/* Centered 4-Column Proof Strip */}
+          {/* 4-Column Quantified Proof Strip */}
           <div className="mt-10 sm:mt-12 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/[0.08] py-8 text-center">
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
                 8K · 120 FPS
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Hardware-accelerated capture</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">NVENC, AMF, QSV &amp; AV1 capture</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
                 100+ GB
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Direct-to-disk recording</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Direct-to-SSD &amp; auto-cleanup</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
@@ -199,104 +228,167 @@ export function PromoLandingPage({
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
-                Cloud Sync
+                1-Click Engine
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Settings &amp; shortcuts synced</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Built-in FFmpeg &amp; cloud sync</p>
             </div>
           </div>
         </section>
 
-        {/* Core Features — Centered Header & Balanced 2x2 Grid */}
-        <section id="features" className="mx-auto max-w-5xl px-4 sm:px-6 py-14 sm:py-20">
+        {/* Core Capabilities — Asymmetric Editorial Bento Grid */}
+        <section id="features" className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
           <div className="mx-auto max-w-2xl text-center">
-            <p className="text-xs font-medium text-[#E11D48]">Built for Creators</p>
+            <p className="text-xs font-medium text-[#E11D48]">Engineered for Gameplay</p>
             <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
-              Everything you need. Nothing in your way.
+              Every tool built in. Nothing slowing your frames.
             </h2>
           </div>
 
-          <div className="mt-10 sm:mt-12 grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
-            <article className="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+          <div className="mt-10 sm:mt-12 grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6">
+            <article className="md:col-span-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div>
                 <p className="font-mono text-xs text-[#71717A]">01</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Direct-to-Disk &amp; Dual-Canvas Recording
+                  Direct-to-SSD GPU Capture &amp; 1-Click FFmpeg Engine
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Record marathon sessions straight to your drive with zero memory buildup, while
-                  capturing a ready-to-post 9:16 vertical clip alongside your widescreen master.
+                  Install the verified static FFmpeg GPU engine in one click and stream crisp
+                  60–120 FPS NVENC, AMF, QSV, or AV1 footage straight to your SSD with flat memory
+                  usage, crash recovery, and Smart SSD Quota auto-cleanup.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                16:9 + 9:16 simultaneous · Crash-safe disk writer
+                Dual-Canvas 16:9 + 9:16 · Zero-RAM disk queue · Protected starred clips
               </p>
             </article>
 
-            <article className="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+            <article className="md:col-span-5 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div>
                 <p className="font-mono text-xs text-[#71717A]">02</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Invisible In-Game HUD
+                  Invisible In-Game HUD &amp; Hardware Telemetry
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
                   Appears only when you are in-game or recording — transparent, click-through, and
-                  completely hidden from viewers.
+                  excluded from capture — with live CPU, GPU, VRAM, and frame-time sparkline
+                  monitoring.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Auto game detect · Global hotkeys
+                WDA capture-excluded · Frame-time graph · Global hotkeys
               </p>
             </article>
 
-            <article className="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+            <article className="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
               <div>
                 <p className="font-mono text-xs text-[#71717A]">03</p>
-                <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Live Co-Stream &amp; Pro Camera
+                <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                  Auto-Clipper &amp; Multi-Action Macros
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Bring teammates onto your scene with a QR link, frame your facecam cleanly, and
-                  remove green screens in real time.
+                  Tag kills, clutches, and victories mid-match for automatic combo clipping, and
+                  fire chained scenes, replays, alerts, and SFX from a single shortcut.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Guest Cam · Dual-Cam · Chroma Key
+                Ctrl+Alt+1–4 · Batch FFmpeg trim
               </p>
             </article>
 
-            <article className="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+            <article className="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
               <div>
                 <p className="font-mono text-xs text-[#71717A]">04</p>
-                <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Cloud Sync &amp; Instant Clip Finishing
+                <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                  Live Input Overlay &amp; Multi-Stream RTMP
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Sign in once to sync your shortcuts, presets, scenes, and audio mixer across
-                  reinstalls, then cut dead air and package chapters in one click.
+                  Render real-time WASD, mouse, and Xbox/PS5 controller inputs on canvas while
+                  streaming to YouTube, Twitch, Kick, and TikTok Live with WebRTC guest cam.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Auto Cloud Sync · Built-in Auto-Updates · Waveform Trimmer
+                KBM + Gamepad · Multi-RTMP · Phone QR Deck
+              </p>
+            </article>
+
+            <article className="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
+              <div>
+                <p className="font-mono text-xs text-[#71717A]">05</p>
+                <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                  Thumbnails, Discord &lt;10 MB &amp; Audio DSP
+                </h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                  Export 16:9 YouTube or 9:16 TikTok thumbnails, compress clips under 10 MB for
+                  Discord, cut dead air, and run voice gating with VOD audio exclusion.
+                </p>
+              </div>
+              <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
+                Thumbnail Studio · RNNoise + Ducking · Cloud Sync
               </p>
             </article>
           </div>
         </section>
 
-        {/* Native Download Showcase — Centered Across Every Viewport */}
+        {/* Clean 3-Step Creator Workflow Strip */}
         <section
-          id="download"
-          className="border-t border-white/[0.08] bg-[#0C0C0F]"
+          id="workflow"
+          className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 border-t border-white/[0.08]"
         >
-          <div className="mx-auto max-w-5xl px-4 sm:px-6 py-14 sm:py-20 lg:py-24">
+          <div className="mx-auto max-w-2xl text-center mb-10 sm:mb-12">
+            <p className="text-xs font-medium text-[#E11D48]">End-to-End Pipeline</p>
+            <h2 className="mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA] text-balance">
+              From first frame to published clip without switching apps.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
+            <div className="text-center md:text-left">
+              <p className="font-mono text-xs text-[#E11D48]">01 · Capture</p>
+              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                Launch any game
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Kexo detects your running game, reveals the transparent click-through HUD, and
+                streams hardware-encoded 2K/4K/8K footage directly to your SSD.
+              </p>
+            </div>
+
+            <div className="text-center md:text-left">
+              <p className="font-mono text-xs text-[#E11D48]">02 · Broadcast</p>
+              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                Control live from anywhere
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Trigger Multi-Action Macros or switch scenes from your phone via zero-login Wi-Fi
+                QR, add WebRTC teammates, and multi-stream across platforms.
+              </p>
+            </div>
+
+            <div className="text-center md:text-left">
+              <p className="font-mono text-xs text-[#E11D48]">03 · Publish</p>
+              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
+                Finish clips in seconds
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
+                Auto-trim tagged clutches, build 16:9 or 9:16 thumbnails, compress clips under
+                10 MB for Discord, and export timestamped YouTube chapters in one click.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Native Download Showcase — Balanced 12-Col Split */}
+        <section id="download" className="border-t border-white/[0.08] bg-[#0C0C0F]">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 lg:py-24">
             <div className="mx-auto max-w-xl text-center">
               <p className="text-xs font-medium text-[#E11D48]">Native Desktop App</p>
               <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
-                Ready on your desktop.
+                Ready on Windows, macOS &amp; Linux.
               </h2>
             </div>
 
             <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
-              <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[340px]">
+              <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[360px]">
                 {!rigImgFailed ? (
                   <img
                     src={deskRigPhoto}
@@ -314,7 +406,7 @@ export function PromoLandingPage({
 
               <div
                 data-testid="promo-download-card"
-                className="lg:col-span-5 flex flex-col items-center justify-between gap-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 text-center"
+                className="lg:col-span-5 flex flex-col items-center justify-between gap-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 text-center"
               >
                 <div className="flex flex-col items-center w-full">
                   {/* OS Selector */}
@@ -356,12 +448,15 @@ export function PromoLandingPage({
                     {osInfo.subtitle}
                   </p>
 
-                  <p className="mt-4 font-mono text-xs text-[#71717A]">
+                  <p className="mt-4 font-mono text-xs text-[#D4D4D8]">
                     v{KEXO_APP_VERSION} · {osInfo.packageLabel}
+                  </p>
+                  <p className="mt-1.5 font-mono text-[11px] text-[#71717A]">
+                    {osInfo.hardwareNote}
                   </p>
                 </div>
 
-                <div className="flex w-full flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-stretch justify-center gap-3 border-t border-white/[0.08] pt-6">
+                <div className="flex w-full flex-col gap-3 border-t border-white/[0.08] pt-6">
                   <button
                     type="button"
                     onClick={onOpenInstallerModal}
@@ -371,13 +466,22 @@ export function PromoLandingPage({
                     <Download className="w-4 h-4" aria-hidden="true" />
                     <span>{osInfo.cta}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={onLaunchStudio}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] px-4 py-2.5 text-sm font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
-                  >
-                    <span>Open Web Studio</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onLaunchStudio}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] px-3 py-2.5 text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
+                    >
+                      <span>Web Studio</span>
+                    </button>
+                    <a
+                      href="/docs.html"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] px-3 py-2.5 text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Docs</span>
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>
@@ -387,17 +491,25 @@ export function PromoLandingPage({
 
       {/* Quiet Centered Footer */}
       <footer className="border-t border-white/[0.08] bg-[#09090B]">
-        <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-xs text-[#71717A]">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-xs text-[#71717A]">
           <div className="inline-flex items-center gap-2">
             <KexoLogoMark className="w-5 h-5 shrink-0" />
             <span className="font-display text-sm font-bold text-[#FAFAFA]">Kexo Studio</span>
             <span aria-hidden="true">·</span>
             <span>v{KEXO_APP_VERSION}</span>
+            <span aria-hidden="true">·</span>
+            <span>TRGVC</span>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6">
             <a href="#features" className="hover:text-[#FAFAFA] transition-colors">
-              Features
+              Capabilities
+            </a>
+            <a href="#workflow" className="hover:text-[#FAFAFA] transition-colors">
+              Workflow
+            </a>
+            <a href="/docs.html" className="hover:text-[#FAFAFA] transition-colors">
+              Documentation
             </a>
             <a href="#download" className="hover:text-[#FAFAFA] transition-colors">
               Download

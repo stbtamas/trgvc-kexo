@@ -6,6 +6,67 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.13.0] - 2026-12-22
+
+### Added
+- **1-Click Built-In FFmpeg GPU Engine Installer (Desktop)**: Downloads, extracts, and verifies static FFmpeg directly into `userData/bin/` over allowlisted HTTPS with live progress feedback and zero manual PATH configuration (`Settings → Desktop App & Builds`).
+- **Auto-Clipper for Kills, Clutches & Match Events**: Live 1-click event tagger (`Kill`, `Clutch`, `Victory`, `Death`, `Hype`) in `FX & Alerts → Macros & HUD` that automatically merges rapid combos into clean clip windows in `Recordings` for native FFmpeg batch trimming or pre-targeted waveform editing.
+- **Live Controller & Keyboard/Mouse Input Overlay**: Zero-rerender 60 FPS canvas overlay rendering live `WASD / Shift / Space / Mouse LMB & RMB` plus auto-detected Xbox and PS5 gamepad sticks, triggers, and face buttons with corner anchor presets.
+- **Live Hardware Telemetry & Frame-Time Graph**: Real Desktop OS CPU/RAM + `nvidia-smi` GPU load, temperature, and VRAM polling paired with a live `avgFrameMs` / `p99FrameMs` sparkline graph rendered in the Private HUD, native Desktop HUD, and optional on-canvas benchmark badge.
+- **1-Click YouTube (16:9) & TikTok (9:16) Thumbnail Studio**: Upgraded Thumbnail Studio with `16:9 (1280×720)` and `9:16 (1080×1920)` aspect switching, 4 high-contrast style presets, frame scrubber, PNG export, and **Save to Recordings Gallery**.
+- **Smart SSD Quota & Auto-Cleanup Manager**: Configurable SSD recording budget in `Settings → Storage & Marathon`, per-recording Star protection in `Recordings`, and allowlisted native file deletion to automatically prune oldest unstarred raw sessions.
+- **Multi-Action Macro Sequencer**: 1-click and global-hotkey (`Ctrl+Alt+1..4`) chained macros (`Clutch Clip`, `BRB Mode`, `Back Live`, `GG Victory`) plus a custom macro builder chaining scene switches, mic toggles, replay saves, highlight tags, soundboard SFX, and stream alerts.
+- **Official Documentation (`DOCS.md` & `/docs.html`) & Upgraded Promo Page**: Added full written and searchable web documentation alongside a refreshed v2.13.0 promo landing page (`index.html` & `PromoLandingPage.tsx`).
+
+### Fixed
+- **GitHub Actions macOS Universal Build Timeout & Windows Packaging Speed**: Switched `desktop/electron-builder.yml` from `compression: maximum` to `compression: normal`, configured unsigned fast `UDZO` DMG output (`identity: null`, `notarize: false`, `sign: false`, `writeUpdateInfo: false`), dropped the unused macOS `.zip` target, disabled Spotlight indexing on `macos-latest` before packaging to prevent `hdiutil` hangs, excluded `assets/aistudio/**` from desktop bundles, and enabled `workflow_dispatch` to publish GitHub Releases.
+
+---
+
+## [2.12.0] - 2026-12-22
+
+### Added
+- **Ultimate Broadcast & Creator Suite**:
+  - **1-Click Discord `<10 MB` Compressor**: Automatically computes optimal target bitrates and compresses clips cleanly under Discord's 10 MB upload cap.
+  - **Broadcast Audio DSP Chain**: Per-channel Noise Gate, RNNoise AI Noise Suppression, Voice Compressor, Brickwall Limiter, and Auto Voice Ducking.
+  - **VOD Audio Track Exclusion**: Separate music routing so background audio streams live while remaining excluded from saved VODs and local recordings.
+  - **Native Multi-Stream RTMP/RTMPS Output**: Broadcast simultaneously to multiple platforms (YouTube, Twitch, Kick, TikTok Live) directly via Desktop FFmpeg.
+  - **Pro Camera Polish**: Virtual background blur/spotlight/cutout modes and Auto Face-Center framing.
+
+---
+
+## [2.11.0] - 2026-12-21
+
+### Fixed
+- **Direct-to-SSD 60–120 FPS Hardware GPU Capture Pipeline**: Eliminated blurry, pixelated, low-FPS browser MediaRecorder fallback artifacts during heavy 100+ FPS gameplay by introducing a true native Desktop FFmpeg Direct GPU Capture pipeline (`NVENC`, `AMD AMF`, `Intel QSV`, `VideoToolbox`, `VA-API`) writing crisp high-bitrate / CQP video directly to your chosen SSD folder.
+- **Direct SSD Recording Reliability**: Hardened File System Access API + Desktop Node.js `fs.createWriteStream` folder selection, chunk flushing, and zero-RAM sequential disk writes.
+
+---
+
+## [2.10.0] - 2026-12-21
+
+### Changed
+- **Responsive Promo Landing Page (`index.html` & `PromoLandingPage`)**: Rebuilt the entry page with centered 3-column navigation, balanced responsive typography across desktop, tablet, and mobile viewports, and streamlined pure-promo copy.
+
+---
+
+## [2.9.0] - 2026-12-21
+
+### Fixed
+- **Invisible Click-Through In-Game-Only HUD**: Fixed the native Desktop HUD staying visible after closing the app or idling on the desktop. The HUD now uses a fully transparent background, full OS-level mouse click-through (`setIgnoreMouseEvents(true, { forward: true })`), capture exclusion (`WDA_EXCLUDEFROMCAPTURE`), displays strictly when in-game or recording/streaming, and shuts down cleanly when Kexo exits.
+
+### Added
+- **Full Automatic Cloud Settings Sync**: Syncs all studio settings, custom global shortcuts, presets, HUD preferences, audio mixer levels, and scenes to Firebase Firestore automatically across sessions and reinstalls.
+
+---
+
+## [2.8.0] - 2026-12-20
+
+### Added
+- **Built-In Desktop Auto-Updater & GitHub Releases Pipeline**: Added `desktop/scripts/write-release-config.cjs`, native update checking against GitHub Releases, and automated 3-OS GitHub Actions installer publishing (`.github/workflows/build-native-apps.yml`).
+
+---
+
 ## [2.7.0] - 2026-12-20
 
 ### Fixed
@@ -15,7 +76,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Resolution × Quality Tier Preset Matrix + Custom Options**: Rebuilt Presets with **Performance**, **Balanced**, and **Best Quality** profiles for every resolution (`720p`, `1080p`, `1440p 2K`, `4K UHD`, `8K UHD`, `1080p V`, `2K V`, `4K V` — 24 engineered presets) plus a full **Custom Preset Builder** (`W×H` dimensions, custom FPS, bitrate up to 120 Mbps, codec, rate control, CQ, downscale filter, and hardware encoder).
-- **Standalone Native Windows App Clarity**: Desktop Installer now puts the 100% offline standalone Electron app (`Kexo-Studio-Setup-2.7.0.exe` NSIS + portable `.exe`, plus 1-click `Build-Kexo-Native-Windows.ps1`) first and clearly labels the lightweight `setup.exe` as a Web Launcher + Win32 Companion.
+- **Standalone Native Windows App Clarity**: Desktop Installer now puts the 100% offline standalone Electron app (`Kexo-Studio-Setup-*.exe` NSIS + portable `.exe`, plus 1-click `Build-Kexo-Native-Windows.ps1`) first and clearly labels the lightweight `setup.exe` as a Web Launcher + Win32 Companion.
 
 ---
 
@@ -23,23 +84,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Clean Menu Organization Across the App**:
-  - Streamlined the Studio Top Bar into a calm 3-zone header: `Studio`, `Go Live`, `Recordings`, an organized **`More ▾`** menu (`Presets & Hardware`, `Plugins & OBS Bridge`, `Squad & Friends`, `Settings & Cloud Sync`, `Desktop App`, `Check for Updates`, and `Kexo Overview Page`), plus a single primary **Start Recording** CTA.
+  - Streamlined the Studio Top Bar into a calm 3-zone header with organized submenus and a single primary **Start Recording** CTA.
   - Replaced the cluttered Studio stage toolbar with three purpose-built menus: **`Capture ▾`**, **`Broadcast ▾`**, and **`View ▾`**, and decluttered the bottom floating control dock.
-  - Reorganized **Settings** into a sticky 5-category sidebar menu (`Storage & Marathon`, `Video & Capture`, `Audio & Canvas`, `HUD & Hotkeys`, `Sync & Desktop`) with responsive mobile category tabs.
+  - Reorganized **Settings** into a sticky categorized sidebar menu with responsive mobile category tabs.
 - **Editorial Promo Landing Page (`index.html` & `PromoLandingPage`)**:
-  - Added a dedicated dark obsidian product landing page at `/` featuring editorial broadcast studio photography, a 4-column quantified spec strip, asymmetric bento capabilities, vertical-monitor desk workflow showcase, and interactive Windows/macOS/Linux native download cards with live `setup.exe` SHA-256 verification.
+  - Added a dedicated dark obsidian product landing page at `/` featuring editorial broadcast studio photography, a 4-column quantified spec strip, capabilities showcase, and interactive Windows/macOS/Linux native download cards.
   - Installed desktop shortcuts (`?companion=1`) and the native Electron shell bypass the promo page and launch directly into Studio.
 - **Native Windows, macOS & Linux Desktop App (`desktop/`)**:
-  - Added standalone Electron desktop app packaging for Windows (`.exe` NSIS + portable), macOS (Universal `.dmg`), and Linux (`.AppImage` + `.deb`) with native System Tray, OS-wide global shortcuts, and automated 3-OS GitHub Actions release builds (`.github/workflows/build-native-apps.yml`).
+  - Added standalone Electron desktop app packaging for Windows (`.exe` NSIS + portable), macOS (Universal `.dmg`), and Linux (`.AppImage` & `.deb`) with native System Tray, OS-wide global shortcuts, and automated 3-OS GitHub Actions release builds.
 - **Ready-to-Download 1-File Windows `setup.exe`**:
   - Upgraded the pure-TypeScript 64-bit Windows GUI PE32+ executable builder with embedded `RT_MANIFEST` (`asInvoker`, no Admin UAC prompt), valid PE32+ header checksum, direct `GET /setup.exe` endpoint, and live `GET /api/download/setup-info` SHA-256 verification.
 - **Creator Production Suite Upgrades**:
   - **Built-In WebRTC Co-Stream Guest Cam** with instant QR/link invite and draggable guest layer.
   - **Pro Facecam Frames** (Circle, Squircle, Hex, animated Neon Ring), **2nd / Hand Camera** capture, and **real-time CbCr Chroma Key** green-screen removal.
   - **Interactive Audio Waveform Timeline**, **Auto-Cut Dead Air** silence-gate export, and **1-Click YouTube Packager** (`0:00` chapters, socials, and hashtags).
-
-### Changed
-- Updated `README.md`, `CHANGELOG.md`, and `index.html` SEO/OpenGraph/Schema.org metadata to reflect v2.6.0 features, organized menu navigation, and native 3-OS desktop packaging.
 
 ---
 

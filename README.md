@@ -2,13 +2,18 @@
   <img src="./public/icon.svg" alt="Kexo Studio Aperture-K Logo" width="84" height="84" />
   <h1>Kexo Studio</h1>
   <p>
-    <strong>TRGVC Broadcast Suite · Native 8K Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
+    <strong>TRGVC Broadcast Suite · Native 8K 120 FPS GPU Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.7.0-E11D48?style=flat-square" alt="Version v2.7.0" />
-    <img src="https://img.shields.io/badge/Resolution-True_720p_to_8K_+_Custom-10B981?style=flat-square" alt="True 720p to 8K + Custom Resolution" />
-    <img src="https://img.shields.io/badge/Native_Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
-    <img src="https://img.shields.io/badge/Phone_Deck-Zero--Login_Wi--Fi_QR_Relay-A78BFA?style=flat-square" alt="Zero-Login Wi-Fi Phone QR Remote Deck" />
+    <img src="https://img.shields.io/badge/Version-v2.13.0-E11D48?style=flat-square" alt="Version v2.13.0" />
+    <img src="https://img.shields.io/badge/Capture-8K_120_FPS_NVENC_%7C_AMF_%7C_QSV_%7C_AV1-10B981?style=flat-square" alt="8K 120 FPS Hardware GPU Capture" />
+    <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
+    <img src="https://img.shields.io/badge/Docs-Full_User_Guide-A78BFA?style=flat-square" alt="Full User Documentation" />
+  </p>
+  <p>
+    <a href="./DOCS.md"><strong>Documentation (DOCS.md)</strong></a> ·
+    <a href="./CHANGELOG.md"><strong>Changelog</strong></a> ·
+    <a href="./.github/workflows/build-native-apps.yml"><strong>3-OS Release Pipeline</strong></a>
   </p>
 </div>
 
@@ -16,47 +21,37 @@
 
 ## Overview
 
-**Kexo Studio** is a distraction-free, obsidian-styled gameplay recorder and live broadcast studio built for creators in the **TRGVC** ecosystem. Every tool is organized into clean, predictable menus so your canvas stays front and center — whether you are recording **100GB+ marathon 2K/8K sessions** straight to disk, running a **vertical (`1080×1920`) side monitor**, co-streaming with a teammate over WebRTC, or running Kexo as a **native Windows, macOS, or Linux desktop app**.
+**Kexo Studio** is a distraction-free, obsidian-styled gameplay recorder, live broadcast studio, and clip-finishing suite built for creators in the **TRGVC** ecosystem. Record **60–120 FPS Direct-to-SSD GPU footage** up to 8K, monitor live frame-times on a **transparent click-through in-game HUD**, fire **Multi-Action Macros**, tag clutches with **Auto-Clipper**, broadcast simultaneously across platforms, and export **16:9 / 9:16 thumbnails** or **Discord `<10 MB` clips** from one native app for **Windows, macOS, Linux, and Web**.
+
+For full setup instructions, GPU presets, keyboard shortcuts, and troubleshooting, read the **[Official Documentation (`DOCS.md`)](./DOCS.md)** (also served interactively at `/docs.html`).
 
 ---
 
-## Clean Menu Architecture
+## What's Inside v2.13.0
 
-Kexo Studio keeps the workspace calm by grouping every tool into three clean menu layers:
+### Direct-to-SSD GPU Capture & 1-Click FFmpeg Engine
+- **1-Click Built-In FFmpeg GPU Engine (Desktop)** — Downloads and verifies static FFmpeg directly into `userData/bin/` over allowlisted HTTPS with zero manual PATH setup.
+- **True 720p–8K @ 60–120 FPS Hardware Capture** — Dedicated `NVENC`, `AMD AMF`, `Intel QSV`, `VideoToolbox`, `VA-API`, `AV1`, `HEVC`, and `H.264` encoding with `CQP / CBR / VBR` control and 24 resolution × quality presets plus a Custom Preset Builder.
+- **100GB+ Direct-to-Disk Sequential Streaming & Crash Recovery** — Streams chunks straight to your NVMe/SSD with flat memory usage, low-disk auto-pause protection, and OPFS recovery.
+- **Smart SSD Quota & Auto-Cleanup Manager** — Set a maximum SSD recording budget, star important clips to protect them permanently, and auto-prune oldest unstarred raw sessions.
+- **Dual-Canvas (16:9 + 9:16)** — Capture a ready-to-post vertical Short/TikTok video simultaneously alongside your widescreen master.
 
-- **Top Navigation Bar** — Focused strictly on `Studio`, `Go Live`, `Recordings`, an organized `More ▾` menu (`Presets & Hardware`, `Plugins & OBS Bridge`, `Squad & Friends`, `Settings & Cloud Sync`, `Desktop App`, `Check for Updates`, `Kexo Overview Page`), and one primary **Start Recording** action.
-- **Studio Stage Menu Bar** — Three purpose-built menus above the live canvas:
-  - **Capture ▾** — 100GB+ Direct-to-Disk folder, Dual-Canvas (16:9 + 9:16), 2nd / Hand Camera, Auto-Record on Game Launch, Audio-Spike Auto-Highlights, Privacy Shield (`F7`), and Windows Companion.
-  - **Broadcast ▾** — Co-Stream Guest Cam (WebRTC QR invite), Phone Stream Deck Remote (QR), On-Stream Instant Replay + `0.5x` Slow-Mo, and Stream Destination Setup.
-  - **View ▾** — Auto-Detect / Widescreen / Vertical Side Monitor layouts, Studio Mode (Preview + Program), 60fps / Eco Preview toggle, Private Canvas HUD (`F8`), and Pop-Out Floating HUD.
-- **Categorized Settings Sidebar** — Five clean sections (`Storage & Marathon`, `Video & Capture`, `Audio & Canvas`, `HUD & Hotkeys`, `Sync & Desktop`) instead of a single long scroll page.
+### Invisible In-Game HUD, Live Input Overlay & Hardware Telemetry
+- **Invisible Click-Through In-Game HUD** — Frameless, transparent, click-through, capture-excluded (`WDA_EXCLUDEFROMCAPTURE` / `setContentProtection`), automatically visible only while in-game or recording, and cleanly dismissed on app exit.
+- **Live Hardware Telemetry & Frame-Time Graph** — Real Desktop CPU/RAM + `nvidia-smi` GPU load, temperature, and VRAM telemetry paired with a live `avgFrameMs` / `p99FrameMs` sparkline graph in your private HUD and optional on-canvas benchmark card.
+- **Live Controller & Keyboard/Mouse Input Overlay** — Zero-rerender 60 FPS canvas overlay rendering live `WASD / Shift / Space / Mouse LMB & RMB` plus auto-detected **Xbox / PS5 Gamepad** sticks, triggers, and face buttons.
 
----
+### Auto-Clipper, Multi-Action Macros & Post-Production Vault
+- **Auto-Clipper for Kills, Clutches & Match Events** — Stamp `Kill`, `Clutch`, `Victory`, `Death`, or `Hype` mid-match; rapid combos auto-merge into clip windows in **Recordings** for 1-click native FFmpeg batch trimming.
+- **Multi-Action Macro Sequencer** — Chain scene transitions, mic mute/unmute, replay buffer saves, highlight tags, soundboard SFX, and animated alerts on `Ctrl+Alt+1..4` or custom macros.
+- **1-Click YouTube (16:9) & TikTok (9:16) Thumbnail Studio** — Scrub to any frame, toggle `1280×720` or `1080×1920`, apply pro style presets, download PNG, or save directly to your Recordings gallery.
+- **1-Click Discord `<10 MB` Compressor, Waveform Trimmer & Auto-Cut Dead Air** — Fit clips under 10 MB for Discord automatically, strip silent pauses, stitch montages, and generate timestamped `0:00` YouTube chapters.
 
-## Key Features
-
-### 100GB+ Direct-to-Disk & Dual-Canvas Recording
-- **Zero-RAM Sequential Disk Streaming** writes chunks straight to your NVMe/SSD folder with live throughput telemetry, automatic low-disk pause protection, and OPFS crash recovery.
-- **Dual-Canvas (16:9 + 9:16)** saves a clean vertical Short/TikTok video simultaneously alongside your widescreen recording.
-- **2K 1440p60, 4K60 & 8K** capture presets with `AV1`, `H.265/HEVC`, `VP9`, `H.264`, and isolated microphone stem capture.
-
-### Co-Stream Guest Cam & Pro Camera Pipeline
-- **Built-In WebRTC Co-Stream Guest Cam** — Share a QR code or link with a teammate so their camera and voice appear directly on your canvas with zero guest signup.
-- **Facecam Frames, Dual Hand-Cam & Real-Time Chroma Key** — Circle, Squircle, Hex, and Neon Ring borders, a second controller/keyboard camera layer, and real-time CbCr green-screen removal.
-
-### Waveform Editor, Auto-Cut Dead Air & YouTube Packager
-- **Interactive Audio Waveform Timeline** for frame-accurate clip trimming, montage stitching, and thumbnail generation.
-- **Auto-Cut Dead Air** automatically detects and strips silent gaps during export.
-- **1-Click YouTube Packager** builds ready-to-paste upload descriptions with `0:00` chapters, socials, and tags.
-
-### Live Broadcast, Phone Stream Deck & Widgets
-- Safe multi-platform streaming presets (**YouTube 2K60**, **Twitch**, **Kick**, **TikTok Live**, **X**, **WHIP**) with masked stream keys and live concurrent viewer counts (`/api/live-viewers`).
-- **Phone Stream Deck Remote** — Scan a QR code from any phone or tablet to switch scenes, trigger soundboard pads, toggle timers, and control recording.
-- **Live Widgets, Captions & OBS Migration** — Countdown timers, sponsor tickers, follower goals, audience polls, K/D counters, live `.SRT` captions, and full OBS Studio `.json` scene collection import/export.
-
-### Native Desktop Apps (Windows, macOS & Linux)
-- **Ready-to-Download 1-File Windows `setup.exe`** — Genuine 64-bit Windows GUI PE32+ executable (`GET /setup.exe`) with embedded Aperture-K icon, `asInvoker` manifest (no Admin UAC prompt), valid PE checksum, live SHA-256 verification (`/api/download/setup-info`), Start Menu uninstaller, and the Kexo Windows Game Companion.
-- **Standalone Offline Electron App (`desktop/`)** — Native desktop packaging for **Windows (`.exe` NSIS + portable)**, **macOS (Universal `.dmg`)**, and **Linux (`.AppImage` & `.deb`)** with native System Tray, OS-wide global shortcuts, and automated 3-OS GitHub Actions builds (`.github/workflows/build-native-apps.yml`).
+### Broadcast Audio DSP, Multi-Stream RTMP & Phone QR Deck
+- **Broadcast Audio DSP & VOD Exclusion** — Per-channel Noise Gate, RNNoise Suppression, Voice Compressor, Brickwall Limiter, Auto Voice Ducking, isolated mic stem export, and VOD music track exclusion.
+- **Multi-Platform Native RTMP & WebRTC Co-Stream Guest Cam** — Stream to **YouTube**, **Twitch**, **Kick**, **TikTok Live**, **X**, or custom **WHIP/RTMP** endpoints while inviting squad mates onto your canvas via a zero-signup QR/link.
+- **Zero-Login Phone QR Remote Stream Deck** — Control scenes, recording, macros, timers, and soundboard pads from any phone on the same Wi-Fi via the embedded local HTTP + SSE relay.
+- **Automatic Cloud Settings Sync & OBS Migration** — Sync settings, shortcuts, presets, audio channels, and macros via Firebase Firestore, and import/export OBS Studio `.json` scene collections or connect to OBS WebSocket v5.
 
 ---
 
@@ -66,32 +61,35 @@ Kexo Studio keeps the workspace calm by grouping every tool into three clean men
 - **Node.js 20+** (Node 22 recommended)
 - **npm**
 
-### 1. Install & Run Web + API Server
+### 1. Run Web Studio & API Server
 ```bash
 npm install
 cp .env.example .env   # optional
 npm run dev
 ```
-The full-stack Express + Vite server starts on **`http://localhost:3000`** (promo homepage on `/`, studio workspace on `/?studio=1`).
+The Express + Vite server runs on **`http://localhost:3000`**:
+- `/` — Professional product promo page
+- `/docs.html` — Interactive searchable documentation
+- `/?studio=1` — Live Kexo Studio workspace
 
-### 2. Build Standalone Native Desktop Apps
+### 2. Build Standalone Native Desktop Installers
 ```bash
-# Windows (.exe NSIS installer + portable)
+# Windows x64 (.exe NSIS installer + Portable .exe)
 npm --prefix desktop install && npm --prefix desktop run build:win
 
-# macOS (Universal Apple Silicon + Intel .dmg)
+# macOS Universal (Apple Silicon + Intel .dmg)
 npm --prefix desktop install && npm --prefix desktop run build:mac
 
-# Linux (.AppImage + .deb)
+# Linux x64 (.AppImage + .deb)
 npm --prefix desktop install && npm --prefix desktop run build:linux
 ```
 
 ### 3. Type-Check, Unit Tests & Production Build
 ```bash
-# TypeScript check
+# TypeScript type-check
 npm run lint
 
-# Run all unit tests
+# Run all unit test suites (129+ tests)
 npx tsx --test src/utils/*.test.ts
 
 # Production build & start
@@ -101,15 +99,17 @@ NODE_ENV=production npm start
 
 ---
 
-## Direct Download & Telemetry Endpoints
+## API & Download Endpoints
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /setup.exe` | Direct download of the single-file 64-bit Windows installer (`setup.exe`) |
-| `GET /api/download/setup-info` | Returns exact byte size, PE32+ checksum, and live SHA-256 hash for `setup.exe` |
-| `GET /api/download/KexoSetup-v2.6.0.exe` | Versioned alias with optional `?vertical=1&desktop=1&startMenu=1&launch=1` |
+| `GET /` | Kexo Studio v2.13.0 Promo Page |
+| `GET /docs.html` | Interactive Kexo Studio Documentation Hub |
+| `GET /setup.exe` | Single-file 64-bit Windows PE32+ Web Launcher + Companion |
+| `GET /api/download/setup-info` | Exact byte size, PE32+ checksum, and live SHA-256 hash |
 | `GET /api/live-viewers` | Real-time YouTube / Twitch / Kick concurrent viewer counter |
 | `GET /api/updates/check` | Auto-updater manifest and GitHub Releases version check |
+| `GET /api/network-info` | Local LAN IP detection for Zero-Login Phone QR Remote Deck |
 
 ---
 
@@ -117,36 +117,39 @@ NODE_ENV=production npm start
 
 ```text
 .
-├── index.html                           # SEO, OpenGraph, Schema.org JSON-LD & pre-hydrated promo page
-├── README.md                            # Documentation & quick start
-├── CHANGELOG.md                         # Release history (v2.0.0 → v2.6.0)
-├── server.ts                            # Express server (Vite middleware, /setup.exe, telemetry & updates)
-├── desktop/                             # Native Electron desktop shell (Windows, macOS, Linux)
-│   ├── package.json                     # electron-builder targets (NSIS, DMG, AppImage, DEB)
-│   ├── main.cjs                         # Native window, System Tray, global shortcuts & IPC
-│   └── preload.cjs                      # Secure contextBridge API (window.kexoDesktop)
+├── index.html                           # Promo landing page (SEO, OpenGraph, Schema.org v2.13.0)
+├── DOCS.md                              # Complete user & creator documentation
+├── README.md                            # Project overview & developer quick start
+├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.13.0)
+├── public/
+│   ├── docs.html                        # Standalone interactive documentation web page
+│   ├── promo-hero.jpg                   # Promo hero studio showcase photography
+│   └── promo-desk.jpg                   # Creator desktop rig photography
+├── server.ts                            # Express server (Vite dev, /setup.exe, SSE Phone Deck, telemetry)
+├── desktop/                             # Standalone Electron desktop app (Windows, macOS, Linux)
+│   ├── package.json                     # v2.13.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
+│   ├── electron-builder.yml             # Fast normal compression & unsigned UDZO DMG config
+│   ├── main.cjs                         # Native HUD, FFmpeg auto-installer, GPU capture, telemetry & IPC
+│   ├── preload.cjs                      # Secure contextBridge (window.kexoDesktop)
+│   └── hud.html                         # Transparent click-through capture-excluded In-Game HUD
 ├── .github/workflows/
-│   └── build-native-apps.yml            # 3-OS automated native release workflow
+│   └── build-native-apps.yml            # 3-OS GitHub Actions native build & Releases auto-publisher
 ├── src/
-│   ├── App.tsx                          # Promo/Studio router, recording engine & Firebase sync
+│   ├── App.tsx                          # Promo/Studio router, recording engine, macros & Firebase sync
+│   ├── engine/
+│   │   └── canvasCompositor.ts          # 60–120 FPS compositor, Input Overlay & Frame-Time Benchmark
+│   ├── hooks/
+│   │   ├── useNativeDesktopBridge.ts    # Desktop IPC bridge (FFmpeg, telemetry, SSD cleanup, HUD)
+│   │   └── useLiveInputAndTelemetry.ts  # Zero-rerender KBM/Gamepad listener & rAF frame-time sampler
 │   ├── components/
-│   │   ├── PromoLandingPage.tsx         # Editorial product showcase & 3-OS download hub
-│   │   ├── TopBar.tsx                   # Clean 3-zone header with organized "More" menu
-│   │   ├── StudioView.tsx               # 60fps canvas compositor with Capture/Broadcast/View menus
-│   │   ├── SettingsView.tsx             # 5-category sidebar settings workspace
-│   │   ├── LiveStreamView.tsx           # Multi-platform stream setup & safety checks
-│   │   ├── RecordingsView.tsx           # Vault, waveform dead-air trimmer & YouTube packager
-│   │   ├── DesktopInstallerModal.tsx    # Windows setup.exe, macOS & Linux installer dialog
-│   │   ├── GuestRoomModal.tsx           # WebRTC Co-Stream Guest Cam invite & pairing
-│   │   └── RemoteDeckModal.tsx          # Phone Stream Deck QR pairing
-│   └── utils/
-│       ├── menuConfig.ts                # Pure navigation, stage menu & settings category definitions
-│       ├── winPeBuilder.ts              # 64-bit Windows GUI PE32+ builder with RT_MANIFEST & checksum
-│       ├── desktopInstaller.ts          # Cross-platform installer generators & KEXO_APP_VERSION
-│       ├── studioV26Features.ts         # Waveform, Auto-Cut Dead Air, Chroma Key & YouTube packager
-│       ├── studioProFeatures.ts         # Remote deck, live captions (.SRT), widgets & cloud backup
-│       ├── diskRecording.ts             # 100GB+ direct-to-disk sequential writer & presets
-│       └── obsCompat.ts                 # OBS Studio JSON importer, filter mapper & exporter
+│   │   ├── PromoLandingPage.tsx         # Responsive centered promo page & 3-OS download selector
+│   │   ├── StudioView.tsx               # Main studio workspace with Capture/Broadcast/View menus
+│   │   ├── MacrosAndOverlaysDock.tsx    # Multi-Action Macros, Auto-Clipper, Input Overlay & Telemetry
+│   │   ├── RecordingsView.tsx           # Vault, Auto-Clipper queue, Discord <10 MB & Star protection
+│   │   ├── ThumbnailStudioModal.tsx     # 16:9 YouTube & 9:16 TikTok Thumbnail Studio
+│   │   ├── ClipTrimmerModal.tsx         # Interactive waveform trimmer & Auto-Cut Dead Air
+│   │   └── SettingsView.tsx             # Categorized settings, SSD Quota & 1-Click FFmpeg Installer
+│   └── utils/                           # Pure TypeScript logic modules & node:test unit suites
 └── firestore.rules                      # Hardened Firestore RBAC & user isolation rules
 ```
 
@@ -154,12 +157,12 @@ NODE_ENV=production npm start
 
 ## Security & Privacy
 
-- **Zero exposed secrets**: Stream keys are held strictly in memory, masked in the UI, and never embedded in generated CLI commands.
-- **Verified native installers**: Windows `setup.exe` embeds an `asInvoker` execution manifest (no admin elevation prompt), valid PE32+ checksum, and verifiable SHA-256 hash.
-- **Scoped Firestore Rules**: User profiles, cloud studio backups, friend requests, and chat rooms enforce authenticated ownership and strict schema validation.
+- **Zero Exposed Secrets**: Stream keys remain masked in memory and are never written into exported configs or commands.
+- **Allowlisted Binary Downloads**: The Desktop 1-Click FFmpeg installer downloads only from verified, allowlisted HTTPS sources and checks binary executability locally.
+- **Scoped Firestore Rules**: User settings, shortcuts, scenes, macros, and squad features enforce authenticated ownership and strict schema validation.
 
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.6.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.13.0
 </div>
