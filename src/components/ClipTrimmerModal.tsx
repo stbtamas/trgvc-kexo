@@ -31,9 +31,18 @@ import {
   extractWaveformPeaks,
   generateFallbackWaveform,
 } from '../utils/studioV26Features';
+import {
+  buildDiscordCompressFilename,
+  buildWordPopCaptionWindows,
+  computeDiscordCompressionPlan,
+  findActiveWordPopWindow,
+  WordPopCaptionWindow,
+} from '../utils/ultimateSuite';
 
 interface ClipTrimmerModalProps {
   recording: RecordingItem | null;
+  defaultDiscordMode?: boolean;
+  initialRange?: { startSec: number; endSec: number; label?: string } | null;
   onClose: () => void;
   onSaveExportedClip: (clip: RecordingItem) => void;
   onNotice?: (message: string) => void;
@@ -41,6 +50,8 @@ interface ClipTrimmerModalProps {
 
 export function ClipTrimmerModal({
   recording,
+  defaultDiscordMode = false,
+  initialRange = null,
   onClose,
   onSaveExportedClip,
   onNotice,
@@ -66,6 +77,9 @@ export function ClipTrimmerModal({
   const [waveformDecodedReal, setWaveformDecodedReal] = useState(false);
   const [autoCutSilence, setAutoCutSilence] = useState(false);
   const [silenceThresholdPct, setSilenceThresholdPct] = useState(14);
+  const [burnCaptions, setBurnCaptions] = useState(true);
+  const [captionScript, setCaptionScript] = useState('');
+  const [discord10MbMode, setDiscord10MbMode] = useState(defaultDiscordMode);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -76,16 +90,29 @@ export function ClipTrimmerModal({
   useEffect(() => {
     if (!recording) return;
     const dur = Math.max(1, recording.durationSec || 10);
+    const initStart = initialRange ? Math.max(0, Math.min(dur - 1, initialRange.startSec)) : 0;
+    const initEnd = initialRange
+      ? Math.max(initStart + 1, Math.min(dur, initialRange.endSec))
+      : Math.min(dur, 30);
     setTotalDuration(dur);
-    setStartSec(0);
-    setEndSec(Math.min(dur, 30));
-    setCurrentSec(0);
+    setStartSec(initStart);
+    setEndSec(initEnd);
+    setCurrentSec(initStart);
     setPlaying(false);
     setExporting(false);
     setExportProgress(0);
     setExportedClip(null);
     setErrorMsg(null);
     setAutoCutSilence(false);
+    setDiscord10MbMode(defaultDiscordMode);
+    if (defaultDiscordMode) {
+      setAspect('landscape-16-9');
+    }
+    const chapterSeed =
+      recording.chapters.length > 0
+        ? recording.chapters.map((c) => c.label).join(' · ')
+        : `Clutch moment in ${recording.gameName || 'live gameplay'} — let's go!`;
+    setCaptionScript(chapterSeed);
     exportAbortRef.current = false;
 
     // Decode audio waveform peaks asynchronously (with deterministic fallback for muted captures)
@@ -160,6 +187,71 @@ export function ClipTrimmerModal({
     () => computeDeadAirStats(activeSegments, trim.startSec, trim.endSec),
     [activeSegments, trim.endSec, trim.startSec]
   );
+
+  const wordPopWindows = useMemo<WordPopCaptionWindow[]>(
+    () =>
+      burnCaptions && captionScript.trim()
+        ? buildWordPopCaptionWindows(captionScript, trim.startSec, trim.endSec, 3)
+        : [],
+    [burnCaptions, captionScript, trim.endSec, trim.startSec]
+  );
+
+  const discordPlan = useMemo(
+    () =>
+      computeDiscordCompressionPlan(
+        Math.max(1, autoCutSilence && deadAirStats.keptSec > 0 ? deadAirStats.keptSec : trim.durationSec),
+        aspect === 'vertical-9-16' ? 720 : 1280,
+        aspect === 'vertical-9-16' ? 1280 : 720
+      ),
+    [aspect, autoCutSilence, deadAirStats.keptSec, trim.durationSec]
+  );
+
+  const drawWordPopCaptionsOnCtx = (
+    ctx: CanvasRenderingContext2D,
+    canvasW: number,
+    canvasH: number,
+    timeSec: number
+  ) => {
+    if (!burnCaptions || wordPopWindows.length === 0) return;
+    const hit = findActiveWordPopWindow(wordPopWindows, timeSec);
+    if (!hit) return;
+    const words = hit.window.words;
+    const fontSize = Math.max(18, Math.round(canvasW * (aspect === 'vertical-9-16' ? 0.082 : 0.048)));
+    ctx.save();
+    ctx.font = `900 ${fontSize}px "Outfit", "Plus Jakarta Sans", sans-serif`;
+    ctx.textBaseline = 'middle';
+    const gap = Math.round(fontSize * 0.32);
+    const widths = words.map((w) => ctx.measureText(w.text.toUpperCase()).width);
+    const totalW = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, words.length - 1);
+    let cursorX = (canvasW - totalW) / 2;
+    const baselineY = Math.round(canvasH * (aspect === 'vertical-9-16' ? 0.74 : 0.84));
+
+    // Subtle dark pill behind captions for maximum legibility over bright explosions
+    const padX = Math.round(fontSize * 0.45);
+    const padY = Math.round(fontSize * 0.35);
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(
+      cursorX - padX,
+      baselineY - fontSize / 2 - padY / 2,
+      totalW + padX * 2,
+      fontSize + padY,
+      Math.round(fontSize * 0.3)
+    );
+    ctx.fill();
+
+    for (let i = 0; i < words.length; i++) {
+      const text = words[i].text.toUpperCase();
+      const isActive = i === hit.activeWordIndex;
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.14));
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.strokeText(text, cursorX, baselineY);
+      ctx.fillStyle = isActive ? '#FACC15' : '#FFFFFF';
+      ctx.fillText(text, cursorX, baselineY);
+      cursorX += widths[i] + gap;
+    }
+    ctx.restore();
+  };
 
   // Draw interactive Audio Waveform canvas with selection highlight, dead-air cuts, chapters & playhead
   useEffect(() => {
@@ -279,6 +371,7 @@ export function ClipTrimmerModal({
         ctx.fillStyle = 'rgba(255,255,255,0.16)';
         ctx.fillRect(0, dividerY - 1, cvs.width, 2);
       }
+      drawWordPopCaptionsOnCtx(ctx, cvs.width, cvs.height, vid.currentTime || trim.startSec);
     }
   };
 
@@ -385,8 +478,12 @@ export function ClipTrimmerModal({
       const chunks: Blob[] = [];
       const recorder = new MediaRecorder(combined, {
         mimeType,
-        videoBitsPerSecond: aspect === 'vertical-9-16' ? 8_000_000 : 12_000_000,
-        audioBitsPerSecond: 320_000,
+        videoBitsPerSecond: discord10MbMode
+          ? discordPlan.videoBitrateKbps * 1000
+          : aspect === 'vertical-9-16'
+            ? 8_000_000
+            : 12_000_000,
+        audioBitsPerSecond: discord10MbMode ? discordPlan.audioBitrateKbps * 1000 : 320_000,
       });
 
       recorder.ondataavailable = (ev) => {
@@ -477,6 +574,7 @@ export function ClipTrimmerModal({
               layer.dh
             );
           }
+          drawWordPopCaptionsOnCtx(eCtx, exportCanvas.width, exportCanvas.height, vid.currentTime);
 
           const inSpanMs = Math.max(0, (vid.currentTime - activeSpan.startSec) * 1000);
           const elapsed = Math.max(
@@ -509,10 +607,14 @@ export function ClipTrimmerModal({
 
       const blob = new Blob(chunks, { type: mimeType });
       const url = URL.createObjectURL(blob);
-      const filename = buildClipFilename(recording.title, aspect, trim.startSec, trim.endSec, 'webm');
+      const filename = discord10MbMode
+        ? buildDiscordCompressFilename(recording.filename).replace(/\.mp4$/i, '.webm')
+        : buildClipFilename(recording.title, aspect, trim.startSec, trim.endSec, 'webm');
       const newClip: RecordingItem = {
         id: `clip-${Date.now().toString(36)}`,
-        title: `${recording.title} (${aspect === 'vertical-9-16' ? '9:16 Short' : 'Clip'})`,
+        title: discord10MbMode
+          ? `${recording.title} (Discord <10 MB)`
+          : `${recording.title} (${aspect === 'vertical-9-16' ? '9:16 Short' : 'Clip'})`,
         filename,
         gameName: recording.gameName,
         createdAt: new Date().toLocaleTimeString([], {
@@ -545,7 +647,9 @@ export function ClipTrimmerModal({
   };
 
   const isShortReady = aspect === 'vertical-9-16' && trim.durationSec <= SHORTS_MAX_SECONDS;
-  const estBytes = estimateClipSizeBytes(trim.durationSec, aspect === 'vertical-9-16' ? 8000 : 12000);
+  const estBytes = discord10MbMode
+    ? discordPlan.estimatedOutputBytes
+    : estimateClipSizeBytes(trim.durationSec, aspect === 'vertical-9-16' ? 8000 : 12000);
 
   return (
     <div
@@ -848,9 +952,77 @@ export function ClipTrimmerModal({
                 )}
               </div>
 
+              {/* Burned-In Word-by-Word Pop Captions (TikTok / Shorts / Reels) */}
+              <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#E4E4E7]">
+                    Word-Pop Captions (Burn-In)
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={burnCaptions}
+                    disabled={exporting}
+                    data-testid="toggle-wordpop-captions"
+                    onClick={() => setBurnCaptions((v) => !v)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      burnCaptions ? 'bg-[#FACC15]' : 'bg-[#27272A]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        burnCaptions ? 'translate-x-4' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+                {burnCaptions && (
+                  <textarea
+                    rows={2}
+                    value={captionScript}
+                    disabled={exporting}
+                    onChange={(e) => setCaptionScript(e.target.value)}
+                    placeholder="Type hook or spoken lines for animated word-by-word captions..."
+                    data-testid="wordpop-caption-input"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.09] text-[11px] text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-white/25 resize-none"
+                  />
+                )}
+              </div>
+
+              {/* 1-Click Discord (<10 MB) Compression Mode */}
+              <div className="pt-2.5 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#E4E4E7]">
+                    Discord &lt;10 MB Auto-Fit
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={discord10MbMode}
+                    disabled={exporting}
+                    data-testid="toggle-discord-10mb"
+                    onClick={() => setDiscord10MbMode((v) => !v)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      discord10MbMode ? 'bg-[#5865F2]' : 'bg-[#27272A]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        discord10MbMode ? 'translate-x-4' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+                {discord10MbMode && (
+                  <p className="text-[10px] font-mono text-[#A5B4FC]">
+                    Auto-tuned {discordPlan.videoBitrateKbps} kbps video + {discordPlan.audioBitrateKbps}k audio · stays under 10 MB
+                  </p>
+                )}
+              </div>
+
               <div className="text-[10px] font-mono text-[#71717A] flex items-center justify-between pt-1 border-t border-white/[0.06]">
                 <span>Est. Output</span>
-                <span>~{formatBytes(estBytes)}</span>
+                <span className={discord10MbMode ? 'text-[#34D399]' : ''}>~{formatBytes(estBytes)}</span>
               </div>
             </div>
 
@@ -926,7 +1098,11 @@ export function ClipTrimmerModal({
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>
-                  Export {aspect === 'vertical-9-16' ? '9:16 Vertical Short' : '16:9 Highlight Clip'}
+                  {discord10MbMode
+                    ? 'Export Discord <10 MB Clip'
+                    : aspect === 'vertical-9-16'
+                      ? 'Export 9:16 Vertical Short'
+                      : 'Export 16:9 Highlight Clip'}
                 </span>
               </button>
             )}

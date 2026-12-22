@@ -46,4 +46,28 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
     ipcRenderer.on('kexo:hud-state', handler);
     return () => ipcRenderer.removeListener('kexo:hud-state', handler);
   },
+  checkRtmpEngine: () => ipcRenderer.invoke('kexo:rtmp-check'),
+  startRtmpStream: (opts) => ipcRenderer.invoke('kexo:rtmp-start', opts),
+  writeRtmpChunk: (bytes) => ipcRenderer.invoke('kexo:rtmp-write', bytes),
+  stopRtmpStream: () => ipcRenderer.invoke('kexo:rtmp-stop'),
+  onRtmpStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('kexo:rtmp-status', handler);
+    return () => ipcRenderer.removeListener('kexo:rtmp-status', handler);
+  },
+  startGpuCapture: (opts) => ipcRenderer.invoke('kexo:gpu-capture-start', opts),
+  stopGpuCapture: () => ipcRenderer.invoke('kexo:gpu-capture-stop'),
+  compressForDiscord: (opts) => ipcRenderer.invoke('kexo:compress-discord', opts),
+  listAudioApps: () => ipcRenderer.invoke('kexo:list-audio-apps'),
+  installFfmpegEngine: () => ipcRenderer.invoke('kexo:ffmpeg-install'),
+  onFfmpegInstallProgress: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('kexo:ffmpeg-install-progress', handler);
+    return () => ipcRenderer.removeListener('kexo:ffmpeg-install-progress', handler);
+  },
+  getHardwareTelemetry: () => ipcRenderer.invoke('kexo:hardware-telemetry'),
+  deleteRecordingFile: (filePath) => ipcRenderer.invoke('kexo:delete-recording-file', filePath),
+  trimAutoClip: (opts) => ipcRenderer.invoke('kexo:trim-auto-clip', opts),
 });

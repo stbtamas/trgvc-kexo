@@ -14,6 +14,10 @@ import {
   TransitionKind,
 } from '../types/studio';
 import {
+  HdrToneMappingMode,
+  resolveHdrToneMappingFilter,
+} from '../utils/broadcastEnginePro';
+import {
   computeAlertBannerProgress,
   computeInstantReplayProgress,
   computeVirtualCamFraming,
@@ -30,6 +34,13 @@ import {
   formatCountdownTimer,
   parseHexRgb,
 } from '../utils/studioV26Features';
+import {
+  formatHardwareTelemetryLine,
+  HardwareTelemetryConfig,
+  HardwareTelemetrySnapshot,
+  InputOverlayConfig,
+  LiveInputSnapshot,
+} from '../utils/nextGenSuite';
 import { StudioMediaEngine } from './mediaEngine';
 import { drawTrgvcMotionSource } from './trgvcMotionRenderer';
 
@@ -123,6 +134,11 @@ export interface RenderSceneOptions {
   widgets?: StreamWidgetsConfig | null;
   captionsConfig?: LiveCaptionsConfig | null;
   liveCaptionText?: string;
+  hdrToneMapping?: HdrToneMappingMode;
+  inputOverlayConfig?: InputOverlayConfig | null;
+  liveInputSnapshot?: LiveInputSnapshot | null;
+  hardwareTelemetryConfig?: HardwareTelemetryConfig | null;
+  hardwareTelemetrySnapshot?: HardwareTelemetrySnapshot | null;
 }
 
 export interface TransitionState {
@@ -453,7 +469,8 @@ function drawSingleSource(
   timeMs: number,
   audioPeak: number,
   plugins: StudioPlugin[] = [],
-  countdownStartMs = 0
+  countdownStartMs = 0,
+  hdrToneMapping: HdrToneMappingMode = 'off'
 ) {
   if (!source.visible) return;
 
@@ -500,8 +517,12 @@ function drawSingleSource(
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
 
-  // Build CSS filter chain for live source color/blur controls
+  // Build CSS filter chain for live source color/blur controls + HDR-to-SDR tone mapping
   const filterParts: string[] = [];
+  if (source.kind === 'display' && hdrToneMapping !== 'off') {
+    const hdrFilter = resolveHdrToneMappingFilter(hdrToneMapping);
+    if (hdrFilter) filterParts.push(hdrFilter);
+  }
   if (f.brightness !== 100) filterParts.push(`brightness(${f.brightness}%)`);
   if (f.contrast !== 100) filterParts.push(`contrast(${f.contrast}%)`);
   if (f.saturation !== 100) filterParts.push(`saturate(${f.saturation}%)`);
@@ -1137,6 +1158,11 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
     widgets = null,
     captionsConfig = null,
     liveCaptionText = '',
+    hdrToneMapping = 'off',
+    inputOverlayConfig = null,
+    liveInputSnapshot = null,
+    hardwareTelemetryConfig = null,
+    hardwareTelemetrySnapshot = null,
   } = options;
 
   const cw = ctx.canvas.width;
@@ -1234,7 +1260,7 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
   }
 
   for (const source of scene.sources) {
-    drawSingleSource(ctx, source, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs);
+    drawSingleSource(ctx, source, mediaEngine, timeMs, audioPeak, plugins, countdownStartMs, hdrToneMapping);
   }
 
   renderPluginPostPass(ctx, plugins, timeMs, countdownStartMs);
@@ -1711,6 +1737,239 @@ export function renderSceneToCanvas(options: RenderSceneOptions) {
       });
       ctx.restore();
     }
+  }
+
+  // Live Controller & Keyboard/Mouse Input Overlay (burned into stream/recording when enabled)
+  if (inputOverlayConfig?.enabled && liveInputSnapshot) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.35, Math.min(1, inputOverlayConfig.opacity ?? 0.9));
+    const accent = inputOverlayConfig.accentColor || '#E11D48';
+    const showKbm = inputOverlayConfig.mode === 'kbm' || inputOverlayConfig.mode === 'both';
+    const showPad =
+      inputOverlayConfig.mode === 'gamepad' ||
+      (inputOverlayConfig.mode === 'both' && liveInputSnapshot.gamepadConnected);
+
+    const kbmW = showKbm ? 296 : 0;
+    const padW = showPad ? 248 : 0;
+    const gapW = showKbm && showPad ? 16 : 0;
+    const totalW = Math.max(220, kbmW + padW + gapW);
+    const totalH = 152;
+    const margin = 36;
+    const ox =
+      inputOverlayConfig.corner === 'top-right' || inputOverlayConfig.corner === 'bottom-right'
+        ? BASE_WIDTH - totalW - margin
+        : margin;
+    const oy =
+      inputOverlayConfig.corner === 'top-left' || inputOverlayConfig.corner === 'top-right'
+        ? margin
+        : BASE_HEIGHT - totalH - margin;
+
+    const pressed = new Set(liveInputSnapshot.pressedKeys);
+    const mouseSet = new Set(liveInputSnapshot.mouseButtons);
+
+    const drawKeyCap = (kx: number, ky: number, kw: number, kh: number, label: string, active: boolean) => {
+      drawRoundedRectPath(ctx, kx, ky, kw, kh, 8);
+      ctx.fillStyle = active ? accent : 'rgba(12, 12, 16, 0.84)';
+      ctx.fill();
+      ctx.strokeStyle = active ? '#FFFFFF' : 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = active ? 2.5 : 1.5;
+      ctx.stroke();
+      ctx.fillStyle = active ? '#FFFFFF' : '#E4E4E7';
+      ctx.font = '700 15px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, kx + kw / 2, ky + kh / 2 + 1);
+    };
+
+    let cursorX = ox;
+    if (showKbm) {
+      drawRoundedRectPath(ctx, cursorX, oy, kbmW, totalH, 14);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.74)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // WASD + E/R + Shift/Space
+      drawKeyCap(cursorX + 64, oy + 14, 44, 38, 'W', pressed.has('W'));
+      drawKeyCap(cursorX + 114, oy + 14, 38, 38, 'E', pressed.has('E'));
+      drawKeyCap(cursorX + 158, oy + 14, 38, 38, 'R', pressed.has('R'));
+      drawKeyCap(cursorX + 14, oy + 58, 44, 38, 'A', pressed.has('A'));
+      drawKeyCap(cursorX + 64, oy + 58, 44, 38, 'S', pressed.has('S'));
+      drawKeyCap(cursorX + 114, oy + 58, 44, 38, 'D', pressed.has('D'));
+      drawKeyCap(cursorX + 14, oy + 102, 66, 36, 'SHFT', pressed.has('SHIFT'));
+      drawKeyCap(cursorX + 86, oy + 102, 110, 36, 'SPACE', pressed.has('SPACE'));
+
+      // Mouse Silhouette (LMB + RMB)
+      const mx = cursorX + 214;
+      const my = oy + 16;
+      const mw = 68;
+      const mh = 120;
+      drawRoundedRectPath(ctx, mx, my, mw, mh, 26);
+      ctx.fillStyle = 'rgba(18, 18, 23, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // LMB
+      ctx.save();
+      drawRoundedRectPath(ctx, mx + 4, my + 4, mw / 2 - 5, 48, 18);
+      ctx.fillStyle = mouseSet.has(0) ? accent : 'rgba(39, 39, 42, 0.85)';
+      ctx.fill();
+      // RMB
+      drawRoundedRectPath(ctx, mx + mw / 2 + 1, my + 4, mw / 2 - 5, 48, 18);
+      ctx.fillStyle = mouseSet.has(2) ? accent : 'rgba(39, 39, 42, 0.85)';
+      ctx.fill();
+      ctx.fillStyle = '#E4E4E7';
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('L', mx + mw * 0.26, my + 29);
+      ctx.fillText('R', mx + mw * 0.74, my + 29);
+      ctx.restore();
+
+      cursorX += kbmW + gapW;
+    }
+
+    if (showPad) {
+      drawRoundedRectPath(ctx, cursorX, oy, padW, totalH, 14);
+      ctx.fillStyle = 'rgba(9, 9, 11, 0.74)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      const gb = liveInputSnapshot.gamepadButtons;
+      // Trigger bars (LT / RT)
+      drawRoundedRectPath(ctx, cursorX + 16, oy + 14, 96, 12, 6);
+      ctx.fillStyle = 'rgba(39, 39, 42, 0.9)';
+      ctx.fill();
+      if (gb.lt > 0.02) {
+        drawRoundedRectPath(ctx, cursorX + 16, oy + 14, Math.max(8, 96 * gb.lt), 12, 6);
+        ctx.fillStyle = accent;
+        ctx.fill();
+      }
+      drawRoundedRectPath(ctx, cursorX + 136, oy + 14, 96, 12, 6);
+      ctx.fillStyle = 'rgba(39, 39, 42, 0.9)';
+      ctx.fill();
+      if (gb.rt > 0.02) {
+        drawRoundedRectPath(ctx, cursorX + 136, oy + 14, Math.max(8, 96 * gb.rt), 12, 6);
+        ctx.fillStyle = accent;
+        ctx.fill();
+      }
+
+      // Left & Right Analog Sticks
+      const drawStick = (sx: number, sy: number, stick: { x: number; y: number }, tag: string) => {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 28, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.9)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(sx + stick.x * 16, sy + stick.y * 16, 12, 0, Math.PI * 2);
+        ctx.fillStyle = Math.abs(stick.x) + Math.abs(stick.y) > 0.15 ? accent : '#D4D4D8';
+        ctx.fill();
+
+        ctx.fillStyle = '#A1A1AA';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(tag, sx, sy + 42);
+      };
+      drawStick(cursorX + 52, oy + 76, liveInputSnapshot.leftStick, 'LS');
+      drawStick(cursorX + 124, oy + 76, liveInputSnapshot.rightStick, 'RS');
+
+      // Face buttons (A/B/X/Y)
+      const drawFaceBtn = (bx: number, by: number, lbl: string, active: boolean, activeCol: string) => {
+        ctx.beginPath();
+        ctx.arc(bx, by, 13, 0, Math.PI * 2);
+        ctx.fillStyle = active ? activeCol : 'rgba(39, 39, 42, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = active ? '#FFFFFF' : 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, bx, by + 1);
+      };
+      drawFaceBtn(cursorX + 198, oy + 52, 'Y', gb.y, '#F59E0B');
+      drawFaceBtn(cursorX + 174, oy + 76, 'X', gb.x, '#38BDF8');
+      drawFaceBtn(cursorX + 222, oy + 76, 'B', gb.b, '#EF4444');
+      drawFaceBtn(cursorX + 198, oy + 100, 'A', gb.a, '#10B981');
+    }
+
+    ctx.restore();
+  }
+
+  // Live Hardware Telemetry & Frame-Time Sparkline Graph (optional benchmark corner on stream canvas)
+  if (
+    hardwareTelemetryConfig?.enabled &&
+    hardwareTelemetryConfig.showOnStreamCanvas &&
+    hardwareTelemetrySnapshot
+  ) {
+    ctx.save();
+    const boxW = 368;
+    const boxH = hardwareTelemetryConfig.showFrameTimeGraph ? 114 : 62;
+    const margin = 36;
+    const bx =
+      hardwareTelemetryConfig.corner === 'top-right' || hardwareTelemetryConfig.corner === 'bottom-right'
+        ? BASE_WIDTH - boxW - margin
+        : margin;
+    const by =
+      hardwareTelemetryConfig.corner === 'top-left' || hardwareTelemetryConfig.corner === 'top-right'
+        ? margin
+        : BASE_HEIGHT - boxH - margin;
+
+    drawRoundedRectPath(ctx, bx, by, boxW, boxH, 12);
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.94)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#38BDF8';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('LIVE BENCHMARK', bx + 14, by + 23);
+
+    ctx.fillStyle = '#A1A1AA';
+    ctx.textAlign = 'right';
+    ctx.fillText(`P99 ${hardwareTelemetrySnapshot.p99FrameMs.toFixed(1)}ms`, bx + boxW - 14, by + 23);
+
+    ctx.fillStyle = '#FAFAFA';
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(formatHardwareTelemetryLine(hardwareTelemetrySnapshot), bx + 14, by + 46);
+
+    if (hardwareTelemetryConfig.showFrameTimeGraph && hardwareTelemetrySnapshot.frameTimesMs.length > 1) {
+      const gx = bx + 14;
+      const gy = by + 58;
+      const gw = boxW - 28;
+      const gh = 42;
+      ctx.fillStyle = 'rgba(24, 24, 27, 0.85)';
+      drawRoundedRectPath(ctx, gx, gy, gw, gh, 6);
+      ctx.fill();
+
+      const samples = hardwareTelemetrySnapshot.frameTimesMs;
+      ctx.beginPath();
+      samples.forEach((ms, idx) => {
+        const px = gx + (idx / Math.max(1, samples.length - 1)) * gw;
+        const norm = Math.min(1, Math.max(0, ms / 45));
+        const py = gy + gh - norm * (gh - 6) - 3;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   // Optional settings safe margins

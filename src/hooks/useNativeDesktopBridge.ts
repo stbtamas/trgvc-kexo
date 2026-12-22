@@ -23,6 +23,16 @@ export interface NativeDesktopSyncState {
   hotkeyStart: string;
   hotkeyPause: string;
   hotkeyStop: string;
+  hudShowInGameChat?: boolean;
+  inGameChatLines?: Array<{
+    id: string;
+    tag: string;
+    tagColor: string;
+    author: string;
+    text: string;
+  }>;
+  healthWarning?: string;
+  hardwareTelemetryLine?: string;
 }
 
 export interface NativeCrashRecoveryInfo {
@@ -122,6 +132,99 @@ export interface NativeDesktopBridgeApi {
   onNativeUpdateProgress?: (callback: (payload: NativeUpdaterProgress) => void) => () => void;
   onNativeUpdateAvailable?: (callback: (payload: NativeUpdaterCheckResult) => void) => () => void;
   onHotkey: (callback: (payload: { action: CompanionHotkeyAction; ts: number }) => void) => () => void;
+  checkRtmpEngine?: () => Promise<{
+    available: boolean;
+    ffmpegPath: string;
+    preferredEncoder: 'h264_nvenc' | 'h264_amf' | 'h264_qsv' | 'h264_videotoolbox' | 'libx264';
+    encoders: string[];
+    supportsAv1Gpu?: boolean;
+    supportsHevc10Bit?: boolean;
+    supportsDdagrab?: boolean;
+  }>;
+  startRtmpStream?: (opts: {
+    ffmpegArgs: string[];
+  }) => Promise<{ ok: boolean; encoder?: string; error?: string }>;
+  writeRtmpChunk?: (
+    bytes: Uint8Array
+  ) => Promise<{ ok: boolean; dropped?: boolean; bytesPiped?: number; error?: string }>;
+  stopRtmpStream?: () => Promise<{ ok: boolean }>;
+  onRtmpStatus?: (
+    callback: (payload: {
+      state: 'ended' | 'disconnected' | 'error';
+      code?: number | null;
+      signal?: string | null;
+      message?: string;
+    }) => void
+  ) => () => void;
+  startGpuCapture?: (opts: {
+    filename: string;
+    directoryPath?: string;
+    ffmpegArgs: string[];
+  }) => Promise<{ ok: boolean; filePath?: string; encoder?: string; error?: string }>;
+  stopGpuCapture?: () => Promise<{ ok: boolean; filePath?: string; totalBytes?: number }>;
+  compressForDiscord?: (opts: {
+    inputPath: string;
+    videoBitrateKbps: number;
+    audioBitrateKbps: number;
+    targetWidth: number;
+    targetHeight: number;
+    targetFps: number;
+  }) => Promise<{ ok: boolean; filePath?: string; filename?: string; sizeBytes?: number; error?: string }>;
+  listAudioApps?: () => Promise<{
+    ok: boolean;
+    apps: Array<{ processName: string; label: string; category: 'game' | 'comms' | 'music' | 'browser' }>;
+  }>;
+  installFfmpegEngine?: () => Promise<{
+    ok: boolean;
+    probe?: {
+      available: boolean;
+      ffmpegPath: string;
+      preferredEncoder: 'h264_nvenc' | 'h264_amf' | 'h264_qsv' | 'h264_videotoolbox' | 'libx264';
+      encoders: string[];
+      supportsAv1Gpu?: boolean;
+      supportsHevc10Bit?: boolean;
+      supportsDdagrab?: boolean;
+    };
+    error?: string;
+  }>;
+  onFfmpegInstallProgress?: (
+    callback: (payload: {
+      phase: 'downloading' | 'extracting' | 'verifying' | 'done' | 'error';
+      percent: number;
+      message: string;
+    }) => void
+  ) => () => void;
+  getHardwareTelemetry?: () => Promise<{
+    ok: boolean;
+    cpuLoadPct: number;
+    ramUsedGb: number;
+    ramTotalGb: number;
+    gpuName: string;
+    gpuLoadPct: number | null;
+    gpuTempC: number | null;
+    vramUsedGb: number | null;
+    vramTotalGb: number | null;
+    timestamp: number;
+  }>;
+  deleteRecordingFile?: (filePath: string) => Promise<{
+    ok: boolean;
+    deletedPath?: string;
+    alreadyMissing?: boolean;
+    error?: string;
+  }>;
+  trimAutoClip?: (opts: {
+    inputPath: string;
+    startSec: number;
+    endSec: number;
+    label: string;
+  }) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    filename?: string;
+    sizeBytes?: number;
+    durationSec?: number;
+    error?: string;
+  }>;
 }
 
 declare global {
@@ -225,6 +328,11 @@ export function useNativeDesktopBridge({
     syncState.privacyShieldActive,
     syncState.recordDurationSec,
     syncState.resolutionLabel,
+    syncState.hudShowInGameChat,
+    syncState.healthWarning,
+    syncState.hardwareTelemetryLine,
+    syncState.inGameChatLines?.length,
+    syncState.inGameChatLines?.[syncState.inGameChatLines.length - 1]?.id,
   ]);
 
   return {

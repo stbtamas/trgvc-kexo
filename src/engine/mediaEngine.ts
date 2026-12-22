@@ -1,5 +1,10 @@
-import { AudioChannel, RecordingFormatId, SoundboardPad, StudioSettings } from '../types/studio';
+import { AudioChannel, RecordingFormatId, SoundboardPad, StudioSettings, VocalChainConfig } from '../types/studio';
 import { buildIsolatedMicTrackFilename, computeDuckingGainLinear } from '../utils/audioSmart';
+import {
+  buildIsolatedGameTrackFilename,
+  computeMicNoiseGateGain,
+} from '../utils/broadcastEnginePro';
+import { resolveVocalChainConfig } from '../utils/ultimateSuite';
 import { computeClipDrawPlan } from '../utils/clipTrimmer';
 import {
   buildStudioAudioConstraints,
@@ -123,6 +128,8 @@ export interface StopRecordingResult {
   encoderLabel?: string;
   micTrackBlob?: Blob | null;
   micTrackFilename?: string;
+  gameTrackBlob?: Blob | null;
+  gameTrackFilename?: string;
   verticalBlob?: Blob | null;
   verticalFilename?: string;
   verticalMimeType?: string;
@@ -148,9 +155,23 @@ export class StudioMediaEngine {
 
   private audioCtx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private vodSafeLimiter: DynamicsCompressorNode | null = null;
   private mixDest: MediaStreamAudioDestinationNode | null = null;
+  private vodSafeMixDest: MediaStreamAudioDestinationNode | null = null;
   private micOnlyDest: MediaStreamAudioDestinationNode | null = null;
+  private gameOnlyDest: MediaStreamAudioDestinationNode | null = null;
   private desktopDuckingGain: GainNode | null = null;
+  private micNoiseGateGain: GainNode | null = null;
+  private micNoiseGateEnabled = true;
+  private micNoiseGateThresholdLinear = Math.pow(10, -44 / 20);
+  private micNoiseGateOpen = true;
+  private vocalHighPass: BiquadFilterNode | null = null;
+  private vocalEqLow: BiquadFilterNode | null = null;
+  private vocalEqMid: BiquadFilterNode | null = null;
+  private vocalEqHigh: BiquadFilterNode | null = null;
+  private vocalDeEsser: BiquadFilterNode | null = null;
+  private vocalLimiter: DynamicsCompressorNode | null = null;
+  private activeVocalChain: VocalChainConfig = resolveVocalChainConfig('broadcast');
   private duckingTimer: number | null = null;
   private duckingEnabled = true;
   private duckingAmountDb = -9;
@@ -174,6 +195,10 @@ export class StudioMediaEngine {
   private micSplitChunks: Blob[] = [];
   private micSplitNativeStreamId: string | null = null;
   private micSplitWriteChain: Promise<void> = Promise.resolve();
+  private gameSplitRecorder: MediaRecorder | null = null;
+  private gameSplitChunks: Blob[] = [];
+  private gameSplitNativeStreamId: string | null = null;
+  private gameSplitWriteChain: Promise<void> = Promise.resolve();
   // Simultaneous Dual-Canvas 9:16 vertical recorder state
   private verticalRecorder: MediaRecorder | null = null;
   private verticalChunks: Blob[] = [];
@@ -335,6 +360,13 @@ export class StudioMediaEngine {
     return 0;
   }
 
+  public getActiveDroppedFrames(): number {
+    if (this.webCodecsRecorder) {
+      return this.webCodecsRecorder.getDroppedFrames();
+    }
+    return 0;
+  }
+
   public isUsingDirectPassthrough(): boolean {
     return this.activeDirectPassthrough;
   }
@@ -436,12 +468,78 @@ export class StudioMediaEngine {
       limiter.release.value = 0.08;
       this.masterLimiter = limiter;
 
+      // Secondary VOD-Safe limiter (isolates Twitch/YouTube VOD mix from copyrighted ch-media music!)
+      const vodLimiter = this.audioCtx.createDynamicsCompressor();
+      vodLimiter.threshold.value = -1.5;
+      vodLimiter.knee.value = 3;
+      vodLimiter.ratio.value = 18;
+      vodLimiter.attack.value = 0.002;
+      vodLimiter.release.value = 0.08;
+      this.vodSafeLimiter = vodLimiter;
+
       this.mixDest = this.audioCtx.createMediaStreamDestination();
+      this.vodSafeMixDest = this.audioCtx.createMediaStreamDestination();
       this.micOnlyDest = this.audioCtx.createMediaStreamDestination();
+      this.gameOnlyDest = this.audioCtx.createMediaStreamDestination();
+
       this.desktopDuckingGain = this.audioCtx.createGain();
       this.desktopDuckingGain.gain.value = 1.0;
       this.desktopDuckingGain.connect(limiter);
+      this.desktopDuckingGain.connect(vodLimiter);
+
+      this.micNoiseGateGain = this.audioCtx.createGain();
+      this.micNoiseGateGain.gain.value = 1.0;
+
+      // Pro Broadcast Vocal Chain: High-Pass -> 3-Band EQ -> De-Esser -> Brickwall Vocal Limiter
+      const vHpf = this.audioCtx.createBiquadFilter();
+      vHpf.type = 'highpass';
+      vHpf.Q.value = 0.707;
+
+      const vLow = this.audioCtx.createBiquadFilter();
+      vLow.type = 'lowshelf';
+      vLow.frequency.value = 120;
+
+      const vMid = this.audioCtx.createBiquadFilter();
+      vMid.type = 'peaking';
+      vMid.frequency.value = 2500;
+      vMid.Q.value = 1.1;
+
+      const vHigh = this.audioCtx.createBiquadFilter();
+      vHigh.type = 'highshelf';
+      vHigh.frequency.value = 8000;
+
+      const vDeEss = this.audioCtx.createBiquadFilter();
+      vDeEss.type = 'peaking';
+      vDeEss.frequency.value = 6500;
+      vDeEss.Q.value = 3.2;
+
+      const vLim = this.audioCtx.createDynamicsCompressor();
+      vLim.knee.value = 2;
+      vLim.ratio.value = 20;
+      vLim.attack.value = 0.0015;
+      vLim.release.value = 0.065;
+
+      this.vocalHighPass = vHpf;
+      this.vocalEqLow = vLow;
+      this.vocalEqMid = vMid;
+      this.vocalEqHigh = vHigh;
+      this.vocalDeEsser = vDeEss;
+      this.vocalLimiter = vLim;
+
+      this.micNoiseGateGain.connect(vHpf);
+      vHpf.connect(vLow);
+      vLow.connect(vMid);
+      vMid.connect(vHigh);
+      vHigh.connect(vDeEss);
+      vDeEss.connect(vLim);
+      vLim.connect(limiter);
+      vLim.connect(vodLimiter);
+      vLim.connect(this.micOnlyDest);
+
+      this.applyVocalChainToNodes();
+
       limiter.connect(this.mixDest);
+      vodLimiter.connect(this.vodSafeMixDest);
       this.startDuckingMonitor();
     }
     if (this.audioCtx.state === 'suspended') {
@@ -453,19 +551,36 @@ export class StudioMediaEngine {
   private startDuckingMonitor() {
     if (typeof window === 'undefined' || this.duckingTimer !== null) return;
     this.duckingTimer = window.setInterval(() => {
-      if (!this.audioCtx || !this.desktopDuckingGain) return;
+      if (!this.audioCtx) return;
       const micPeak = this.getLivePeakLevel('ch-mic') ?? 0;
-      const targetGain = computeDuckingGainLinear({
-        micPeak,
-        enabled: this.duckingEnabled,
-        duckAmountDb: this.duckingAmountDb,
-        micMuted: this.micMutedForDucking,
-      });
-      const currentGain = this.desktopDuckingGain.gain.value;
-      // Fast 45ms attack when speaking, smooth 280ms release when voice stops
-      const timeConst = targetGain < currentGain ? 0.045 : 0.28;
-      this.desktopDuckingGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, timeConst);
-    }, 50);
+
+      // 1. Auto-Ducking for Desktop/Game Audio while speaking
+      if (this.desktopDuckingGain) {
+        const targetGain = computeDuckingGainLinear({
+          micPeak,
+          enabled: this.duckingEnabled,
+          duckAmountDb: this.duckingAmountDb,
+          micMuted: this.micMutedForDucking,
+        });
+        const currentGain = this.desktopDuckingGain.gain.value;
+        const timeConst = targetGain < currentGain ? 0.045 : 0.28;
+        this.desktopDuckingGain.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, timeConst);
+      }
+
+      // 2. Smooth Real-Time Mic Noise Gate (suppresses mechanical keyboard clicks & PC fan noise)
+      if (this.micNoiseGateGain) {
+        const gateRes = computeMicNoiseGateGain({
+          micPeakLinear: micPeak,
+          thresholdLinear: this.micNoiseGateThresholdLinear,
+          enabled: this.micNoiseGateEnabled && !this.micMutedForDucking,
+          isGateOpen: this.micNoiseGateOpen,
+        });
+        this.micNoiseGateOpen = gateRes.nextGateOpen;
+        const curGate = this.micNoiseGateGain.gain.value;
+        const gateTimeConst = gateRes.gain > curGate ? 0.012 : 0.14;
+        this.micNoiseGateGain.gain.setTargetAtTime(gateRes.gain, this.audioCtx.currentTime, gateTimeConst);
+      }
+    }, 35);
   }
 
   public configureAudioDucking(enabled: boolean, amountDb: number) {
@@ -474,6 +589,54 @@ export class StudioMediaEngine {
     if (!enabled && this.audioCtx && this.desktopDuckingGain) {
       this.desktopDuckingGain.gain.setTargetAtTime(1.0, this.audioCtx.currentTime, 0.08);
     }
+  }
+
+  public configureMicNoiseGate(enabled: boolean, thresholdDb: number) {
+    this.micNoiseGateEnabled = enabled;
+    const clampedDb = Math.max(-70, Math.min(-15, Number(thresholdDb) || -44));
+    this.micNoiseGateThresholdLinear = Math.pow(10, clampedDb / 20);
+    if (!enabled && this.audioCtx && this.micNoiseGateGain) {
+      this.micNoiseGateOpen = true;
+      this.micNoiseGateGain.gain.setTargetAtTime(1.0, this.audioCtx.currentTime, 0.03);
+    }
+  }
+
+  public configureVocalChain(config: Partial<VocalChainConfig>) {
+    this.activeVocalChain = resolveVocalChainConfig(config);
+    this.applyVocalChainToNodes();
+  }
+
+  private applyVocalChainToNodes() {
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+    const cfg = this.activeVocalChain;
+    const isBypass = cfg.preset === 'off';
+    if (this.vocalHighPass) {
+      this.vocalHighPass.frequency.setTargetAtTime(isBypass ? 10 : cfg.highPassHz, now, 0.02);
+    }
+    if (this.vocalEqLow) {
+      this.vocalEqLow.gain.setTargetAtTime(isBypass ? 0 : cfg.eqLowGainDb, now, 0.02);
+    }
+    if (this.vocalEqMid) {
+      this.vocalEqMid.gain.setTargetAtTime(isBypass ? 0 : cfg.eqMidGainDb, now, 0.02);
+    }
+    if (this.vocalEqHigh) {
+      this.vocalEqHigh.gain.setTargetAtTime(isBypass ? 0 : cfg.eqHighGainDb, now, 0.02);
+    }
+    if (this.vocalDeEsser) {
+      this.vocalDeEsser.gain.setTargetAtTime(isBypass ? 0 : cfg.deEsserGainDb, now, 0.02);
+    }
+    if (this.vocalLimiter) {
+      this.vocalLimiter.threshold.setTargetAtTime(isBypass ? -0.2 : cfg.limiterThresholdDb, now, 0.02);
+      this.vocalLimiter.ratio.setTargetAtTime(isBypass ? 1 : 20, now, 0.02);
+    }
+  }
+
+  public getDiskHealthSnapshot(): { pendingQueueBytes: number; writeRateMBps: number } {
+    return {
+      pendingQueueBytes: this.pendingQueueBytes,
+      writeRateMBps: this.currentWriteRateMBps,
+    };
   }
 
   private attachAudioStream(channelId: string, stream: MediaStream, channel?: AudioChannel) {
@@ -520,14 +683,16 @@ export class StudioMediaEngine {
     compressor.connect(gain);
     gain.connect(analyser);
 
-    // Route Desktop Audio through the auto-ducking gain stage; route Mic to both Master + Isolated Mic Stem
+    // Route Desktop/Game Audio through Ducking + Isolated Game Stem; Mic through Noise Gate + Mic Stem; Media to Master only (DMCA-excluded from VOD!)
     if (channelId === 'ch-desktop' && this.desktopDuckingGain) {
       gain.connect(this.desktopDuckingGain);
+      if (this.gameOnlyDest) {
+        gain.connect(this.gameOnlyDest);
+      }
+    } else if (channelId === 'ch-mic' && this.micNoiseGateGain) {
+      gain.connect(this.micNoiseGateGain);
     } else {
       gain.connect(this.masterLimiter);
-      if (channelId === 'ch-mic' && this.micOnlyDest) {
-        gain.connect(this.micOnlyDest);
-      }
     }
 
     this.channelNodes.set(channelId, { source, highPass, gain, compressor, analyser, dataArray });
@@ -982,6 +1147,20 @@ export class StudioMediaEngine {
     return null;
   }
 
+  /**
+   * Returns the DMCA-isolated broadcast audio stream (omits ch-media music when Twitch VOD exclusion is enabled).
+   */
+  public getBroadcastAudioStream(excludeMusicForVod: boolean): MediaStream | null {
+    if (
+      excludeMusicForVod &&
+      this.vodSafeMixDest &&
+      this.vodSafeMixDest.stream.getAudioTracks().length > 0
+    ) {
+      return this.vodSafeMixDest.stream;
+    }
+    return this.getMixedAudioStream();
+  }
+
   public getSupportedFormatStatuses(): FormatSupportStatus[] {
     if (typeof MediaRecorder === 'undefined') {
       return RECORDING_FORMATS.map((f) => ({
@@ -1408,6 +1587,7 @@ export class StudioMediaEngine {
             formatId: settings.format,
             storagePreset: settings.storagePreset,
             audioBitrateBps: STUDIO_AUDIO_BITRATE_BPS,
+            crashSafeFragmented: settings.crashSafeFragmentedMp4 !== false,
             sink: this.activePositionalSink,
             onBytesWritten: (totalBytes) => {
               this.recordedBytes = totalBytes;
@@ -1588,6 +1768,59 @@ export class StudioMediaEngine {
         }
       }
 
+      // Optional Multi-Track Game Audio Stem: isolated 320 kbps Game/Desktop Audio stem (streams directly to SSD on Native!)
+      this.gameSplitChunks = [];
+      this.gameSplitRecorder = null;
+      this.gameSplitNativeStreamId = null;
+      this.gameSplitWriteChain = Promise.resolve();
+      if (
+        settings.splitAudioTracksEnabled &&
+        this.gameOnlyDest &&
+        this.gameOnlyDest.stream.getAudioTracks().length > 0 &&
+        this.displayStream &&
+        this.displayStream.getAudioTracks().length > 0
+      ) {
+        try {
+          const gameMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : 'audio/webm';
+          if (canUseNativeSecondaryDisk) {
+            const gameOpened = await nativeApi!.openDiskStream!({
+              filename: buildIsolatedGameTrackFilename(named.filename),
+              directoryPath: this.nativeDiskDirPath || undefined,
+            });
+            if (gameOpened?.ok && gameOpened.streamId) {
+              this.gameSplitNativeStreamId = gameOpened.streamId;
+            }
+          }
+          const gameRec = new MediaRecorder(this.gameOnlyDest.stream, {
+            mimeType: gameMime,
+            audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
+          });
+          let gameRamBytes = 0;
+          gameRec.ondataavailable = (ev) => {
+            if (!ev.data || ev.data.size <= 0) return;
+            const sid = this.gameSplitNativeStreamId;
+            if (sid && nativeApi?.writeDiskChunk) {
+              const d = ev.data;
+              this.gameSplitWriteChain = this.gameSplitWriteChain
+                .then(async () => {
+                  const bytes = new Uint8Array(await d.arrayBuffer());
+                  await nativeApi.writeDiskChunk!(sid, bytes);
+                })
+                .catch(() => {});
+            } else if (gameRamBytes < 192 * 1024 * 1024) {
+              gameRamBytes += ev.data.size;
+              this.gameSplitChunks.push(ev.data);
+            }
+          };
+          gameRec.start(1000);
+          this.gameSplitRecorder = gameRec;
+        } catch {
+          this.gameSplitRecorder = null;
+        }
+      }
+
       // Optional Simultaneous Dual-Canvas 9:16 Vertical Recorder (streams directly to disk on Native — 0 RAM leak!)
       this.stopVerticalDualRecorderCleanup();
       this.verticalNativeStreamId = null;
@@ -1705,6 +1938,13 @@ export class StudioMediaEngine {
         // ignore
       }
     }
+    if (this.gameSplitRecorder && this.gameSplitRecorder.state === 'recording') {
+      try {
+        this.gameSplitRecorder.pause();
+      } catch {
+        // ignore
+      }
+    }
     if (this.verticalRecorder && this.verticalRecorder.state === 'recording') {
       try {
         this.verticalRecorder.pause();
@@ -1724,6 +1964,13 @@ export class StudioMediaEngine {
     if (this.micSplitRecorder && this.micSplitRecorder.state === 'paused') {
       try {
         this.micSplitRecorder.resume();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.gameSplitRecorder && this.gameSplitRecorder.state === 'paused') {
+      try {
+        this.gameSplitRecorder.resume();
       } catch {
         // ignore
       }
@@ -1851,6 +2098,34 @@ export class StudioMediaEngine {
       this.micSplitChunks = [];
     }
 
+    // Stop optional isolated Game Audio stem recorder cleanly
+    let gameTrackBlob: Blob | null = null;
+    if (this.gameSplitRecorder) {
+      const gRec = this.gameSplitRecorder;
+      await new Promise<void>((resolve) => {
+        if (gRec.state === 'inactive') {
+          resolve();
+          return;
+        }
+        gRec.onstop = () => resolve();
+        try {
+          gRec.stop();
+        } catch {
+          resolve();
+        }
+      });
+      await this.gameSplitWriteChain.catch(() => {});
+      if (this.gameSplitNativeStreamId && window.kexoDesktop?.closeDiskStream) {
+        await window.kexoDesktop.closeDiskStream(this.gameSplitNativeStreamId).catch(() => {});
+        this.gameSplitNativeStreamId = null;
+      }
+      if (this.gameSplitChunks.length > 0) {
+        gameTrackBlob = new Blob(this.gameSplitChunks, { type: 'audio/webm;codecs=opus' });
+      }
+      this.gameSplitRecorder = null;
+      this.gameSplitChunks = [];
+    }
+
     // Stop optional simultaneous 9:16 Vertical Dual-Canvas recorder cleanly
     let verticalBlob: Blob | null = null;
     const verticalMimeType = this.verticalMimeType || 'video/webm';
@@ -1924,6 +2199,8 @@ export class StudioMediaEngine {
       encoderLabel,
       micTrackBlob,
       micTrackFilename: micTrackBlob ? buildIsolatedMicTrackFilename(filename) : undefined,
+      gameTrackBlob,
+      gameTrackFilename: gameTrackBlob ? buildIsolatedGameTrackFilename(filename) : undefined,
       verticalBlob,
       verticalFilename: verticalBlob ? `${baseWithoutExt}_9x16_Dual.webm` : undefined,
       verticalMimeType: verticalBlob ? verticalMimeType : undefined,
@@ -2006,15 +2283,25 @@ export class StudioMediaEngine {
     if (typeof MediaRecorder === 'undefined') return false;
     this.stopReplayBuffer();
     try {
-      const stream = this.buildCompositeStream(canvas, Math.min(30, settings.fps));
+      const replayFps = Math.min(60, Math.max(30, settings.fps || 60));
+      const stream = this.buildCompositeStream(canvas, replayFps);
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack && 'contentHint' in vTrack) {
+        try {
+          vTrack.contentHint = 'motion';
+        } catch {
+          // ignore
+        }
+      }
       const mimeType = this.resolveSupportedMimeType(settings.format);
       this.replayMimeType = mimeType || 'video/webm';
-      this.replayWindowMs = settings.replayBufferSeconds * 1000;
+      this.replayWindowMs = Math.min(300, Math.max(15, settings.replayBufferSeconds || 30)) * 1000;
       this.replayChunks = [];
 
-      const options: MediaRecorderOptions = {
-        videoBitsPerSecond: Math.min(settings.videoBitrateKbps, 6000) * 1000,
+      const options: MediaRecorderOptions & { videoKeyFrameIntervalDuration?: number } = {
+        videoBitsPerSecond: Math.min(Math.max(10000, settings.videoBitrateKbps || 16000), 20000) * 1000,
         audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
+        videoKeyFrameIntervalDuration: 2000,
       };
       if (mimeType) options.mimeType = mimeType;
 
@@ -2066,6 +2353,42 @@ export class StudioMediaEngine {
     };
   }
 
+  /**
+   * Saves the rolling ShadowPlay Replay Buffer clip directly to the user's SSD folder on Native Desktop.
+   */
+  public async saveReplayClipToNativeDisk(
+    filename: string
+  ): Promise<{ nativeFilePath?: string; playbackUrl?: string } | null> {
+    const clip = this.saveReplayClip();
+    if (!clip) return null;
+    const nativeApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (
+      !nativeApi?.isNativeDesktop ||
+      !nativeApi.openDiskStream ||
+      !nativeApi.writeDiskChunk ||
+      !nativeApi.closeDiskStream
+    ) {
+      return null;
+    }
+    try {
+      const opened = await nativeApi.openDiskStream({
+        filename,
+        directoryPath: this.nativeDiskDirPath || undefined,
+      });
+      if (!opened?.ok || !opened.streamId) return null;
+      const bytes = new Uint8Array(await clip.blob.arrayBuffer());
+      await nativeApi.writeDiskChunk(opened.streamId, bytes);
+      const closed = await nativeApi.closeDiskStream(opened.streamId);
+      const nativeFilePath = closed?.filePath || opened.filePath;
+      const playbackUrl = nativeFilePath
+        ? buildNativeRecordingPlaybackUrl(window.location.origin, nativeFilePath)
+        : undefined;
+      return { nativeFilePath, playbackUrl };
+    } catch {
+      return null;
+    }
+  }
+
   public captureCanvasSnapshot(canvas: HTMLCanvasElement): Promise<{ blob: Blob; dataUrl: string } | null> {
     return new Promise((resolve) => {
       const dataUrl = canvas.toDataURL('image/png');
@@ -2098,6 +2421,13 @@ export class StudioMediaEngine {
     if (this.micSplitRecorder && this.micSplitRecorder.state !== 'inactive') {
       try {
         this.micSplitRecorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.gameSplitRecorder && this.gameSplitRecorder.state !== 'inactive') {
+      try {
+        this.gameSplitRecorder.stop();
       } catch {
         // ignore
       }

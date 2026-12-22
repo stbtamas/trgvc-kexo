@@ -47,8 +47,12 @@ export interface StreamDestinationConfig {
   autoRecordWhileLive: boolean;
   vodDmcaProtection: boolean;
   privacyShieldOnStart: boolean;
+  autoReconnect: boolean;
+  adaptiveBitrate: boolean;
   multistreamEnabled: boolean;
   secondaryPlatformIds: StreamPlatformId[];
+  /** Held strictly in React memory — NEVER persisted to localStorage or Firestore */
+  secondaryStreamKeys?: Partial<Record<StreamPlatformId, string>>;
 }
 
 export interface StreamSafetyCheck {
@@ -315,8 +319,11 @@ export function createDefaultStreamConfig(platformId: StreamPlatformId = 'youtub
     autoRecordWhileLive: true,
     vodDmcaProtection: true,
     privacyShieldOnStart: false,
+    autoReconnect: true,
+    adaptiveBitrate: true,
     multistreamEnabled: false,
     secondaryPlatformIds: [],
+    secondaryStreamKeys: {},
   };
 }
 

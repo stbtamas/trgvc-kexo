@@ -1,5 +1,6 @@
 import { Muxer, StreamTarget } from 'mp4-muxer';
 import { RecordingFormatId, StoragePresetId } from '../types/studio';
+import { resolveCrashSafeMp4Config } from '../utils/broadcastEnginePro';
 import {
   alignEncoderDimensions,
   buildVideoEncoderCodecCandidates,
@@ -22,6 +23,7 @@ export interface WebCodecsRecorderStartOptions {
   formatId: RecordingFormatId;
   storagePreset: StoragePresetId;
   audioBitrateBps: number;
+  crashSafeFragmented?: boolean;
   sink: PositionalDiskSink;
   onBytesWritten?: (totalBytes: number, encodedFps: number) => void;
   onError?: (err: Error) => void;
@@ -101,6 +103,10 @@ export class WebCodecsProRecorder {
 
   public getMimeType(): string {
     return this.activeMimeType;
+  }
+
+  public getDroppedFrames(): number {
+    return this.droppedFrames;
   }
 
   public getCurrentEncodedFps(): number {
@@ -255,6 +261,7 @@ export class WebCodecsProRecorder {
         },
       });
 
+      const mp4FragmentCfg = resolveCrashSafeMp4Config(opts.crashSafeFragmented !== false);
       this.muxer = new Muxer({
         target: streamTarget,
         video: {
@@ -272,7 +279,10 @@ export class WebCodecsProRecorder {
               },
             }
           : {}),
-        fastStart: false, // Streams mdat straight to SSD with 0 RAM; writes clean standard moov atom on stop
+        fastStart: mp4FragmentCfg.fastStart,
+        ...(mp4FragmentCfg.minFragmentDuration
+          ? { minFragmentDuration: mp4FragmentCfg.minFragmentDuration }
+          : {}),
         firstTimestampBehavior: 'offset',
       });
 

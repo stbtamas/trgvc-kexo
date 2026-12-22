@@ -1,37 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
   Cloud,
   CloudDownload,
   CloudUpload,
   Copy,
+  Cpu,
   Download,
   EyeOff,
   FolderOpen,
   GitBranch,
   HardDrive,
+  Layers,
   LogIn,
   LogOut,
   Mic,
   Monitor,
+  Plus,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
+  Trash2,
   Upload,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
 import { DiskTargetInfo, FormatSupportStatus } from '../engine/mediaEngine';
 import {
+  AppAudioRoute,
   DownscaleFilter,
   HardwareEncoderTarget,
   HudCorner,
+  NativeGpuCaptureCodec,
   RateControlMode,
   RecordingFormatId,
   ResolutionId,
   StoragePresetId,
   StudioSettings,
+  VocalChainConfig,
 } from '../types/studio';
 import { KEXO_APP_VERSION } from '../utils/desktopInstaller';
 import {
@@ -63,6 +75,19 @@ import {
 } from '../utils/presetsAndDesktop';
 import { SETTINGS_CATEGORIES, SettingsCategoryId } from '../utils/menuConfig';
 import { formatBytes } from '../utils/studioLogic';
+import {
+  DEFAULT_APP_AUDIO_ROUTES,
+  resolveVocalChainConfig,
+  sanitizeAppProcessName,
+  SessionHealthReport,
+  summarizePerAppIsolation,
+  VOCAL_CHAIN_PRESETS,
+} from '../utils/ultimateSuite';
+import {
+  DEFAULT_DISK_QUOTA_CONFIG,
+  DiskCleanupPlan,
+  resolveFfmpegInstallSpec,
+} from '../utils/nextGenSuite';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -77,6 +102,11 @@ interface SettingsViewProps {
   autoCloudSync?: boolean;
   cloudSyncBusy?: boolean;
   lastCloudSyncLabel?: string | null;
+  sessionHealth?: SessionHealthReport | null;
+  diskCleanupPlan?: DiskCleanupPlan | null;
+  onRunDiskCleanup?: () => void;
+  onNotice?: (message: string) => void;
+  onApplyAutoTune?: (patch: Partial<StudioSettings>) => void;
   onToggleAutoCloudSync?: (enabled: boolean) => void;
   onSignInGoogle?: () => Promise<void> | void;
   onSignOutGoogle?: () => Promise<void> | void;
@@ -102,6 +132,11 @@ export function SettingsView({
   autoCloudSync = true,
   cloudSyncBusy,
   lastCloudSyncLabel,
+  sessionHealth = null,
+  diskCleanupPlan = null,
+  onRunDiskCleanup,
+  onNotice,
+  onApplyAutoTune,
   onToggleAutoCloudSync,
   onSignInGoogle,
   onSignOutGoogle,
@@ -119,12 +154,121 @@ export function SettingsView({
     initialCategory || 'account-sync'
   );
   const [capturingKey, setCapturingKey] = useState<keyof StudioSettings['hotkeys'] | null>(null);
+  const [gpuCaps, setGpuCaps] = useState<{
+    available: boolean;
+    supportsAv1Gpu?: boolean;
+    supportsHevc10Bit?: boolean;
+    supportsDdagrab?: boolean;
+    encoders: string[];
+  } | null>(null);
+  const [scanningApps, setScanningApps] = useState(false);
+  const [newAppExe, setNewAppExe] = useState('');
+  const [newAppCategory, setNewAppCategory] = useState<AppAudioRoute['category']>('game');
 
   useEffect(() => {
     if (initialCategory) {
       setActiveCategory(initialCategory);
     }
   }, [initialCategory]);
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.checkRtmpEngine) return;
+    let cancelled = false;
+    api
+      .checkRtmpEngine()
+      .then((res) => {
+        if (!cancelled && res) {
+          setGpuCaps({
+            available: Boolean(res.available),
+            supportsAv1Gpu: res.supportsAv1Gpu,
+            supportsHevc10Bit: res.supportsHevc10Bit,
+            supportsDdagrab: res.supportsDdagrab,
+            encoders: Array.isArray(res.encoders) ? res.encoders : [],
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const vocalChain = resolveVocalChainConfig(settings.vocalChain || 'broadcast');
+  const appAudioRoutes =
+    Array.isArray(settings.appAudioRoutes) && settings.appAudioRoutes.length > 0
+      ? settings.appAudioRoutes
+      : DEFAULT_APP_AUDIO_ROUTES;
+  const appAudioSummary = summarizePerAppIsolation(appAudioRoutes);
+
+  const updateVocalChain = (patch: Partial<VocalChainConfig>) => {
+    onUpdateSettings({
+      vocalChain: resolveVocalChainConfig({ ...vocalChain, ...patch }),
+    });
+  };
+
+  const updateAppRoute = (id: string, patch: Partial<AppAudioRoute>) => {
+    onUpdateSettings({
+      appAudioRoutes: appAudioRoutes.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const handleAddAppRoute = () => {
+    const clean = sanitizeAppProcessName(newAppExe);
+    if (!clean) return;
+    const exists = appAudioRoutes.some(
+      (r) => r.processName.toLowerCase() === clean.toLowerCase()
+    );
+    if (exists) {
+      setNewAppExe('');
+      return;
+    }
+    const label = clean.replace(/\.exe$/i, '');
+    const nextRoute: AppAudioRoute = {
+      id: `app-${Date.now().toString(36)}`,
+      label,
+      processName: clean,
+      category: newAppCategory,
+      volumeDb: newAppCategory === 'music' ? -10 : 0,
+      muted: false,
+      sendToStream: newAppCategory !== 'music',
+      sendToRecording: newAppCategory !== 'music',
+      isolateStem: newAppCategory === 'game' || newAppCategory === 'comms',
+    };
+    onUpdateSettings({ appAudioRoutes: [...appAudioRoutes, nextRoute] });
+    setNewAppExe('');
+  };
+
+  const handleScanRunningApps = async () => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.listAudioApps) return;
+    setScanningApps(true);
+    try {
+      const res = await api.listAudioApps();
+      if (res?.ok && Array.isArray(res.apps)) {
+        const merged = [...appAudioRoutes];
+        for (const app of res.apps) {
+          if (!merged.some((r) => r.processName.toLowerCase() === app.processName.toLowerCase())) {
+            merged.push({
+              id: `app-${app.processName.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now().toString(36).slice(-3)}`,
+              label: app.label,
+              processName: app.processName,
+              category: app.category,
+              volumeDb: app.category === 'music' ? -12 : 0,
+              muted: false,
+              sendToStream: app.category !== 'music',
+              sendToRecording: app.category !== 'music',
+              isolateStem: app.category === 'game' || app.category === 'comms',
+            });
+          }
+        }
+        onUpdateSettings({ appAudioRoutes: merged });
+      }
+    } finally {
+      setScanningApps(false);
+    }
+  };
+
   const currentRes = getResolutionSpec(
     settings.resolution,
     settings.customWidth,
@@ -724,6 +868,124 @@ export function SettingsView({
             </div>
           </div>
         </section>
+
+        {/* Smart SSD Quota & Auto-Cleanup Manager */}
+        {(() => {
+          const quota = settings.diskQuota || DEFAULT_DISK_QUOTA_CONFIG;
+          const usedBytes = diskCleanupPlan?.totalBytes || 0;
+          const budgetBytes = Math.max(1, quota.maxBudgetGb * 1024 * 1024 * 1024);
+          const pct = Math.min(100, Math.round((usedBytes / budgetBytes) * 100));
+          const updateQuota = (patch: Partial<typeof quota>) =>
+            onUpdateSettings({ diskQuota: { ...quota, ...patch } });
+          return (
+            <section
+              data-testid="ssd-quota-panel"
+              className="rounded-2xl kexo-panel p-6 space-y-4 border border-white/[0.08]"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Trash2 className="w-4 h-4 text-[#F59E0B]" aria-hidden="true" />
+                    <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      Smart SSD Quota &amp; Auto-Cleanup Manager
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#A1A1AA] mt-0.5">
+                    Automatically prunes oldest unstarred raw recordings when your SSD budget fills up while keeping starred highlights, clips, and replays safe.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={quota.enabled}
+                  onChange={(v) => updateQuota({ enabled: v })}
+                  ariaLabel="Enable Smart SSD Quota auto-cleanup"
+                  testId="toggle-ssd-quota"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#A1A1AA]">Max SSD Recording Budget</span>
+                    <span className="font-mono font-semibold text-[#FAFAFA]">
+                      {quota.maxBudgetGb} GB
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={2000}
+                    step={10}
+                    value={quota.maxBudgetGb}
+                    onChange={(e) => updateQuota({ maxBudgetGb: Number(e.target.value) })}
+                    aria-label="Max SSD recording budget in GB"
+                    className="studio-slider w-full"
+                  />
+                  <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        pct > 90 ? 'bg-[#E11D48]' : pct > 70 ? 'bg-amber-400' : 'bg-[#34D399]'
+                      }`}
+                      style={{ width: `${Math.max(2, pct)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#A1A1AA]">
+                    <span>Used: {formatBytes(usedBytes)}</span>
+                    <span>
+                      {diskCleanupPlan?.protectedCount ?? 0} protected ·{' '}
+                      {diskCleanupPlan?.toDeleteIds.length ?? 0} prunable
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#E4E4E7]">Protect Starred Recordings</span>
+                    <ToggleSwitch
+                      checked={quota.protectStarred}
+                      onChange={(v) => updateQuota({ protectStarred: v })}
+                      ariaLabel="Protect starred recordings from auto-cleanup"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#E4E4E7]">Protect Clips, Replays &amp; Thumbnails</span>
+                    <ToggleSwitch
+                      checked={quota.protectClips}
+                      onChange={(v) => updateQuota({ protectClips: v })}
+                      ariaLabel="Protect clips and replays from auto-cleanup"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#E4E4E7]">Auto-Clean After Recording Stops</span>
+                    <ToggleSwitch
+                      checked={quota.autoRunAfterRecord}
+                      onChange={(v) => updateQuota({ autoRunAfterRecord: v })}
+                      ariaLabel="Run auto-cleanup when recording stops"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {onRunDiskCleanup && (
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+                  <span className="text-xs text-[#A1A1AA]">
+                    {diskCleanupPlan && diskCleanupPlan.toDeleteIds.length > 0
+                      ? `${diskCleanupPlan.toDeleteIds.length} old recording(s) can reclaim ${formatBytes(diskCleanupPlan.reclaimableBytes)}.`
+                      : 'Your SSD library is currently within budget.'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="settings-run-cleanup-btn"
+                    onClick={onRunDiskCleanup}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.12] text-xs font-semibold text-[#FAFAFA] transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-[#F59E0B]" />
+                    <span>Run Cleanup Now</span>
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        })()}
               </>
             )}
 
@@ -822,6 +1084,7 @@ export function SettingsView({
               </label>
               <select
                 id="set-replay"
+                data-testid="replay-buffer-window-select"
                 value={settings.replayBufferSeconds}
                 onChange={(e) =>
                   onUpdateSettings({
@@ -832,9 +1095,11 @@ export function SettingsView({
                 }
                 className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-sm font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
               >
-                <option value={15}>15 seconds</option>
-                <option value={30}>30 seconds</option>
-                <option value={60}>60 seconds</option>
+                <option value={15}>15 seconds (60fps)</option>
+                <option value={30}>30 seconds (60fps)</option>
+                <option value={60}>60 seconds (60fps)</option>
+                <option value={120}>2 minutes (60fps)</option>
+                <option value={300}>5 minutes (60fps)</option>
               </select>
             </div>
           </div>
@@ -1080,6 +1345,205 @@ export function SettingsView({
                 </select>
               </div>
             </div>
+
+            {/* Crash-Proof Fragmented MP4 & Windows Auto-HDR Tone Mapping */}
+            <div className="pt-4 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#FAFAFA]">
+                    Crash-Proof Fragmented MP4 (fMP4)
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-relaxed">
+                    Writes self-contained 2-second MP4 fragments straight to your SSD so recordings stay playable even after a PC crash or power cut.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={settings.crashSafeFragmentedMp4 !== false}
+                  onChange={(v) => onUpdateSettings({ crashSafeFragmentedMp4: v })}
+                  ariaLabel="Enable Crash-Proof Fragmented MP4 recording"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="set-hdr-tonemap" className="text-xs font-semibold text-[#FAFAFA]">
+                    HDR-to-SDR Tone Mapping
+                  </label>
+                  <span className="font-mono text-[10px] text-[#38BDF8]">
+                    {settings.hdrToneMapping === 'off' ? 'SDR Native' : 'Auto-HDR Fix'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
+                  Fixes washed-out or blown-out highlights when gaming with Windows Auto-HDR enabled.
+                </p>
+                <select
+                  id="set-hdr-tonemap"
+                  data-testid="hdr-tonemap-select"
+                  value={settings.hdrToneMapping || 'off'}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      hdrToneMapping: e.target.value as StudioSettings['hdrToneMapping'],
+                    })
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                >
+                  <option value="off">Off (Standard SDR Monitor — Zero-Copy)</option>
+                  <option value="auto-sdr">Auto SDR Balance (Windows Auto-HDR)</option>
+                  <option value="filmic">Filmic Gaming (Deep Shadows &amp; Highlights)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Native GPU Direct Capture Engine (AV1 & HEVC 10-bit) + Session Encoding Health Guard */}
+            <div className="pt-4 border-t border-white/[0.06] grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* Native GPU Direct Capture Engine */}
+              <div
+                data-testid="native-gpu-capture-panel"
+                className="p-4 rounded-xl bg-[#0D0D10] border border-white/[0.08] space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Cpu className="w-3.5 h-3.5 text-[#34D399] shrink-0" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-[#FAFAFA]">
+                        Native GPU Direct Capture (AV1 &amp; HEVC 10-bit)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-1 leading-relaxed">
+                      Bypasses browser compositing on Kexo Desktop using Windows DXGI Desktop Duplication (<span className="font-mono text-[#E4E4E7]">ddagrab</span>) straight into NVENC / AMF / QSV hardware encoders and SSD fMP4.
+                    </p>
+                  </div>
+                  <div data-testid="native-gpu-capture-toggle" className="shrink-0">
+                    <ToggleSwitch
+                      checked={Boolean(settings.nativeGpuDirectCapture)}
+                      onChange={(v) => onUpdateSettings({ nativeGpuDirectCapture: v })}
+                      ariaLabel="Enable Native GPU Direct Capture Engine"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-end">
+                  <div>
+                    <label
+                      htmlFor="set-native-gpu-codec"
+                      className="block text-[11px] text-[#A1A1AA] mb-1"
+                    >
+                      Hardware Codec Profile
+                    </label>
+                    <select
+                      id="set-native-gpu-codec"
+                      data-testid="native-gpu-codec-select"
+                      value={settings.nativeGpuCaptureCodec || 'av1-10bit'}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          nativeGpuCaptureCodec: e.target.value as NativeGpuCaptureCodec,
+                        })
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                    >
+                      <option value="av1-10bit">AV1 10-bit GPU (RTX 40/50 · RX 7000 · Arc)</option>
+                      <option value="av1-8bit">AV1 8-bit GPU (High Compression)</option>
+                      <option value="hevc-10bit">HEVC H.265 10-bit HDR GPU</option>
+                      <option value="h264-gpu">H.264 NVENC / AMF / QSV (Universal)</option>
+                    </select>
+                  </div>
+
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.07] font-mono text-[10px] text-[#A1A1AA] whitespace-nowrap">
+                    {gpuCaps ? (
+                      gpuCaps.available ? (
+                        <span className="text-[#34D399]">
+                          {gpuCaps.supportsAv1Gpu
+                            ? 'AV1 GPU Ready'
+                            : gpuCaps.supportsHevc10Bit
+                              ? 'HEVC 10-bit Ready'
+                              : 'GPU H.264 Ready'}
+                          {gpuCaps.supportsDdagrab ? ' · DXGI' : ''}
+                        </span>
+                      ) : (
+                        <span className="text-amber-300">Install FFmpeg for Native GPU</span>
+                      )
+                    ) : (
+                      <span>Desktop App Engine</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Session Encoding Health & Bottleneck Guard */}
+              <div
+                data-testid="encoding-health-panel"
+                className="p-4 rounded-xl bg-[#0D0D10] border border-white/[0.08] flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Activity
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          !sessionHealth || sessionHealth.status === 'healthy'
+                            ? 'text-[#34D399]'
+                            : 'text-amber-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs font-semibold text-[#FAFAFA]">
+                        Session Encoding Health &amp; Bottleneck Guard
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#E4E4E7] mt-1 font-medium">
+                      {sessionHealth?.headline || 'Optimal Capture & Encoding Health'}
+                    </p>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-relaxed">
+                      {sessionHealth?.detail ||
+                        'Continuously inspects GPU frame pacing, SSD write flush queues, and upload packet loss to prevent choppy recordings.'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div
+                      data-testid="encoding-health-score"
+                      className={`font-mono text-lg font-bold tabular-nums ${
+                        !sessionHealth || sessionHealth.score >= 85
+                          ? 'text-[#34D399]'
+                          : sessionHealth.score >= 60
+                            ? 'text-amber-300'
+                            : 'text-[#FB7185]'
+                      }`}
+                    >
+                      {sessionHealth?.score ?? 100}
+                    </div>
+                    <div className="font-mono text-[9px] uppercase tracking-wider text-[#71717A]">
+                      Health / 100
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                  <span className="text-[11px] text-[#A1A1AA] truncate">
+                    {sessionHealth?.autoTuneSummary ||
+                      'Zero-Copy & Hardware Guard active — ready for 120 fps capture'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="encoding-autotune-btn"
+                    onClick={() => {
+                      const patch: Partial<StudioSettings> = sessionHealth?.autoTunePatch || {
+                        zeroCopyCapture: true,
+                        crashSafeFragmentedMp4: true,
+                        rateControl: 'VBR',
+                        cqLevel: 18,
+                      };
+                      if (onApplyAutoTune) {
+                        onApplyAutoTune(patch);
+                      } else {
+                        onUpdateSettings(patch);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-[11px] font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {sessionHealth?.autoTunePatch ? 'Auto-Tune Now' : 'Apply Optimal Guard'}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1295,6 +1759,14 @@ export function SettingsView({
               />
               <span>Recording Time</span>
             </div>
+            <div className="inline-flex items-center gap-2.5" data-testid="hud-show-chat-toggle">
+              <ToggleSwitch
+                checked={settings.privateHud.showInGameChat !== false}
+                onChange={(v) => updateHud({ showInGameChat: v })}
+                ariaLabel="Show transparent in-game chat feed in Private HUD"
+              />
+              <span>In-Game Chat Feed</span>
+            </div>
           </div>
         </section>
 
@@ -1462,20 +1934,62 @@ export function SettingsView({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold text-[#FAFAFA]">
-                      Record Isolated Microphone Stem (.webm)
+                      Multi-Track Audio Stems (Master + Game + Mic)
                     </div>
                     <p className="text-[11px] text-[#A1A1AA] mt-0.5">
-                      Captures a clean, separate 320 kbps voice-only track alongside your video so you can edit mic volume independently in Premiere or DaVinci Resolve.
+                      Saves separate 320 kbps Game Audio and Microphone stems directly to your SSD alongside your MP4 so you can mute teammates or rebalance audio in Premiere &amp; DaVinci Resolve.
                     </p>
                   </div>
                   <ToggleSwitch
                     checked={settings.splitAudioTracksEnabled}
                     onChange={(v) => onUpdateSettings({ splitAudioTracksEnabled: v })}
-                    ariaLabel="Record isolated microphone stem track"
+                    ariaLabel="Record multi-track game and microphone audio stems"
                   />
                 </div>
                 <div className="text-[11px] font-mono text-[#71717A]">
-                  Output: <span className="text-[#D4D4D8]">[Recording]_MicTrack.webm</span>
+                  Stems: <span className="text-[#D4D4D8]">_MicTrack.webm · _Game_Track.webm</span>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">
+                      Mic Noise Gate (Keyboard &amp; Fan Suppressor)
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Silences mechanical keyboard clicks and PC fan hum automatically between voice phrases while keeping callouts clear.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={settings.micNoiseGateEnabled !== false}
+                    onChange={(v) => onUpdateSettings({ micNoiseGateEnabled: v })}
+                    ariaLabel="Enable microphone noise gate"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <label htmlFor="set-noise-gate-db" className="text-[#A1A1AA]">
+                      Gate Open Threshold
+                    </label>
+                    <span className="font-mono text-[#FAFAFA]">
+                      {settings.micNoiseGateThresholdDb ?? -44} dB
+                    </span>
+                  </div>
+                  <input
+                    id="set-noise-gate-db"
+                    data-testid="mic-noise-gate-slider"
+                    type="range"
+                    min={-60}
+                    max={-24}
+                    step={2}
+                    disabled={settings.micNoiseGateEnabled === false}
+                    value={settings.micNoiseGateThresholdDb ?? -44}
+                    onChange={(e) =>
+                      onUpdateSettings({ micNoiseGateThresholdDb: Number(e.target.value) })
+                    }
+                    className="studio-slider w-full disabled:opacity-40"
+                  />
                 </div>
               </div>
 
@@ -1557,6 +2071,366 @@ export function SettingsView({
                   </select>
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* 1-Click Pro Broadcast Vocal Chain (HPF -> 3-Band EQ -> De-Esser -> Limiter) */}
+          <div
+            data-testid="vocal-chain-panel"
+            className="pt-4 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sliders className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                <div>
+                  <h3 className="text-xs font-semibold text-[#FAFAFA]">
+                    1-Click Pro Broadcast Vocal Chain (Live DSP)
+                  </h3>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Real-time High-Pass Filter, 3-Band EQ, 6.5 kHz De-Esser, and Brickwall Limiter built directly into the Kexo audio engine.
+                  </p>
+                </div>
+              </div>
+              <div className="inline-flex items-center gap-2 text-xs text-[#E4E4E7]">
+                <span>AI Voice Isolation</span>
+                <ToggleSwitch
+                  checked={vocalChain.aiVoiceIsolation}
+                  onChange={(v) => updateVocalChain({ aiVoiceIsolation: v })}
+                  ariaLabel="Enable AI voice isolation"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {VOCAL_CHAIN_PRESETS.map((preset) => {
+                const active = vocalChain.preset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`vocal-preset-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() => onUpdateSettings({ vocalChain: { ...preset.config } })}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      active
+                        ? 'bg-white/[0.1] border-white/30 text-[#FAFAFA]'
+                        : 'bg-[#0D0D10] border-white/[0.07] text-[#D4D4D8] hover:border-white/[0.16]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{preset.label}</div>
+                    <div className="text-[10px] text-[#A1A1AA] mt-0.5 leading-snug">
+                      {preset.tagline}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 p-3.5 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">High-Pass</span>
+                  <span className="font-mono text-[#FAFAFA]">{vocalChain.highPassHz} Hz</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={180}
+                  step={5}
+                  aria-label="Vocal high-pass filter frequency"
+                  value={vocalChain.highPassHz}
+                  onChange={(e) => updateVocalChain({ highPassHz: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">EQ Low</span>
+                  <span className="font-mono text-[#FAFAFA]">
+                    {vocalChain.eqLowGainDb >= 0 ? `+${vocalChain.eqLowGainDb}` : vocalChain.eqLowGainDb} dB
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-9}
+                  max={9}
+                  step={0.5}
+                  aria-label="Vocal low EQ gain"
+                  value={vocalChain.eqLowGainDb}
+                  onChange={(e) => updateVocalChain({ eqLowGainDb: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">EQ Mid</span>
+                  <span className="font-mono text-[#FAFAFA]">
+                    {vocalChain.eqMidGainDb >= 0 ? `+${vocalChain.eqMidGainDb}` : vocalChain.eqMidGainDb} dB
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-9}
+                  max={9}
+                  step={0.5}
+                  aria-label="Vocal mid EQ gain"
+                  value={vocalChain.eqMidGainDb}
+                  onChange={(e) => updateVocalChain({ eqMidGainDb: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">EQ Air</span>
+                  <span className="font-mono text-[#FAFAFA]">
+                    {vocalChain.eqHighGainDb >= 0 ? `+${vocalChain.eqHighGainDb}` : vocalChain.eqHighGainDb} dB
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-9}
+                  max={9}
+                  step={0.5}
+                  aria-label="Vocal high EQ gain"
+                  value={vocalChain.eqHighGainDb}
+                  onChange={(e) => updateVocalChain({ eqHighGainDb: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">De-Esser</span>
+                  <span className="font-mono text-[#FAFAFA]">{vocalChain.deEsserGainDb} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={-12}
+                  max={0}
+                  step={0.5}
+                  aria-label="Vocal de-esser cut"
+                  value={vocalChain.deEsserGainDb}
+                  onChange={(e) => updateVocalChain({ deEsserGainDb: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] mb-1">
+                  <span className="text-[#A1A1AA]">Limiter</span>
+                  <span className="font-mono text-[#FAFAFA]">{vocalChain.limiterThresholdDb} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={-9}
+                  max={-0.5}
+                  step={0.5}
+                  aria-label="Vocal brickwall limiter threshold"
+                  value={vocalChain.limiterThresholdDb}
+                  onChange={(e) => updateVocalChain({ limiterThresholdDb: Number(e.target.value) })}
+                  className="studio-slider w-full"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Per-App Windows Audio Isolation (No Voicemeeter) */}
+          <div
+            data-testid="per-app-audio-panel"
+            className="pt-4 border-t border-white/[0.06] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+                <div>
+                  <h3 className="text-xs font-semibold text-[#FAFAFA]">
+                    Per-App Audio Isolation (No Voicemeeter Required)
+                  </h3>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Route Game, Discord, Spotify, and Browser independently to Stream, Recording, or Isolated Stems — keep Spotify in your headphones only for DMCA safety.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                  {appAudioSummary.isolatedStemsCount} Stems · {appAudioSummary.streamExcludedCount} DMCA-Safe
+                </span>
+                <ToggleSwitch
+                  checked={settings.perAppAudioEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ perAppAudioEnabled: v })}
+                  ariaLabel="Enable per-app audio isolation"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {appAudioRoutes.map((route) => {
+                const isCustom = !DEFAULT_APP_AUDIO_ROUTES.some((d) => d.id === route.id);
+                return (
+                  <div
+                    key={route.id}
+                    data-testid={`app-route-${route.id}`}
+                    className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.07] grid grid-cols-1 md:grid-cols-[minmax(160px,1.2fr)_minmax(120px,1fr)_auto] gap-3 items-center"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[#FAFAFA] truncate">
+                          {route.label}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#71717A] truncate">
+                          {route.processName}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateAppRoute(route.id, { muted: !route.muted })}
+                        aria-label={route.muted ? `Unmute ${route.label}` : `Mute ${route.label}`}
+                        className={`p-1.5 rounded-lg border transition-colors ${
+                          route.muted
+                            ? 'bg-[#E11D48]/15 border-[#E11D48]/35 text-[#FDA4AF]'
+                            : 'bg-[#18181D] border-white/[0.08] text-[#D4D4D8] hover:text-[#FAFAFA]'
+                        }`}
+                      >
+                        {route.muted ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={-36}
+                        max={6}
+                        step={1}
+                        disabled={route.muted}
+                        aria-label={`${route.label} volume in dB`}
+                        value={route.volumeDb}
+                        onChange={(e) =>
+                          updateAppRoute(route.id, { volumeDb: Number(e.target.value) })
+                        }
+                        className="studio-slider flex-1 disabled:opacity-40"
+                      />
+                      <span className="font-mono text-[10px] text-[#A1A1AA] w-10 text-right tabular-nums">
+                        {route.volumeDb > 0 ? `+${route.volumeDb}` : route.volumeDb}dB
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                      <button
+                        type="button"
+                        data-testid={`app-stream-${route.id}`}
+                        aria-pressed={route.sendToStream}
+                        onClick={() =>
+                          updateAppRoute(route.id, { sendToStream: !route.sendToStream })
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors ${
+                          route.sendToStream
+                            ? 'bg-[#10B981]/15 border-[#10B981]/35 text-[#34D399]'
+                            : 'bg-[#18181D] border-white/[0.08] text-[#71717A] hover:text-[#D4D4D8]'
+                        }`}
+                      >
+                        Stream {route.sendToStream ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`app-rec-${route.id}`}
+                        aria-pressed={route.sendToRecording}
+                        onClick={() =>
+                          updateAppRoute(route.id, { sendToRecording: !route.sendToRecording })
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors ${
+                          route.sendToRecording
+                            ? 'bg-[#38BDF8]/15 border-[#38BDF8]/35 text-[#7DD3FC]'
+                            : 'bg-[#18181D] border-white/[0.08] text-[#71717A] hover:text-[#D4D4D8]'
+                        }`}
+                      >
+                        Rec {route.sendToRecording ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`app-stem-${route.id}`}
+                        aria-pressed={route.isolateStem}
+                        onClick={() =>
+                          updateAppRoute(route.id, { isolateStem: !route.isolateStem })
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors ${
+                          route.isolateStem
+                            ? 'bg-[#A855F7]/15 border-[#A855F7]/35 text-[#D8B4FE]'
+                            : 'bg-[#18181D] border-white/[0.08] text-[#71717A] hover:text-[#D4D4D8]'
+                        }`}
+                      >
+                        Stem
+                      </button>
+                      {isCustom && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              appAudioRoutes: appAudioRoutes.filter((r) => r.id !== route.id),
+                            })
+                          }
+                          aria-label={`Remove ${route.label}`}
+                          className="p-1 rounded text-[#71717A] hover:text-[#FB7185]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={newAppExe}
+                onChange={(e) => setNewAppExe(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddAppRoute();
+                  }
+                }}
+                placeholder="Add process (e.g. Valorant.exe, OBS.exe)"
+                aria-label="Custom app executable name"
+                data-testid="add-app-route-input"
+                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+              />
+              <select
+                aria-label="App audio category"
+                value={newAppCategory}
+                onChange={(e) => setNewAppCategory(e.target.value as AppAudioRoute['category'])}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA]"
+              >
+                <option value="game">Game</option>
+                <option value="comms">Comms</option>
+                <option value="music">Music (DMCA-Safe)</option>
+                <option value="browser">Browser</option>
+              </select>
+              <button
+                type="button"
+                data-testid="add-app-route-btn"
+                onClick={handleAddAppRoute}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add App</span>
+              </button>
+              {typeof window !== 'undefined' && window.kexoDesktop?.listAudioApps && (
+                <button
+                  type="button"
+                  disabled={scanningApps}
+                  onClick={() => {
+                    void handleScanRunningApps();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanningApps ? 'animate-spin' : ''}`} />
+                  <span>{scanningApps ? 'Scanning…' : 'Scan Running Apps'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1785,11 +2659,177 @@ export function SettingsView({
             </div>
           </div>
         </section>
+
+        {/* 1-Click Built-In FFmpeg Engine Installer */}
+        <FfmpegInstallerCard
+          selectedPlatform={selectedPlatform}
+          onNotice={onNotice}
+        />
               </>
             )}
           </div>
         </div>
       </div>
     </main>
+  );
+}
+
+function FfmpegInstallerCard({
+  selectedPlatform,
+  onNotice,
+}: {
+  selectedPlatform: DesktopPlatform;
+  onNotice?: (message: string) => void;
+}) {
+  const [probe, setProbe] = useState<{
+    available: boolean;
+    ffmpegPath: string;
+    preferredEncoder: string;
+    encoders: string[];
+    supportsAv1Gpu?: boolean;
+    supportsHevc10Bit?: boolean;
+    supportsDdagrab?: boolean;
+  } | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [progress, setProgress] = useState<{
+    phase: string;
+    percent: number;
+    message: string;
+  } | null>(null);
+
+  const isNative = typeof window !== 'undefined' && Boolean(window.kexoDesktop?.isNativeDesktop);
+  const installSpec = resolveFfmpegInstallSpec(
+    selectedPlatform === 'macos' ? 'darwin' : selectedPlatform === 'linux' ? 'linux' : 'win32'
+  );
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.isNativeDesktop || !api.checkRtmpEngine) return;
+    void api.checkRtmpEngine().then((res) => {
+      if (res) setProbe(res);
+    });
+    const unsub = api.onFfmpegInstallProgress?.((payload) => {
+      setProgress(payload);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  const handleInstall = async () => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.isNativeDesktop || !api.installFfmpegEngine) {
+      onNotice?.(
+        `1-Click FFmpeg auto-install runs automatically inside Kexo Desktop (${installSpec.sourceLabel}).`
+      );
+      return;
+    }
+    setInstalling(true);
+    setProgress({ phase: 'downloading', percent: 4, message: 'Starting verified FFmpeg download...' });
+    try {
+      const res = await api.installFfmpegEngine();
+      if (res?.ok && res.probe) {
+        setProbe(res.probe);
+        onNotice?.(`FFmpeg Engine installed (${res.probe.preferredEncoder}) and ready for GPU recording!`);
+      } else {
+        onNotice?.(res?.error || 'FFmpeg installation failed.');
+      }
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  return (
+    <section
+      data-testid="ffmpeg-installer-panel"
+      className="rounded-2xl kexo-panel p-6 space-y-4 border border-sky-500/20"
+    >
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+              1-Click Built-In FFmpeg GPU Engine
+            </h2>
+            <span
+              className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                probe?.available
+                  ? 'bg-[#10B981]/15 text-[#34D399]'
+                  : 'bg-sky-500/15 text-sky-300'
+              }`}
+            >
+              {probe?.available
+                ? `READY · ${probe.preferredEncoder.toUpperCase()}`
+                : isNative
+                  ? 'NOT INSTALLED'
+                  : 'DESKTOP ENGINE'}
+            </span>
+          </div>
+          <p className="text-xs text-[#A1A1AA]">
+            Powers 60–120 FPS NVENC/AMF/QSV/AV1 Direct GPU Capture, Native RTMPS Multi-Streaming, 1-Click Discord &lt;10 MB Compression, and Batch Auto-Clipper — installed locally inside Kexo with zero manual PATH setup.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          data-testid="ffmpeg-install-btn"
+          disabled={installing}
+          onClick={() => void handleInstall()}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>
+            {installing
+              ? `Installing (${progress?.percent ?? 10}%)...`
+              : probe?.available
+                ? 'Re-verify / Repair FFmpeg'
+                : '1-Click Install FFmpeg Engine'}
+          </span>
+        </button>
+      </div>
+
+      {progress && (
+        <div className="rounded-xl bg-[#0D0D10] border border-white/[0.08] p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-mono">
+            <span className="text-[#E4E4E7]">{progress.message}</span>
+            <span className="text-[#38BDF8]">{progress.percent}%</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div
+              className="h-full bg-[#38BDF8] transition-all duration-200"
+              style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+          <div className="text-[10px] text-[#71717A] uppercase tracking-wider">Verified Source</div>
+          <div className="mt-1 font-medium text-[#E4E4E7] truncate">{installSpec.sourceLabel}</div>
+          <div className="mt-0.5 font-mono text-[10px] text-[#A1A1AA]">
+            ~{installSpec.estimatedSizeMb} MB · HTTPS allowlisted
+          </div>
+        </div>
+        <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+          <div className="text-[10px] text-[#71717A] uppercase tracking-wider">Hardware Encoders</div>
+          <div className="mt-1 font-mono text-[11px] text-[#34D399] truncate">
+            {probe?.encoders && probe.encoders.length > 0
+              ? probe.encoders.slice(0, 4).join(' · ')
+              : 'NVENC · AMF · QSV · AV1 · HEVC'}
+          </div>
+          <div className="mt-0.5 text-[10px] text-[#A1A1AA]">
+            {probe?.supportsDdagrab ? 'DXGI ddagrab 120 FPS supported' : 'Direct GPU pipeline ready'}
+          </div>
+        </div>
+        <div className="p-3 rounded-xl bg-[#0D0D10] border border-white/[0.07]">
+          <div className="text-[10px] text-[#71717A] uppercase tracking-wider">Install Location</div>
+          <div className="mt-1 font-mono text-[11px] text-[#E4E4E7] truncate">
+            {probe?.ffmpegPath || 'Kexo userData/bin/' + installSpec.binaryName}
+          </div>
+          <div className="mt-0.5 text-[10px] text-[#A1A1AA]">Auto-detected on every launch</div>
+        </div>
+      </div>
+    </section>
   );
 }

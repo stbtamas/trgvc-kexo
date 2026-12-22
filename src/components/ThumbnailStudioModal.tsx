@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Image as ImageIcon, Sparkles, X } from 'lucide-react';
+import { Download, Image as ImageIcon, Save, Sparkles, X } from 'lucide-react';
 import { RecordingItem } from '../types/studio';
+import {
+  buildThumbnailFilename,
+  resolveThumbnailDimensions,
+  THUMBNAIL_STYLE_PRESETS,
+  ThumbnailAspect,
+  ThumbnailStyleId,
+} from '../utils/nextGenSuite';
 import {
   DEFAULT_THUMBNAIL_STYLE,
   renderThumbnailToCanvas,
@@ -11,6 +18,7 @@ import {
 interface ThumbnailStudioModalProps {
   recording: RecordingItem | null;
   onClose: () => void;
+  onSaveThumbnail?: (item: RecordingItem) => void;
   onNotice?: (message: string) => void;
 }
 
@@ -19,9 +27,12 @@ const ACCENT_SWATCHES = ['#E11D48', '#F59E0B', '#10B981', '#3B82F6', '#A855F7', 
 export function ThumbnailStudioModal({
   recording,
   onClose,
+  onSaveThumbnail,
   onNotice,
 }: ThumbnailStudioModalProps) {
   const [config, setConfig] = useState<ThumbnailStyleConfig>(DEFAULT_THUMBNAIL_STYLE);
+  const [aspect, setAspect] = useState<ThumbnailAspect>('16:9');
+  const [activePresetId, setActivePresetId] = useState<ThumbnailStyleId>('esports-red');
   const [seekSec, setSeekSec] = useState(0);
   const [durationSec, setDurationSec] = useState(1);
   const [mediaReady, setMediaReady] = useState(false);
@@ -76,9 +87,11 @@ export function ThumbnailStudioModal({
   useEffect(() => {
     if (!recording) return;
     drawPreview();
-  }, [config, mediaReady, recording, seekSec]);
+  }, [aspect, config, mediaReady, recording, seekSec]);
 
   if (!recording) return null;
+
+  const dims = resolveThumbnailDimensions(aspect);
 
   const handleSeek = (nextSec: number) => {
     setSeekSec(nextSec);
@@ -91,20 +104,57 @@ export function ThumbnailStudioModal({
     }
   };
 
+  const applyPreset = (presetId: ThumbnailStyleId) => {
+    const preset = THUMBNAIL_STYLE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePresetId(presetId);
+    setConfig((prev) => ({
+      ...prev,
+      accent: preset.accent,
+      darkenBg: Math.round(preset.vignetteStrength * 75),
+      glowIntensity: presetId === 'clean-pro' ? 28 : 78,
+    }));
+  };
+
   const handleDownloadPng = () => {
     drawPreview();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dataUrl = canvas.toDataURL('image/png');
+    const filename = buildThumbnailFilename(config.headline || recording.title, aspect);
     const a = document.createElement('a');
-    const slug = recording.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'kexo-thumbnail';
     a.href = dataUrl;
-    a.download = `${slug}-thumbnail-1280x720.png`;
+    a.download = filename;
     a.click();
-    onNotice?.('Downloaded 1280x720 YouTube thumbnail PNG.');
+    onNotice?.(`Downloaded ${dims.width}×${dims.height} thumbnail PNG (${filename}).`);
+  };
+
+  const handleSaveToGallery = () => {
+    drawPreview();
+    const canvas = canvasRef.current;
+    if (!canvas || !onSaveThumbnail) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    const filename = buildThumbnailFilename(config.headline || recording.title, aspect);
+    const approxBytes = Math.round((dataUrl.length * 3) / 4);
+    onSaveThumbnail({
+      id: `thumb-${Date.now().toString(36)}`,
+      title: `${config.headline || recording.title} (${aspect} Cover)`,
+      filename,
+      gameName: recording.gameName,
+      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      durationSec: 0,
+      sizeBytes: approxBytes,
+      resolution: `${dims.width}x${dims.height}`,
+      fps: 0,
+      codecLabel: 'PNG Thumbnail',
+      mimeType: 'image/png',
+      kind: 'screenshot',
+      url: dataUrl,
+      chapters: [],
+      clipAspect: aspect,
+      starred: true,
+    });
+    onNotice?.(`Saved ${aspect} thumbnail to Recordings & Clips gallery.`);
   };
 
   return (
@@ -129,7 +179,7 @@ export function ThumbnailStudioModal({
                 id="thumbnail-studio-title"
                 className="font-display text-sm font-semibold text-[#FAFAFA]"
               >
-                YouTube Thumbnail Studio (1280x720)
+                YouTube &amp; TikTok Thumbnail Studio ({dims.width}×{dims.height})
               </h2>
               <p className="text-[11px] text-[#A1A1AA] truncate max-w-md">{recording.title}</p>
             </div>
@@ -177,13 +227,17 @@ export function ThumbnailStudioModal({
         )}
 
         <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 p-5">
-          {/* Left: Live 1280x720 Preview + Frame Scrubber */}
+          {/* Left: Live Preview + Frame Scrubber */}
           <div className="space-y-3">
-            <div className="aspect-video w-full rounded-xl overflow-hidden border border-white/[0.12] bg-black shadow-2xl">
+            <div
+              className={`mx-auto rounded-xl overflow-hidden border border-white/[0.12] bg-black shadow-2xl ${
+                aspect === '9:16' ? 'aspect-[9/16] max-h-[540px]' : 'aspect-video w-full'
+              }`}
+            >
               <canvas
                 ref={canvasRef}
-                width={1280}
-                height={720}
+                width={dims.width}
+                height={dims.height}
                 data-testid="thumbnail-preview-canvas"
                 className="w-full h-full block"
               />
@@ -213,6 +267,48 @@ export function ThumbnailStudioModal({
 
           {/* Right: Typography & Look Controls */}
           <div className="space-y-3.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['16:9', '9:16'] as ThumbnailAspect[]).map((ratio) => (
+                <button
+                  key={ratio}
+                  type="button"
+                  data-testid={`thumb-aspect-${ratio}`}
+                  onClick={() => setAspect(ratio)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    aspect === ratio
+                      ? 'bg-[#E11D48] text-white border-[#FB7185]'
+                      : 'bg-[#16161B] text-[#A1A1AA] border-white/[0.08] hover:text-[#FAFAFA]'
+                  }`}
+                >
+                  {ratio === '16:9' ? '16:9 YouTube (1280×720)' : '9:16 TikTok Cover'}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-[#A1A1AA]">Pro Style Preset</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {THUMBNAIL_STYLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset.id)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors flex items-center gap-1.5 ${
+                      activePresetId === preset.id
+                        ? 'bg-white/[0.12] text-[#FAFAFA] border-white/30 font-semibold'
+                        : 'bg-[#16161B] text-[#A1A1AA] border-white/[0.08] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: preset.accent }}
+                    />
+                    <span className="truncate">{preset.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-[#A1A1AA]">Headline</label>
               <input
@@ -327,15 +423,28 @@ export function ThumbnailStudioModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleDownloadPng}
-              data-testid="download-thumbnail-png-btn"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export 1280x720 PNG</span>
-            </button>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                data-testid="download-thumbnail-png-btn"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export {dims.width}×{dims.height} PNG</span>
+              </button>
+              {onSaveThumbnail && (
+                <button
+                  type="button"
+                  onClick={handleSaveToGallery}
+                  data-testid="save-thumbnail-gallery-btn"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#16161B] hover:bg-[#222229] border border-white/[0.12] text-xs font-semibold text-[#FAFAFA] transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5 text-[#34D399]" />
+                  <span>Save to Recordings Gallery</span>
+                </button>
+              )}
+            </div>
             <p className="text-[11px] text-[#71717A] flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-[#FB7185] shrink-0" />
               <span>Instant zero-upload export directly from your clip frame.</span>

@@ -3,6 +3,7 @@ interface ToggleSwitchProps {
   onChange: (checked: boolean) => void;
   label?: string;
   ariaLabel?: string;
+  testId?: string;
 }
 
 export function ToggleSwitch({
@@ -10,6 +11,7 @@ export function ToggleSwitch({
   onChange,
   label,
   ariaLabel,
+  testId,
 }: ToggleSwitchProps) {
   return (
     <button
@@ -17,6 +19,7 @@ export function ToggleSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel || label}
+      data-testid={testId}
       onClick={() => onChange(!checked)}
       className="inline-flex items-center gap-2.5 group focus-visible:outline-none cursor-pointer shrink-0"
     >

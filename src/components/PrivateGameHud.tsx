@@ -1,8 +1,12 @@
-import { AlertTriangle, Eye, EyeOff, HardDrive } from 'lucide-react';
+import { AlertTriangle, Cpu, Eye, EyeOff, HardDrive } from 'lucide-react';
 import { PrivateHudConfig } from '../types/studio';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { DiskSpaceHealth } from '../utils/marathonSafety';
+import {
+  formatHardwareTelemetryLine,
+  HardwareTelemetrySnapshot,
+} from '../utils/nextGenSuite';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface PrivateGameHudProps {
@@ -24,6 +28,17 @@ interface PrivateGameHudProps {
   audioDuckingEnabled?: boolean;
   hotkeyStart?: string;
   hotkeyPause?: string;
+  inGameChatLines?: Array<{
+    id: string;
+    tag: string;
+    tagColor: string;
+    author: string;
+    text: string;
+  }>;
+  healthWarning?: string | null;
+  hardwareTelemetry?: HardwareTelemetrySnapshot | null;
+  showHardwareTelemetry?: boolean;
+  showFrameTimeGraph?: boolean;
 }
 
 const CORNER_CLASSES: Record<PrivateHudConfig['corner'], string> = {
@@ -56,6 +71,11 @@ export function PrivateGameHud({
   audioDuckingEnabled = false,
   hotkeyStart = 'F9',
   hotkeyPause = 'F10',
+  inGameChatLines = [],
+  healthWarning = null,
+  hardwareTelemetry = null,
+  showHardwareTelemetry = false,
+  showFrameTimeGraph = true,
 }: PrivateGameHudProps) {
   const isInGameOrActive = Boolean(isRecording || isLive || (gameName && gameName.trim().length > 0));
   if (!config.enabled || !isInGameOrActive) return null;
@@ -250,6 +270,77 @@ export function PrivateGameHud({
                   Peak {formatViewerCount(viewerSnapshot.peakViewers)}
                 </span>
               )}
+            </div>
+          )}
+
+          {/* Live Hardware Telemetry & Frame-Time Graph */}
+          {showHardwareTelemetry && hardwareTelemetry && (
+            <div
+              data-testid="hud-hardware-telemetry"
+              className="pt-1 border-t border-white/[0.06] space-y-1 text-[10px] font-mono text-[#7DD3FC]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 truncate">
+                  <Cpu className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{formatHardwareTelemetryLine(hardwareTelemetry)}</span>
+                </span>
+                <span className="text-[#A1A1AA] shrink-0">P99 {hardwareTelemetry.p99FrameMs}ms</span>
+              </div>
+              {showFrameTimeGraph && hardwareTelemetry.frameTimesMs.length > 1 && (
+                <svg
+                  viewBox="0 0 180 20"
+                  className="w-full h-4 overflow-visible"
+                  aria-label="Live frame-time graph"
+                >
+                  <polyline
+                    fill="none"
+                    stroke="#34D399"
+                    strokeWidth="1.6"
+                    points={hardwareTelemetry.frameTimesMs
+                      .map((ms, idx, arr) => {
+                        const px = (idx / Math.max(1, arr.length - 1)) * 180;
+                        const py = 19 - Math.min(1, Math.max(0, ms / 45)) * 17;
+                        return `${px.toFixed(1)},${py.toFixed(1)}`;
+                      })
+                      .join(' ')}
+                  />
+                </svg>
+              )}
+            </div>
+          )}
+
+          {/* Encoding Health Bottleneck Guard Warning */}
+          {healthWarning && (
+            <div
+              data-testid="hud-health-warning"
+              className="px-2 py-1 rounded-md border bg-amber-500/15 border-amber-500/40 text-amber-200 flex items-center gap-1.5 text-[10px] font-medium"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{healthWarning}</span>
+            </div>
+          )}
+
+          {/* Transparent Click-Through In-Game Chat HUD Feed */}
+          {config.showInGameChat !== false && inGameChatLines.length > 0 && (
+            <div
+              data-testid="hud-ingame-chat"
+              className="pt-1.5 border-t border-white/[0.06] space-y-1 max-w-[260px]"
+            >
+              {inGameChatLines.slice(-4).map((line) => (
+                <div
+                  key={line.id}
+                  className="text-[11px] leading-snug text-[#F4F4F5] truncate"
+                >
+                  <span
+                    className="font-mono text-[9px] font-bold mr-1"
+                    style={{ color: line.tagColor }}
+                  >
+                    [{line.tag}]
+                  </span>
+                  <span className="font-semibold text-[#FAFAFA] mr-1">{line.author}:</span>
+                  <span className="text-[#E4E4E7]">{line.text}</span>
+                </div>
+              ))}
             </div>
           )}
 

@@ -95,6 +95,7 @@ import { StreamDestinationConfig } from '../utils/livestreamEngine';
 import { StudioStageMenuId, toggleMenuSelection } from '../utils/menuConfig';
 import { snapTransform } from '../utils/studioLogic';
 import { sceneHasMotionLayer, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
+import type { UnifiedChatMessage } from '../utils/ultimateSuite';
 import { AddSourceModal } from './AddSourceModal';
 import { AudioMixerPanel } from './AudioMixerPanel';
 import { LiveChatDock } from './LiveChatDock';
@@ -106,6 +107,17 @@ import { SourceInspector } from './SourceInspector';
 import { StudioStatsBar } from './StudioStatsBar';
 import { VerticalLiveControlDeck } from './VerticalLiveControlDeck';
 import { WidgetsCaptionsDock } from './WidgetsCaptionsDock';
+import { MacrosAndOverlaysDock } from './MacrosAndOverlaysDock';
+import {
+  DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+  DEFAULT_INPUT_OVERLAY_CONFIG,
+  HardwareTelemetryConfig,
+  HardwareTelemetrySnapshot,
+  InputOverlayConfig,
+  LiveInputSnapshot,
+  MatchEventKind,
+  MultiActionMacro,
+} from '../utils/nextGenSuite';
 
 interface StudioViewProps {
   state: StudioState;
@@ -229,6 +241,28 @@ interface StudioViewProps {
   onToggleSecondaryCamera?: () => void;
   guestConnected?: boolean;
   onOpenGuestRoom?: () => void;
+  inGameChatLines?: Array<{
+    id: string;
+    tag: string;
+    tagColor: string;
+    author: string;
+    text: string;
+  }>;
+  healthWarning?: string | null;
+  onToggleInGameChatHud?: () => void;
+  onUnifiedChatChange?: (messages: UnifiedChatMessage[]) => void;
+  multiMacros: MultiActionMacro[];
+  taggedEventsCount: number;
+  liveInputRef: React.MutableRefObject<LiveInputSnapshot>;
+  hardwareTelemetryRef: React.MutableRefObject<HardwareTelemetrySnapshot>;
+  hardwareTelemetrySnap: HardwareTelemetrySnapshot;
+  gamepadLabel: string;
+  onRunMultiMacro: (macro: MultiActionMacro) => void;
+  onAddMultiMacro: (macro: MultiActionMacro) => void;
+  onDeleteMultiMacro: (id: string) => void;
+  onDropMatchEvent: (kind: MatchEventKind) => void;
+  onUpdateInputOverlay: (patch: Partial<InputOverlayConfig>) => void;
+  onUpdateHardwareTelemetry: (patch: Partial<HardwareTelemetryConfig>) => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -359,6 +393,22 @@ export function StudioView({
   onToggleSecondaryCamera,
   guestConnected = false,
   onOpenGuestRoom,
+  inGameChatLines = [],
+  healthWarning = null,
+  onToggleInGameChatHud,
+  onUnifiedChatChange,
+  multiMacros,
+  taggedEventsCount,
+  liveInputRef,
+  hardwareTelemetryRef,
+  hardwareTelemetrySnap,
+  gamepadLabel,
+  onRunMultiMacro,
+  onAddMultiMacro,
+  onDeleteMultiMacro,
+  onDropMatchEvent,
+  onUpdateInputOverlay,
+  onUpdateHardwareTelemetry,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
@@ -369,7 +419,7 @@ export function StudioView({
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
   const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
   const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'fx' | 'chat'>('controls');
-  const [fxSubTab, setFxSubTab] = useState<'sfx' | 'widgets'>('sfx');
+  const [fxSubTab, setFxSubTab] = useState<'sfx' | 'widgets' | 'macros'>('sfx');
   const stageMenuBarRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -631,6 +681,11 @@ export function StudioView({
               widgets: cur.widgets,
               captionsConfig: cur.captions,
               liveCaptionText: liveCaptionTextRef.current,
+              hdrToneMapping: cur.settings.hdrToneMapping,
+              inputOverlayConfig: cur.settings.inputOverlay,
+              liveInputSnapshot: liveInputRef.current,
+              hardwareTelemetryConfig: cur.settings.hardwareTelemetry,
+              hardwareTelemetrySnapshot: hardwareTelemetryRef.current,
             });
           }
         }
@@ -655,6 +710,11 @@ export function StudioView({
             widgets: cur.widgets,
             captionsConfig: cur.captions,
             liveCaptionText: liveCaptionTextRef.current,
+            hdrToneMapping: cur.settings.hdrToneMapping,
+            inputOverlayConfig: cur.settings.inputOverlay,
+            liveInputSnapshot: liveInputRef.current,
+            hardwareTelemetryConfig: cur.settings.hardwareTelemetry,
+            hardwareTelemetrySnapshot: hardwareTelemetryRef.current,
           });
         }
       }
@@ -1745,6 +1805,14 @@ export function StudioView({
                 audioDuckingEnabled={state.settings.audioDuckingEnabled}
                 hotkeyStart={state.settings.hotkeys.startRecord}
                 hotkeyPause={state.settings.hotkeys.pauseResume}
+                inGameChatLines={inGameChatLines}
+                healthWarning={healthWarning}
+                hardwareTelemetry={hardwareTelemetrySnap}
+                showHardwareTelemetry={Boolean(
+                  state.settings.hardwareTelemetry?.enabled &&
+                    state.settings.hardwareTelemetry.showInPrivateHud
+                )}
+                showFrameTimeGraph={Boolean(state.settings.hardwareTelemetry?.showFrameTimeGraph)}
               />
             </div>
           </div>
@@ -1791,6 +1859,14 @@ export function StudioView({
             audioDuckingEnabled={state.settings.audioDuckingEnabled}
             hotkeyStart={state.settings.hotkeys.startRecord}
             hotkeyPause={state.settings.hotkeys.pauseResume}
+            inGameChatLines={inGameChatLines}
+            healthWarning={healthWarning}
+            hardwareTelemetry={hardwareTelemetrySnap}
+            showHardwareTelemetry={Boolean(
+              state.settings.hardwareTelemetry?.enabled &&
+                state.settings.hardwareTelemetry.showInPrivateHud
+            )}
+            showFrameTimeGraph={Boolean(state.settings.hardwareTelemetry?.showFrameTimeGraph)}
           />
           {preRollRemainingSec > 0 && (
             <div
@@ -1896,6 +1972,9 @@ export function StudioView({
               pinnedChat={pinnedChat}
               onPinChat={onPinChat}
               onStatusNotice={onStatusNotice}
+              showInGameChat={state.settings.privateHud.showInGameChat !== false}
+              onToggleInGameChat={onToggleInGameChatHud}
+              onUnifiedMessagesChange={onUnifiedChatChange}
               compactHeader
             />
           </div>
@@ -2150,12 +2229,12 @@ export function StudioView({
         ) : widescreenRightTab === 'fx' ? (
           <div className="flex-1 min-h-0 flex flex-col">
             <div className="px-3 pt-2 pb-1.5 border-b border-white/[0.06] shrink-0">
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]">
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]">
                 <button
                   type="button"
                   data-testid="fx-subtab-sfx"
                   onClick={() => setFxSubTab('sfx')}
-                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
                     fxSubTab === 'sfx'
                       ? 'bg-white/[0.12] text-[#FAFAFA]'
                       : 'text-[#71717A] hover:text-[#D4D4D8]'
@@ -2167,13 +2246,25 @@ export function StudioView({
                   type="button"
                   data-testid="fx-subtab-widgets"
                   onClick={() => setFxSubTab('widgets')}
-                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
                     fxSubTab === 'widgets'
                       ? 'bg-white/[0.12] text-[#FAFAFA]'
                       : 'text-[#71717A] hover:text-[#D4D4D8]'
                   }`}
                 >
                   Widgets &amp; CC
+                </button>
+                <button
+                  type="button"
+                  data-testid="fx-subtab-macros"
+                  onClick={() => setFxSubTab('macros')}
+                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
+                    fxSubTab === 'macros'
+                      ? 'bg-white/[0.12] text-[#FAFAFA]'
+                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                  }`}
+                >
+                  Macros &amp; HUD
                 </button>
               </div>
             </div>
@@ -2187,7 +2278,7 @@ export function StudioView({
                   onDeleteCustomPad={onDeleteCustomSoundPad}
                   onTriggerAlert={onTriggerStreamAlert}
                 />
-              ) : (
+              ) : fxSubTab === 'widgets' ? (
                 <WidgetsCaptionsDock
                   captions={state.captions}
                   liveCaptionText={liveCaptionText}
@@ -2199,6 +2290,25 @@ export function StudioView({
                   onSendManualCaption={onSendManualCaption}
                   onClearCaption={onClearCaption}
                   onUpdateWidgets={onUpdateWidgets}
+                />
+              ) : (
+                <MacrosAndOverlaysDock
+                  scenes={state.scenes}
+                  multiMacros={multiMacros}
+                  isRecording={isRecording}
+                  taggedEventsCount={taggedEventsCount}
+                  inputOverlay={state.settings.inputOverlay || DEFAULT_INPUT_OVERLAY_CONFIG}
+                  hardwareTelemetry={
+                    state.settings.hardwareTelemetry || DEFAULT_HARDWARE_TELEMETRY_CONFIG
+                  }
+                  hardwareTelemetrySnap={hardwareTelemetrySnap}
+                  gamepadLabel={gamepadLabel}
+                  onRunMultiMacro={onRunMultiMacro}
+                  onAddMultiMacro={onAddMultiMacro}
+                  onDeleteMultiMacro={onDeleteMultiMacro}
+                  onDropMatchEvent={onDropMatchEvent}
+                  onUpdateInputOverlay={onUpdateInputOverlay}
+                  onUpdateHardwareTelemetry={onUpdateHardwareTelemetry}
                 />
               )}
             </div>
@@ -2215,6 +2325,9 @@ export function StudioView({
             pinnedChat={pinnedChat}
             onPinChat={onPinChat}
             onStatusNotice={onStatusNotice}
+            showInGameChat={state.settings.privateHud.showInGameChat !== false}
+            onToggleInGameChat={onToggleInGameChatHud}
+            onUnifiedMessagesChange={onUnifiedChatChange}
           />
         )}
       </aside>

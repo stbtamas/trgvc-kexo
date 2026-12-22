@@ -17,17 +17,27 @@ import {
   Scissors,
   Search,
   Share2,
+  Sparkles,
+  Star,
   Subtitles,
   Trash2,
   X,
 } from 'lucide-react';
 import { RecordingItem, StreamTickerItem } from '../types/studio';
 import { SQUAD_CLIP_MAX_POSTER_CHARS } from '../utils/broadcastFx';
+import {
+  AutoClipJob,
+  buildAutoClipQueue,
+  DiskQuotaConfig,
+  planDiskAutoCleanup,
+} from '../utils/nextGenSuite';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 import {
   buildFullYouTubeDescription,
   buildYouTubeChaptersBlock,
 } from '../utils/studioV26Features';
+import { buildNativeRecordingPlaybackUrl } from '../utils/recordingPipeline';
+import { computeDiscordCompressionPlan } from '../utils/ultimateSuite';
 import { ClipTrimmerModal } from './ClipTrimmerModal';
 import { MontageStitcherModal } from './MontageStitcherModal';
 import { ThumbnailStudioModal } from './ThumbnailStudioModal';
@@ -40,8 +50,11 @@ interface RecordingsViewProps {
     streamTags?: string;
     tickerItems?: StreamTickerItem[];
   };
+  diskQuota?: DiskQuotaConfig;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
+  onToggleStar?: (id: string) => void;
+  onRunDiskCleanup?: () => void;
   onAddExportedClip: (clip: RecordingItem) => void;
   onShareToSquad?: (item: RecordingItem, posterDataUrl: string) => Promise<void> | void;
   sharingClipId?: string | null;
@@ -116,8 +129,11 @@ async function captureClipPosterDataUrl(item: RecordingItem): Promise<string> {
 export function RecordingsView({
   recordings,
   streamMeta,
+  diskQuota,
   onRename,
   onDelete,
+  onToggleStar,
+  onRunDiskCleanup,
   onAddExportedClip,
   onShareToSquad,
   sharingClipId,
@@ -130,10 +146,23 @@ export function RecordingsView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [trimmingItem, setTrimmingItem] = useState<RecordingItem | null>(null);
+  const [trimDefaultDiscord, setTrimDefaultDiscord] = useState(false);
+  const [trimInitialRange, setTrimInitialRange] = useState<{
+    startSec: number;
+    endSec: number;
+    label?: string;
+  } | null>(null);
+  const [compressingDiscordId, setCompressingDiscordId] = useState<string | null>(null);
+  const [autoClippingId, setAutoClippingId] = useState<string | null>(null);
   const [thumbnailItem, setThumbnailItem] = useState<RecordingItem | null>(null);
   const [ytPackItem, setYtPackItem] = useState<RecordingItem | null>(null);
   const [copiedYtBlock, setCopiedYtBlock] = useState<'chapters' | 'full' | null>(null);
   const [montageOpen, setMontageOpen] = useState(false);
+
+  const diskCleanupPlan = useMemo(
+    () => (diskQuota ? planDiskAutoCleanup(recordings, diskQuota) : null),
+    [diskQuota, recordings]
+  );
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();
@@ -180,6 +209,132 @@ export function RecordingsView({
       onRename(id, draftTitle.trim());
     }
     setEditingId(null);
+  };
+
+  const handleCompressForDiscord = async (item: RecordingItem) => {
+    const desk = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (item.nativeFilePath && desk?.compressForDiscord) {
+      setCompressingDiscordId(item.id);
+      try {
+        const [rw, rh] = (item.resolution || '1920x1080').split('x').map((n) => Number(n) || 0);
+        const plan = computeDiscordCompressionPlan(item.durationSec || 20, rw || 1920, rh || 1080);
+        const res = await desk.compressForDiscord({
+          inputPath: item.nativeFilePath,
+          videoBitrateKbps: plan.videoBitrateKbps,
+          audioBitrateKbps: plan.audioBitrateKbps,
+          targetWidth: plan.targetWidth,
+          targetHeight: plan.targetHeight,
+          targetFps: plan.targetFps,
+        });
+        if (res?.ok && res.filePath) {
+          const playbackUrl = buildNativeRecordingPlaybackUrl(
+            typeof window !== 'undefined' ? window.location.origin : '',
+            res.filePath
+          );
+          const newClip: RecordingItem = {
+            id: `discord-${Date.now().toString(36)}`,
+            title: `${item.title} (Discord <10 MB)`,
+            filename: res.filename || 'Discord_Clip.mp4',
+            gameName: item.gameName,
+            createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            durationSec: item.durationSec,
+            sizeBytes: res.sizeBytes || plan.estimatedOutputBytes,
+            resolution: `${plan.targetWidth}x${plan.targetHeight}`,
+            fps: plan.targetFps,
+            codecLabel: 'MP4 · Discord <10 MB',
+            mimeType: 'video/mp4',
+            kind: 'replay',
+            url: playbackUrl,
+            nativeFilePath: res.filePath,
+            storageMode: 'direct-disk',
+            savedPathHint: res.filePath,
+            chapters: [],
+            isClip: true,
+            clipAspect: item.clipAspect || '16:9',
+          };
+          onAddExportedClip(newClip);
+          onNotice?.(
+            `Compressed for Discord (${formatBytes(newClip.sizeBytes)}) and saved straight to your SSD!`
+          );
+        } else {
+          setTrimDefaultDiscord(true);
+          setTrimmingItem(item);
+          onNotice?.(res?.error || 'Opened Clip Trimmer in Discord <10 MB mode.');
+        }
+      } finally {
+        setCompressingDiscordId(null);
+      }
+      return;
+    }
+
+    // Browser / Web Studio path: launch Clip Trimmer pre-armed for Discord <10 MB!
+    setTrimDefaultDiscord(true);
+    setTrimInitialRange(null);
+    setTrimmingItem(item);
+  };
+
+  const handleAutoClipBatch = async (item: RecordingItem, jobs: AutoClipJob[]) => {
+    if (jobs.length === 0) return;
+    const desk = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (item.nativeFilePath && desk?.trimAutoClip) {
+      setAutoClippingId(item.id);
+      let exportedCount = 0;
+      try {
+        for (const job of jobs) {
+          const res = await desk.trimAutoClip({
+            inputPath: item.nativeFilePath,
+            startSec: job.startSec,
+            endSec: job.endSec,
+            label: job.title,
+          });
+          if (res?.ok && res.filePath) {
+            exportedCount += 1;
+            const playbackUrl = buildNativeRecordingPlaybackUrl(
+              typeof window !== 'undefined' ? window.location.origin : '',
+              res.filePath
+            );
+            onAddExportedClip({
+              id: `autoclip-${Date.now().toString(36)}-${exportedCount}`,
+              title: `${job.title} (${item.gameName || 'Match'})`,
+              filename: res.filename || `${job.eventKind}_clip.mp4`,
+              gameName: item.gameName,
+              createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              durationSec: res.durationSec || job.durationSec,
+              sizeBytes: res.sizeBytes || 0,
+              resolution: item.resolution,
+              fps: item.fps,
+              codecLabel: 'MP4 · Auto-Clip',
+              mimeType: 'video/mp4',
+              kind: 'replay',
+              url: playbackUrl,
+              nativeFilePath: res.filePath,
+              storageMode: 'direct-disk',
+              savedPathHint: res.filePath,
+              chapters: [],
+              isClip: true,
+              clipAspect: '16:9',
+              starred: true,
+            });
+          }
+        }
+        if (exportedCount > 0) {
+          onNotice?.(`Auto-Clipper exported ${exportedCount} match highlight clip(s) straight to SSD.`);
+        } else {
+          setTrimDefaultDiscord(false);
+          setTrimInitialRange({ startSec: jobs[0].startSec, endSec: jobs[0].endSec, label: jobs[0].title });
+          setTrimmingItem(item);
+          onNotice?.('Opened Clip Trimmer at your first match highlight (install FFmpeg in Settings for 1-click batch SSD export).');
+        }
+      } finally {
+        setAutoClippingId(null);
+      }
+      return;
+    }
+
+    // Web Studio: launch Clip Trimmer pre-targeted to the first highlight event
+    setTrimDefaultDiscord(false);
+    setTrimInitialRange({ startSec: jobs[0].startSec, endSec: jobs[0].endSec, label: jobs[0].title });
+    setTrimmingItem(item);
   };
 
   return (
@@ -249,6 +404,46 @@ export function RecordingsView({
             </div>
           </div>
         </div>
+
+        {/* Smart SSD Quota & Auto-Cleanup Summary Strip */}
+        {diskQuota?.enabled && diskCleanupPlan && (
+          <div
+            data-testid="recordings-ssd-quota-bar"
+            className="rounded-xl bg-[#111116] border border-white/[0.08] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <HardDrive className="w-4 h-4 text-[#34D399] shrink-0" />
+              <div className="text-xs text-[#D4D4D8] truncate">
+                <span className="font-semibold text-[#FAFAFA]">Smart SSD Quota:</span>{' '}
+                <span className="font-mono">
+                  {formatBytes(diskCleanupPlan.totalBytes)} / {diskQuota.maxBudgetGb} GB
+                </span>
+                <span className="text-[#71717A] ml-2">
+                  · {diskCleanupPlan.protectedCount} protected (starred/clips)
+                </span>
+              </div>
+            </div>
+            {onRunDiskCleanup && (
+              <button
+                type="button"
+                data-testid="run-ssd-cleanup-btn"
+                onClick={onRunDiskCleanup}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  diskCleanupPlan.toDeleteIds.length > 0
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200'
+                    : 'bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-[#A1A1AA]'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {diskCleanupPlan.toDeleteIds.length > 0
+                    ? `Auto-Cleanup (${diskCleanupPlan.toDeleteIds.length} old)`
+                    : 'Quota Healthy'}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Search & Game Filter Bar */}
         {recordings.length > 0 && (
@@ -370,17 +565,46 @@ export function RecordingsView({
                       </form>
                     ) : (
                       <div className="flex items-center justify-between gap-2">
-                        <h2 className="font-display text-sm font-semibold text-[#FAFAFA] truncate">
-                          {item.title}
-                        </h2>
-                        <button
-                          type="button"
-                          onClick={() => startRename(item)}
-                          aria-label={`Rename ${item.title}`}
-                          className="p-1 rounded-lg text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06]"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h2 className="font-display text-sm font-semibold text-[#FAFAFA] truncate">
+                            {item.title}
+                          </h2>
+                          {item.starred && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[9px] font-mono font-semibold text-amber-300 shrink-0">
+                              PROTECTED
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onToggleStar && (
+                            <button
+                              type="button"
+                              data-testid="star-recording-btn"
+                              onClick={() => onToggleStar(item.id)}
+                              title={
+                                item.starred
+                                  ? 'Protected from Smart SSD Auto-Cleanup (click to unstar)'
+                                  : 'Star & protect from Smart SSD Auto-Cleanup'
+                              }
+                              aria-label={item.starred ? `Unstar ${item.title}` : `Star ${item.title}`}
+                              className={`p-1 rounded-lg transition-colors ${
+                                item.starred
+                                  ? 'text-amber-400 hover:bg-amber-500/10'
+                                  : 'text-[#71717A] hover:text-amber-300 hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              <Star className={`w-3.5 h-3.5 ${item.starred ? 'fill-amber-400' : ''}`} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => startRename(item)}
+                            aria-label={`Rename ${item.title}`}
+                            className="p-1 rounded-lg text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06]"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -428,14 +652,65 @@ export function RecordingsView({
                     )}
 
                     {item.chapters.length > 0 && (
-                      <div className="pt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[#D4D4D8]">
-                        <Bookmark className="w-3 h-3 shrink-0 text-[#FB7185]" />
-                        {item.chapters.map((ch, idx) => (
-                          <span key={idx} className="font-mono">
-                            {formatTimecode(ch.timeSec)} {ch.label}
-                            {idx < item.chapters.length - 1 ? ' · ' : ''}
-                          </span>
-                        ))}
+                      <div className="pt-1.5 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#D4D4D8]">
+                          <Bookmark className="w-3 h-3 shrink-0 text-[#FB7185]" />
+                          {item.chapters.map((ch, idx) => (
+                            <span key={idx} className="font-mono">
+                              {formatTimecode(ch.timeSec)} {ch.label}
+                              {idx < item.chapters.length - 1 ? ' · ' : ''}
+                            </span>
+                          ))}
+                        </div>
+                        {(() => {
+                          const jobs =
+                            item.kind !== 'screenshot'
+                              ? buildAutoClipQueue(item.chapters, item.durationSec)
+                              : [];
+                          if (jobs.length === 0) return null;
+                          return (
+                            <div
+                              data-testid="auto-clip-queue-box"
+                              className="rounded-xl bg-[#0D0D12] border border-amber-500/25 p-2.5 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>Auto-Clipper · {jobs.length} Match Highlight{jobs.length > 1 ? 's' : ''}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="auto-clip-queue-btn"
+                                  disabled={autoClippingId === item.id}
+                                  onClick={() => void handleAutoClipBatch(item, jobs)}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[10px] font-semibold text-amber-200 transition-colors disabled:opacity-50"
+                                >
+                                  {autoClippingId === item.id ? 'Clipping...' : 'Auto-Clip All'}
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {jobs.map((job) => (
+                                  <button
+                                    key={job.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setTrimDefaultDiscord(false);
+                                      setTrimInitialRange({
+                                        startSec: job.startSec,
+                                        endSec: job.endSec,
+                                        label: job.title,
+                                      });
+                                      setTrimmingItem(item);
+                                    }}
+                                    className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[10px] font-mono text-[#E4E4E7] transition-colors"
+                                  >
+                                    {job.title} ({formatTimecode(job.startSec)}–{formatTimecode(job.endSec)})
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
@@ -485,15 +760,34 @@ export function RecordingsView({
                       )}
 
                       {item.kind !== 'screenshot' && item.url && (
-                        <button
-                          type="button"
-                          data-testid="open-clip-trimmer-btn"
-                          onClick={() => setTrimmingItem(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Scissors className="w-3.5 h-3.5" />
-                          <span>Trim / 9:16 Short</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            data-testid="open-clip-trimmer-btn"
+                            onClick={() => {
+                              setTrimDefaultDiscord(false);
+                              setTrimmingItem(item);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>Trim / 9:16 Short</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="discord-compress-btn"
+                            disabled={compressingDiscordId === item.id}
+                            onClick={() => {
+                              void handleCompressForDiscord(item);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border border-[#5865F2]/35 text-[#C7D2FE] text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {compressingDiscordId === item.id ? 'Compressing...' : 'Discord <10 MB'}
+                            </span>
+                          </button>
+                        </>
                       )}
 
                       {onShareToSquad && (
@@ -565,6 +859,18 @@ export function RecordingsView({
                           <span>Mic Stem</span>
                         </button>
                       )}
+
+                      {item.gameTrackUrl && item.gameTrackFilename && (
+                        <button
+                          type="button"
+                          onClick={() => handleDownload(item.gameTrackUrl!, item.gameTrackFilename!)}
+                          title="Download isolated 320 kbps game audio stem"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-[#E4E4E7] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Film className="w-3.5 h-3.5 text-[#38BDF8]" />
+                          <span>Game Stem</span>
+                        </button>
+                      )}
                     </div>
 
                     <button
@@ -586,13 +892,20 @@ export function RecordingsView({
 
       <ClipTrimmerModal
         recording={trimmingItem}
-        onClose={() => setTrimmingItem(null)}
+        defaultDiscordMode={trimDefaultDiscord}
+        initialRange={trimInitialRange}
+        onClose={() => {
+          setTrimmingItem(null);
+          setTrimDefaultDiscord(false);
+          setTrimInitialRange(null);
+        }}
         onSaveExportedClip={onAddExportedClip}
         onNotice={onNotice}
       />
       <ThumbnailStudioModal
         recording={thumbnailItem}
         onClose={() => setThumbnailItem(null)}
+        onSaveThumbnail={onAddExportedClip}
         onNotice={onNotice}
       />
       <MontageStitcherModal

@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildDiscordCompressFilename,
+  buildDiscordFfmpegArgs,
+  buildInGameChatHudLines,
+  buildNativeGpuCapturePlan,
+  buildWordPopCaptionWindows,
+  computeDiscordCompressionPlan,
+  DEFAULT_APP_AUDIO_ROUTES,
+  DISCORD_HARD_LIMIT_BYTES,
+  evaluateSessionHealth,
+  findActiveWordPopWindow,
+  mergeUnifiedChatFeeds,
+  resolveVocalChainConfig,
+  selectBestGpuCaptureEncoder,
+  summarizePerAppIsolation,
+} from './ultimateSuite';
+
+test('selectBestGpuCaptureEncoder prefers AV1 10-bit GPU and falls back gracefully to HEVC/H264', () => {
+  const av1 = selectBestGpuCaptureEncoder(['h264_nvenc', 'hevc_nvenc', 'av1_nvenc'], 'av1-10bit');
+  assert.equal(av1.encoder, 'av1_nvenc');
+  assert.equal(av1.bitDepth, 10);
+
+  const hevcFallback = selectBestGpuCaptureEncoder(['h264_amf', 'hevc_amf'], 'av1-10bit');
+  assert.equal(hevcFallback.encoder, 'hevc_amf');
+  assert.equal(hevcFallback.bitDepth, 10);
+
+  const cpuFallback = selectBestGpuCaptureEncoder([], 'hevc-10bit');
+  assert.equal(cpuFallback.encoder, 'libx264');
+  assert.equal(cpuFallback.bitDepth, 8);
+});
+
+test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args on Windows', () => {
+  const plan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
+    preferredCodec: 'av1-10bit',
+    supportsDdagrab: true,
+    fps: 120,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 36000,
+    cqLevel: 18,
+    outputPath: 'C:\\Videos\\Warzone.mp4',
+    crashSafeFragmented: true,
+  });
+
+  assert.equal(plan.captureBackend, 'ddagrab');
+  assert.equal(plan.encoder, 'av1_nvenc');
+  assert.equal(plan.bitDepth, 10);
+  assert.equal(plan.pixelFormat, 'p010le');
+  assert.ok(plan.ffmpegArgs.includes('av1_nvenc'));
+  assert.ok(plan.ffmpegArgs.includes('frag_keyframe+empty_moov+default_base_moof'));
+  assert.ok(plan.ffmpegArgs.includes('bt2020'));
+});
+
+test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network congestion, and healthy states', () => {
+  const baseSettings = {
+    fps: 120,
+    videoBitrateKbps: 32000,
+    cqLevel: 16,
+    zeroCopyCapture: false,
+    resolution: '2560x1440' as const,
+  };
+
+  const healthy = evaluateSessionHealth(
+    {
+      targetFps: 120,
+      actualFps: 119,
+      droppedFrames: 1,
+      totalFrames: 3600,
+      pendingDiskQueueBytes: 1024 * 512,
+      diskWriteRateMBps: 42,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 25,
+    },
+    baseSettings
+  );
+  assert.equal(healthy.status, 'healthy');
+  assert.ok(healthy.score >= 95);
+  assert.equal(healthy.autoTunePatch, null);
+
+  const ssd = evaluateSessionHealth(
+    {
+      targetFps: 60,
+      actualFps: 60,
+      droppedFrames: 0,
+      totalFrames: 1800,
+      pendingDiskQueueBytes: 40 * 1024 * 1024,
+      diskWriteRateMBps: 8,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 0,
+    },
+    baseSettings
+  );
+  assert.equal(ssd.status, 'ssd-bottleneck');
+  assert.ok(ssd.autoTunePatch && (ssd.autoTunePatch.videoBitrateKbps ?? 99999) < baseSettings.videoBitrateKbps);
+
+  const gpu = evaluateSessionHealth(
+    {
+      targetFps: 120,
+      actualFps: 78,
+      droppedFrames: 120,
+      totalFrames: 1800,
+      pendingDiskQueueBytes: 0,
+      diskWriteRateMBps: 30,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 0,
+    },
+    baseSettings
+  );
+  assert.equal(gpu.status, 'gpu-overload');
+  assert.equal(gpu.autoTunePatch?.zeroCopyCapture, true);
+  assert.equal(gpu.autoTunePatch?.fps, 60);
+});
+
+test('resolveVocalChainConfig & summarizePerAppIsolation clamp DSP ranges and enforce DMCA defaults', () => {
+  const broadcast = resolveVocalChainConfig('broadcast');
+  assert.equal(broadcast.highPassHz, 90);
+  assert.ok(broadcast.deEsserGainDb < 0);
+  assert.equal(broadcast.aiVoiceIsolation, true);
+
+  const clamped = resolveVocalChainConfig({
+    preset: 'esports',
+    highPassHz: 500,
+    eqLowGainDb: 99,
+    deEsserGainDb: 5,
+  });
+  assert.equal(clamped.highPassHz, 200);
+  assert.equal(clamped.eqLowGainDb, 12);
+  assert.equal(clamped.deEsserGainDb, 0);
+
+  const summary = summarizePerAppIsolation(DEFAULT_APP_AUDIO_ROUTES);
+  assert.equal(summary.totalApps, 4);
+  assert.equal(summary.streamExcludedCount, 1); // Spotify excluded by default
+  assert.equal(summary.isolatedStemsCount, 2); // Game + Discord
+});
+
+test('computeDiscordCompressionPlan keeps clips strictly under 10 MB and scales bitrate cleanly', () => {
+  const shortClip = computeDiscordCompressionPlan(20, 1920, 1080);
+  assert.equal(shortClip.fitsUnder10Mb, true);
+  assert.ok(shortClip.estimatedOutputBytes < DISCORD_HARD_LIMIT_BYTES);
+  assert.ok(shortClip.videoBitrateKbps > 2500);
+
+  const longClip = computeDiscordCompressionPlan(120, 1920, 1080);
+  assert.equal(longClip.fitsUnder10Mb, true);
+  assert.ok(longClip.estimatedOutputBytes < DISCORD_HARD_LIMIT_BYTES);
+  assert.ok(longClip.targetWidth <= 854);
+  assert.equal(longClip.targetFps, 30);
+
+  const outName = buildDiscordCompressFilename('Warzone_Clutch.mp4');
+  assert.equal(outName, 'Warzone_Clutch_Discord10MB.mp4');
+
+  const args = buildDiscordFfmpegArgs({
+    inputPath: '/tmp/in.mp4',
+    outputPath: '/tmp/out.mp4',
+    plan: shortClip,
+  });
+  assert.ok(args.includes('libx264'));
+  assert.ok(args.includes('+faststart'));
+});
+
+test('buildWordPopCaptionWindows & mergeUnifiedChatFeeds sync words and deduplicate multi-platform chat', () => {
+  const windows = buildWordPopCaptionWindows('Insane clutch squad wipe let us go', 10, 17, 3);
+  assert.equal(windows.length, 3);
+  const active = findActiveWordPopWindow(windows, 11.2);
+  assert.ok(active);
+  assert.equal(active.window.words[active.activeWordIndex].text, 'clutch');
+
+  const merged = mergeUnifiedChatFeeds([
+    [
+      { id: '1', platform: 'twitch', author: 'Ace', color: '#A855F7', text: 'GG!', timestampMs: 200 },
+      { id: '2', platform: 'kick', author: 'Nova', color: '#53FC18', text: 'WHAT A SHOT', timestampMs: 100 },
+    ],
+    [
+      { id: '1', platform: 'twitch', author: 'Ace', color: '#A855F7', text: 'GG!', timestampMs: 200 },
+      { id: '3', platform: 'youtube', author: 'Kai', color: '#EF4444', text: 'Clip it!', timestampMs: 300 },
+    ],
+  ]);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].platform, 'kick');
+  assert.equal(merged[2].platform, 'youtube');
+
+  const hudLines = buildInGameChatHudLines(merged, 2);
+  assert.equal(hudLines.length, 2);
+  assert.equal(hudLines[0].tag, 'TW');
+  assert.equal(hudLines[1].tag, 'YT');
+});

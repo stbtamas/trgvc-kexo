@@ -87,6 +87,34 @@ export interface PrivateHudConfig {
   showStorage: boolean;
   showTimer: boolean;
   showGameName: boolean;
+  showInGameChat?: boolean;
+}
+
+export type NativeGpuCaptureCodec = 'av1-10bit' | 'av1-8bit' | 'hevc-10bit' | 'h264-8bit';
+
+export type VocalChainPresetId = 'off' | 'crisp' | 'broadcast' | 'esports';
+
+export interface VocalChainConfig {
+  preset: VocalChainPresetId;
+  highPassHz: number; // 20..200
+  eqLowGainDb: number; // -12..+12 (120Hz)
+  eqMidGainDb: number; // -12..+12 (2.5kHz)
+  eqHighGainDb: number; // -12..+12 (8kHz)
+  deEsserGainDb: number; // -12..0 (6.5kHz)
+  limiterThresholdDb: number; // -12..-0.2
+  aiVoiceIsolation: boolean;
+}
+
+export interface AppAudioRoute {
+  id: string;
+  label: string;
+  processName: string;
+  category: 'game' | 'comms' | 'music' | 'browser' | 'custom';
+  volumeDb: number; // -40..+6
+  muted: boolean;
+  sendToStream: boolean;
+  sendToRecording: boolean;
+  isolateStem: boolean;
 }
 
 export interface SourceTransform {
@@ -364,6 +392,7 @@ export interface StudioPlugin {
 export interface RecordingChapter {
   timeSec: number;
   label: string;
+  eventKind?: 'kill' | 'clutch' | 'victory' | 'death' | 'hype';
 }
 
 export interface RecordingItem {
@@ -388,10 +417,13 @@ export interface RecordingItem {
   nativeFilePath?: string;
   micTrackUrl?: string;
   micTrackFilename?: string;
+  gameTrackUrl?: string;
+  gameTrackFilename?: string;
   srtUrl?: string;
   srtFilename?: string;
   isClip?: boolean;
   clipAspect?: '16:9' | '9:16';
+  starred?: boolean;
 }
 
 export interface StudioSettings {
@@ -428,7 +460,19 @@ export interface StudioSettings {
   githubReleaseRepo: string;
   recordingFolderPath?: string;
   zeroCopyCapture: boolean;
-  replayBufferSeconds: 15 | 30 | 60;
+  nativeGpuDirectCapture: boolean;
+  nativeGpuCaptureCodec: NativeGpuCaptureCodec;
+  crashSafeFragmentedMp4: boolean;
+  hdrToneMapping: 'off' | 'auto-sdr' | 'filmic';
+  micNoiseGateEnabled: boolean;
+  micNoiseGateThresholdDb: number;
+  vocalChain: VocalChainConfig;
+  perAppAudioEnabled: boolean;
+  appAudioRoutes: AppAudioRoute[];
+  inputOverlay?: import('../utils/nextGenSuite').InputOverlayConfig;
+  hardwareTelemetry?: import('../utils/nextGenSuite').HardwareTelemetryConfig;
+  diskQuota?: import('../utils/nextGenSuite').DiskQuotaConfig;
+  replayBufferSeconds: 15 | 30 | 60 | 120 | 300;
   audioSampleRate: 48000 | 44100;
   audioChannels: 'stereo' | 'mono';
   showSafeMargins: boolean;
@@ -466,6 +510,7 @@ export interface StudioState {
   plugins: StudioPlugin[];
   customPresets: RecordingPreset[];
   macros: AutomationMacro[];
+  multiMacros?: import('../utils/nextGenSuite').MultiActionMacro[];
   soundboardPads: SoundboardPad[];
   captions: LiveCaptionsConfig;
   widgets: StreamWidgetsConfig;

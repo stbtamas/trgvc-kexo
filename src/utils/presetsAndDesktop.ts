@@ -509,7 +509,7 @@ export interface CustomPresetInput {
   cqLevel: number;
   downscaleFilter: DownscaleFilter;
   hardwareEncoder?: HardwareEncoderTarget;
-  replayBufferSeconds?: 15 | 30 | 60;
+  replayBufferSeconds?: 15 | 30 | 60 | 120 | 300;
   vodAudioTrackExclusion?: boolean;
 }
 

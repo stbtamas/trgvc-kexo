@@ -109,6 +109,52 @@
       .hidden {
         display: none;
       }
+      .health-warn {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
+        font-weight: 800;
+        color: #fbbf24;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hw-telemetry {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
+        font-weight: 700;
+        color: #7dd3fc;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+      .chat-box {
+        margin-top: 4px;
+        padding-top: 4px;
+        border-top: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .chat-line {
+        font-size: 11px;
+        line-height: 1.28;
+        color: #f4f4f5;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chat-tag {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 9px;
+        font-weight: 800;
+        margin-right: 5px;
+      }
+      .chat-author {
+        font-weight: 700;
+        margin-right: 4px;
+        color: #ffffff;
+      }
     </style>
   </head>
   <body>
@@ -122,6 +168,9 @@
         <span id="game" class="sub">In-Game HUD</span>
         <span id="mic" class="sub mic-live">MIC ON</span>
       </div>
+      <div id="hwTelemetry" class="hw-telemetry hidden"></div>
+      <div id="healthWarn" class="health-warn hidden"></div>
+      <div id="chatBox" class="chat-box hidden"></div>
     </div>
     <script>
       function fmt(sec) {
@@ -139,6 +188,9 @@
           const meta = document.getElementById('meta');
           const game = document.getElementById('game');
           const mic = document.getElementById('mic');
+          const hwTelemetry = document.getElementById('hwTelemetry');
+          const healthWarn = document.getElementById('healthWarn');
+          const chatBox = document.getElementById('chatBox');
 
           const opacity = typeof st.hudOpacity === 'number' ? Math.max(0.35, Math.min(1, st.hudOpacity)) : 0.92;
           el.style.opacity = opacity.toFixed(2);
@@ -187,6 +239,47 @@
           } else {
             mic.textContent = 'MIC ON';
             mic.className = 'sub mic-live';
+          }
+
+          if (st.hardwareTelemetryLine) {
+            hwTelemetry.textContent = String(st.hardwareTelemetryLine);
+            hwTelemetry.classList.remove('hidden');
+          } else {
+            hwTelemetry.textContent = '';
+            hwTelemetry.classList.add('hidden');
+          }
+
+          if (st.healthWarning) {
+            healthWarn.textContent = '! ' + String(st.healthWarning);
+            healthWarn.classList.remove('hidden');
+          } else {
+            healthWarn.textContent = '';
+            healthWarn.classList.add('hidden');
+          }
+
+          const lines = st.hudShowInGameChat !== false && Array.isArray(st.inGameChatLines) ? st.inGameChatLines : [];
+          chatBox.textContent = '';
+          if (lines.length > 0) {
+            chatBox.classList.remove('hidden');
+            for (const line of lines.slice(-4)) {
+              const row = document.createElement('div');
+              row.className = 'chat-line';
+              const tag = document.createElement('span');
+              tag.className = 'chat-tag';
+              tag.style.color = line.tagColor || '#38BDF8';
+              tag.textContent = '[' + (line.tag || 'KX') + ']';
+              const author = document.createElement('span');
+              author.className = 'chat-author';
+              author.textContent = (line.author || 'Viewer') + ':';
+              const msg = document.createElement('span');
+              msg.textContent = line.text || '';
+              row.appendChild(tag);
+              row.appendChild(author);
+              row.appendChild(msg);
+              chatBox.appendChild(row);
+            }
+          } else {
+            chatBox.classList.add('hidden');
           }
         });
       }

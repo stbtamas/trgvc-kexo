@@ -40,10 +40,10 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  'New WebCodecs Hardware GPU Recording Engine: true NVENC/AMF/QSV quality-mode MP4 recording with forced 2-second keyframes and OBS-grade bitrate floors — zero macroblock smearing or pixelation',
-  'Locked 60/120 FPS DirectX 12 Capture: Windows Graphics Capture (WGC), zero-copy direct display passthrough, and Web Worker anti-throttling keep recordings silky smooth behind high-FPS games',
-  'Persistent Direct-to-SSD Recording & Instant Playback: remembers your chosen SSD folder across restarts & Cloud Sync, streams straight to disk with 0 MB RAM, and opens recordings directly in your media player or folder',
-  'Invisible Click-Through In-Game HUD & Full Cloud Sync: transparent overlay only visible in-game or while recording, with every setting & shortcut synced automatically',
+  '1-Click Built-In FFmpeg GPU Engine Installer: automatically downloads & verifies static FFmpeg into Kexo Desktop with zero manual PATH setup for 60–120 FPS NVENC/AMF/QSV/AV1 Direct Capture, RTMPS Multi-Streaming, and Discord <10 MB compression',
+  'Auto-Clipper for Kills, Clutches & Match Events + Multi-Action Macro Sequencer: stamp Kill/Clutch/Victory markers live, auto-merge multi-kill combos into 1-click SSD clips, and chain scene switches, mic mute, SFX, alerts & timers on one hotkey',
+  'Live Controller & Mouse/Keyboard Input Overlay + Live Hardware Telemetry & Frame-Time Graph: real-time WASD/mouse/Xbox/PS5 controller visualization plus live CPU/GPU/RAM/temp & P99 frame-time sparkline on your HUD or stream canvas',
+  '1-Click YouTube (16:9) & TikTok (9:16) Thumbnail Studio + Smart SSD Quota Auto-Cleanup: scrub any frame to export pro covers and automatically prune old unstarred recordings while protecting starred highlights and clips',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {

@@ -74,6 +74,32 @@ export function LiveStreamView({
   const [showRelayCmd, setShowRelayCmd] = useState(false);
   const [copiedRelay, setCopiedRelay] = useState(false);
   const [copiedMeta, setCopiedMeta] = useState(false);
+  const [nativeRtmpInfo, setNativeRtmpInfo] = useState<{
+    isDesktop: boolean;
+    available: boolean;
+    encoder: string;
+  }>({ isDesktop: false, available: false, encoder: '' });
+
+  // Probe Native Desktop FFmpeg RTMPS/Simulcast engine on mount
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.isNativeDesktop || !api.checkRtmpEngine) return;
+    let cancelled = false;
+    void api
+      .checkRtmpEngine()
+      .then((res) => {
+        if (cancelled) return;
+        setNativeRtmpInfo({
+          isDesktop: true,
+          available: Boolean(res?.available),
+          encoder: res?.preferredEncoder || 'libx264',
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Auto-relock stream key visibility after 5 seconds for safety
   useEffect(() => {
@@ -193,15 +219,26 @@ export function LiveStreamView({
                 <button
                   type="button"
                   data-testid="go-live-btn"
-                  onClick={() => onStartBroadcast(activePreset.protocol !== 'whip')}
-                  disabled={activePreset.protocol === 'whip' && !safety.readyToBroadcast}
+                  onClick={() =>
+                    onStartBroadcast(
+                      activePreset.protocol !== 'whip' && !nativeRtmpInfo.isDesktop
+                    )
+                  }
+                  disabled={
+                    (activePreset.protocol === 'whip' || nativeRtmpInfo.isDesktop) &&
+                    !safety.readyToBroadcast
+                  }
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white disabled:opacity-40 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Radio className="w-3.5 h-3.5 text-[#E11D48]" />
                   <span>
                     {activePreset.protocol === 'whip'
                       ? 'Go Live (WebRTC WHIP)'
-                      : `Start ${activePreset.shortName} Preview`}
+                      : nativeRtmpInfo.isDesktop
+                        ? config.multistreamEnabled && config.secondaryPlatformIds.length > 0
+                          ? `Go Multi-Live (${1 + config.secondaryPlatformIds.length} Platforms)`
+                          : `Go Live (${activePreset.shortName} RTMPS)`
+                        : `Start ${activePreset.shortName} Preview`}
                   </span>
                 </button>
               </>
@@ -209,29 +246,68 @@ export function LiveStreamView({
           </div>
         </div>
 
-        {/* Active Live Broadcast Stats Strip */}
+        {/* Active Live Broadcast Telemetry & Encoder Health Strip */}
         {isLive && liveStats && (
           <section
             aria-label="Live broadcast telemetry"
+            data-testid="live-telemetry-strip"
             className="rounded-2xl bg-[#16161B] border border-[#E11D48]/35 p-4 flex flex-wrap items-center justify-between gap-4"
           >
-            <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-3.5 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[#FAFAFA]">
                 <Radio className="w-3.5 h-3.5 text-[#E11D48]" />
-                <span>{activePreset.name}</span>
+                <span>
+                  {liveStats.activeTargets && liveStats.activeTargets.length > 1
+                    ? liveStats.activeTargets.join(' + ')
+                    : activePreset.name}
+                </span>
               </span>
               <span className="font-mono text-[#D4D4D8]">{liveStats.connectionState}</span>
               <span className="font-mono text-[#34D399]">
                 {liveStats.bitrateKbps.toLocaleString()} kbps
               </span>
               <span className="font-mono text-[#FAFAFA]">{liveStats.fps} fps</span>
-              <span className="font-mono text-[#A1A1AA]">
+              <span
+                className={`font-mono ${
+                  liveStats.droppedFrames > 0 ? 'text-[#FBBF24]' : 'text-[#A1A1AA]'
+                }`}
+              >
                 Dropped: {liveStats.droppedFrames}
               </span>
+              {typeof liveStats.rttMs === 'number' && liveStats.rttMs > 0 && (
+                <span className="font-mono text-[#A1A1AA]">RTT: {liveStats.rttMs}ms</span>
+              )}
+              {liveStats.abrStatus && (
+                <span
+                  data-testid="live-abr-status"
+                  className={`font-mono text-[11px] ${
+                    liveStats.abrStatus === 'stepping-down'
+                      ? 'text-[#FBBF24]'
+                      : liveStats.abrStatus === 'recovering'
+                        ? 'text-[#38BDF8]'
+                        : 'text-[#34D399]'
+                  }`}
+                >
+                  ABR: {liveStats.abrReason || liveStats.abrStatus}
+                </span>
+              )}
+              {typeof liveStats.delayRemainingSec === 'number' && liveStats.delayRemainingSec > 0 && (
+                <span data-testid="live-delay-badge" className="font-mono text-[#FBBF24]">
+                  Delay Queue: {liveStats.delayRemainingSec}s
+                </span>
+              )}
+              {typeof liveStats.reconnectAttempts === 'number' && liveStats.reconnectAttempts > 0 && (
+                <span className="font-mono text-[#FB7185]">
+                  Reconnects: {liveStats.reconnectAttempts}
+                </span>
+              )}
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#34D399]">
               <Lock className="w-3.5 h-3.5" />
-              <span>{liveStats.encrypted ? 'DTLS / TLS Encrypted' : 'Unencrypted'}</span>
+              <span>
+                {liveStats.encoderLabel ? `${liveStats.encoderLabel} · ` : ''}
+                {liveStats.encrypted ? 'DTLS / TLS Encrypted' : 'Unencrypted'}
+              </span>
             </div>
           </section>
         )}
@@ -673,19 +749,43 @@ export function LiveStreamView({
                 />
               </div>
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
-                <span className="text-xs text-[#E4E4E7]">Multistream Relay Mode</span>
+                <span className="text-xs text-[#E4E4E7]">Auto-Reconnect on Drop</span>
+                <ToggleSwitch
+                  checked={config.autoReconnect !== false}
+                  onChange={(v) => onUpdateConfig({ autoReconnect: v })}
+                  ariaLabel="Automatically reconnect stream on network drop"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">Adaptive Bitrate (ABR)</span>
+                <ToggleSwitch
+                  checked={config.adaptiveBitrate !== false}
+                  onChange={(v) => onUpdateConfig({ adaptiveBitrate: v })}
+                  ariaLabel="Enable dynamic adaptive bitrate on upload congestion"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D0D10] border border-white/[0.06] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4E4E7]">Multistream Simulcast</span>
                 <ToggleSwitch
                   checked={config.multistreamEnabled}
                   onChange={(v) => onUpdateConfig({ multistreamEnabled: v })}
-                  ariaLabel="Enable multistream relay targets"
+                  ariaLabel="Enable multistream simulcast targets"
                 />
               </div>
             </div>
 
             {config.multistreamEnabled && (
-              <div className="rounded-xl bg-[#0D0D10] border border-white/[0.07] p-3.5 space-y-2">
-                <div className="text-xs font-medium text-[#FAFAFA]">
-                  Secondary Multistream Destinations
+              <div
+                data-testid="multistream-targets-panel"
+                className="rounded-xl bg-[#0D0D10] border border-white/[0.07] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-[#FAFAFA]">
+                    Simultaneous Multistream Destinations
+                  </div>
+                  <span className="font-mono text-[10px] text-[#34D399]">
+                    Single GPU Encode · Multi-Push
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {STREAM_PLATFORM_PRESETS.filter(
@@ -696,6 +796,7 @@ export function LiveStreamView({
                       <button
                         key={p.id}
                         type="button"
+                        data-testid={`multistream-toggle-${p.id}`}
                         onClick={() => toggleSecondaryPlatform(p.id)}
                         aria-pressed={active}
                         className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
@@ -709,6 +810,43 @@ export function LiveStreamView({
                     );
                   })}
                 </div>
+
+                {config.secondaryPlatformIds.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-white/[0.06]">
+                    {config.secondaryPlatformIds.map((secId) => {
+                      const secPreset = getStreamPlatformPreset(secId);
+                      const secKeyVal = config.secondaryStreamKeys?.[secId] || '';
+                      return (
+                        <div key={secId} className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-2 items-center">
+                          <label
+                            htmlFor={`sec-key-${secId}`}
+                            className="text-[11px] font-medium text-[#D4D4D8] truncate"
+                          >
+                            {secPreset.shortName} Key
+                          </label>
+                          <input
+                            id={`sec-key-${secId}`}
+                            data-testid={`multistream-key-${secId}`}
+                            type="password"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={secKeyVal}
+                            onChange={(e) =>
+                              onUpdateConfig({
+                                secondaryStreamKeys: {
+                                  ...(config.secondaryStreamKeys || {}),
+                                  [secId]: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder={`Paste ${secPreset.shortName} stream key (RAM only)`}
+                            className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -762,7 +900,7 @@ export function LiveStreamView({
                 <div className="flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-[#FAFAFA]" aria-hidden="true" />
                   <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    Desktop RTMPS Relay
+                    Native Desktop RTMPS &amp; Simulcast
                   </h2>
                 </div>
                 <button
@@ -773,8 +911,22 @@ export function LiveStreamView({
                   {showRelayCmd ? 'Hide' : 'Show Command'}
                 </button>
               </div>
+              {nativeRtmpInfo.isDesktop && (
+                <div className="rounded-xl bg-[#0D0D10] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#D4D4D8]">Desktop Relay Engine</span>
+                  <span
+                    className={`font-mono text-[11px] ${
+                      nativeRtmpInfo.available ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                    }`}
+                  >
+                    {nativeRtmpInfo.available
+                      ? `Ready · ${nativeRtmpInfo.encoder}`
+                      : 'Install FFmpeg (winget install Gyan.FFmpeg)'}
+                  </span>
+                </div>
+              )}
               <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                Browsers stream natively via WebRTC WHIP; for YouTube/Twitch/Kick RTMPS push on Windows, macOS, or Linux, Kexo Desktop uses an environment-variable relay so keys never enter shell history.
+                Kexo Desktop pushes live directly to YouTube, Twitch, Kick, and TikTok over encrypted RTMPS (including simultaneous multi-streaming from a single GPU encode), while browsers stream natively via WebRTC WHIP.
               </p>
 
               {showRelayCmd && (

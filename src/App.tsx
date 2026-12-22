@@ -35,6 +35,7 @@ import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
 import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useFloatingHud } from './hooks/useFloatingHud';
+import { useLiveInputAndTelemetry } from './hooks/useLiveInputAndTelemetry';
 import { useNativeDesktopBridge } from './hooks/useNativeDesktopBridge';
 import { useWindowsCompanion } from './hooks/useWindowsCompanion';
 import {
@@ -106,12 +107,16 @@ import {
   createCustomPreset,
   evaluateMacros,
 } from './utils/presetsAndDesktop';
-import { shouldUseDirectDisplayPassthrough } from './utils/recordingPipeline';
+import {
+  buildNativeRecordingPlaybackUrl,
+  shouldUseDirectDisplayPassthrough,
+} from './utils/recordingPipeline';
 import {
   addScene,
   addSceneObject,
   createSource,
   deleteScene,
+  formatBytes,
   reorderSources,
   updateAudioChannel,
   updateSceneById,
@@ -142,6 +147,27 @@ import {
   generateGuestRoomId,
   parseGuestRouteParams,
 } from './utils/studioV26Features';
+import {
+  buildInGameChatHudLines,
+  buildNativeGpuCapturePlan,
+  DEFAULT_APP_AUDIO_ROUTES,
+  evaluateSessionHealth,
+  resolveVocalChainConfig,
+  UnifiedChatMessage,
+} from './utils/ultimateSuite';
+import {
+  createMatchEventMarker,
+  DEFAULT_DISK_QUOTA_CONFIG,
+  DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+  DEFAULT_INPUT_OVERLAY_CONFIG,
+  DEFAULT_MULTI_MACROS,
+  HardwareTelemetryConfig,
+  InputOverlayConfig,
+  MATCH_EVENT_SPECS,
+  MatchEventKind,
+  MultiActionMacro,
+  planDiskAutoCleanup,
+} from './utils/nextGenSuite';
 
 const STORAGE_KEY = 'trgvc_capvyr_state_v1';
 
@@ -191,6 +217,26 @@ function loadInitialState(): StudioState {
           ...INITIAL_STUDIO_STATE.settings.hotkeys,
           ...(parsed.settings?.hotkeys || {}),
         },
+        vocalChain: resolveVocalChainConfig(
+          parsed.settings?.vocalChain || INITIAL_STUDIO_STATE.settings.vocalChain
+        ),
+        appAudioRoutes:
+          Array.isArray(parsed.settings?.appAudioRoutes) &&
+          parsed.settings!.appAudioRoutes!.length > 0
+            ? parsed.settings!.appAudioRoutes!
+            : DEFAULT_APP_AUDIO_ROUTES,
+        inputOverlay: {
+          ...DEFAULT_INPUT_OVERLAY_CONFIG,
+          ...(parsed.settings?.inputOverlay || {}),
+        },
+        hardwareTelemetry: {
+          ...DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+          ...(parsed.settings?.hardwareTelemetry || {}),
+        },
+        diskQuota: {
+          ...DEFAULT_DISK_QUOTA_CONFIG,
+          ...(parsed.settings?.diskQuota || {}),
+        },
       },
       plugins:
         Array.isArray(parsed.plugins) && parsed.plugins.length > 0
@@ -203,6 +249,10 @@ function loadInitialState(): StudioState {
         Array.isArray(parsed.macros) && parsed.macros.length > 0
           ? parsed.macros
           : INITIAL_STUDIO_STATE.macros,
+      multiMacros:
+        Array.isArray(parsed.multiMacros) && parsed.multiMacros.length > 0
+          ? parsed.multiMacros
+          : DEFAULT_MULTI_MACROS,
       audioChannels:
         Array.isArray(parsed.audioChannels) && parsed.audioChannels.length > 0
           ? parsed.audioChannels
@@ -336,6 +386,15 @@ export default function App() {
   const [guestRoomId, setGuestRoomId] = useState<string>(() => generateGuestRoomId());
   const [guestConnected, setGuestConnected] = useState(false);
   const [guestLabel, setGuestLabel] = useState('Duo Teammate');
+
+  // v2.12.0 Ultimate Suite: Unified Chat HUD feed + Native GPU Direct Capture session ref
+  const [unifiedChatMessages, setUnifiedChatMessages] = useState<UnifiedChatMessage[]>([]);
+  const nativeGpuCaptureRef = useRef<{
+    active: boolean;
+    filename: string;
+    encoderLabel: string;
+    filePath?: string;
+  }>({ active: false, filename: '', encoderLabel: '' });
 
   // Show Promo Landing Page on clean root `/`; go directly into Studio on ?studio=1, ?companion=1, or native Electron shell
   const [showPromo, setShowPromo] = useState<boolean>(() => {
@@ -536,13 +595,27 @@ export default function App() {
     mediaEngineRef.current?.syncAudioChannels(state.audioChannels);
   }, [state.audioChannels]);
 
-  // Sync Smart Audio Voice Auto-Ducking parameters with Web Audio graph
+  // Sync Smart Audio Voice Auto-Ducking & Mic Noise Gate with Web Audio graph
   useEffect(() => {
     mediaEngineRef.current?.configureAudioDucking(
       state.settings.audioDuckingEnabled,
       state.settings.audioDuckingAmountDb
     );
   }, [state.settings.audioDuckingEnabled, state.settings.audioDuckingAmountDb]);
+
+  useEffect(() => {
+    mediaEngineRef.current?.configureMicNoiseGate(
+      state.settings.micNoiseGateEnabled !== false,
+      state.settings.micNoiseGateThresholdDb ?? -44
+    );
+  }, [state.settings.micNoiseGateEnabled, state.settings.micNoiseGateThresholdDb]);
+
+  // Sync 1-Click Pro Broadcast Vocal Chain DSP (HPF + 3-Band EQ + De-Esser + Brickwall Limiter)
+  useEffect(() => {
+    mediaEngineRef.current?.configureVocalChain(
+      resolveVocalChainConfig(state.settings.vocalChain || 'broadcast')
+    );
+  }, [state.settings.vocalChain]);
 
   // Scan OPFS on launch for unfinalized recordings from a browser crash or power loss
   useEffect(() => {
@@ -577,6 +650,62 @@ export default function App() {
       state.settings.lowDiskWarningGb,
       state.settings.autoPauseOnLowDisk,
     ]
+  );
+
+  // Compute live Session Encoding Health & Bottleneck Guard score
+  const sessionHealth = useMemo(() => {
+    const engine = mediaEngineRef.current;
+    const diskSnap = engine?.getDiskHealthSnapshot() || {
+      pendingQueueBytes: 0,
+      writeRateMBps: diskTelemetry?.writeRateMBps || 0,
+    };
+    const droppedFrames = isRecording ? engine?.getActiveDroppedFrames() || 0 : 0;
+    const totalFrames = Math.max(1, recordDurationSec * Math.max(30, state.settings.fps));
+    return evaluateSessionHealth(
+      {
+        targetFps: state.settings.fps,
+        actualFps: isRecording ? studioLiveFps : state.settings.fps,
+        droppedFrames,
+        totalFrames,
+        pendingDiskQueueBytes: diskSnap.pendingQueueBytes,
+        diskWriteRateMBps: diskTelemetry?.writeRateMBps || diskSnap.writeRateMBps,
+        isLive,
+        uploadPacketLossPct:
+          liveStats?.abrStatus === 'stepping-down'
+            ? 3.5
+            : Math.min(10, ((liveStats?.droppedFrames || 0) / Math.max(60, (liveDurationSec || 1) * 30)) * 100),
+        uploadRttMs: liveStats?.rttMs || 0,
+      },
+      {
+        fps: state.settings.fps,
+        videoBitrateKbps: state.settings.videoBitrateKbps,
+        cqLevel: state.settings.cqLevel,
+        zeroCopyCapture: state.settings.zeroCopyCapture,
+        resolution: state.settings.resolution,
+      }
+    );
+  }, [
+    diskTelemetry?.writeRateMBps,
+    isLive,
+    isRecording,
+    liveDurationSec,
+    liveStats?.abrStatus,
+    liveStats?.droppedFrames,
+    liveStats?.rttMs,
+    recordDurationSec,
+    state.settings.cqLevel,
+    state.settings.fps,
+    state.settings.resolution,
+    state.settings.videoBitrateKbps,
+    state.settings.zeroCopyCapture,
+    studioLiveFps,
+  ]);
+
+  const healthWarning = sessionHealth.status !== 'healthy' ? sessionHealth.headline : null;
+
+  const inGameChatLines = useMemo(
+    () => buildInGameChatHudLines(unifiedChatMessages, 4),
+    [unifiedChatMessages]
   );
 
   // Protect marathon recordings by auto-pausing if disk space hits critical low threshold
@@ -767,18 +896,75 @@ export default function App() {
         state.widgets.ticker.enabled ||
         state.widgets.timer.enabled
     );
-    const directPassthrough = shouldUseDirectDisplayPassthrough({
-      displayLive: engine.isDisplayLive(),
-      zeroCopyCapture: state.settings.zeroCopyCapture,
-      privacyShieldActive,
-      cameraLive: engine.isCameraLive(),
-      secondaryCameraLive: engine.isSecondaryCameraLive(),
-      guestLive: engine.isGuestLive(),
-      hasVisibleOverlaySources,
-      hasActiveWidgetsOrCaptions,
-      hasActiveAlertsOrReplay: Boolean(activeAlert || instantReplayFeed || pinnedChat),
-      isVerticalOutput: outRes.height > outRes.width,
-    });
+    const directPassthrough =
+      state.settings.hdrToneMapping === 'off' &&
+      shouldUseDirectDisplayPassthrough({
+        displayLive: engine.isDisplayLive(),
+        zeroCopyCapture: state.settings.zeroCopyCapture,
+        privacyShieldActive,
+        cameraLive: engine.isCameraLive(),
+        secondaryCameraLive: engine.isSecondaryCameraLive(),
+        guestLive: engine.isGuestLive(),
+        hasVisibleOverlaySources,
+        hasActiveWidgetsOrCaptions,
+        hasActiveAlertsOrReplay: Boolean(activeAlert || instantReplayFeed || pinnedChat),
+        isVerticalOutput: outRes.height > outRes.width,
+      });
+
+    // Native Desktop GPU Direct Capture Engine (AV1 / HEVC 10-bit via DXGI ddagrab -> SSD fMP4)
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (
+      state.settings.nativeGpuDirectCapture &&
+      desktopApi?.isNativeDesktop &&
+      desktopApi.startGpuCapture &&
+      desktopApi.checkRtmpEngine
+    ) {
+      try {
+        const caps = await desktopApi.checkRtmpEngine();
+        if (caps?.available) {
+          const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+          const named = buildRecordingFilename(gameName, new Date(), 'mp4');
+          const plan = buildNativeGpuCapturePlan({
+            platform: desktopApi.platform,
+            availableEncoders: caps.encoders || [],
+            preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
+            supportsDdagrab: Boolean(caps.supportsDdagrab),
+            fps: state.settings.fps,
+            width: outRes.width,
+            height: outRes.height,
+            bitrateKbps: state.settings.videoBitrateKbps,
+            cqLevel: state.settings.cqLevel,
+            outputPath: named.filename,
+            crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
+          });
+          const nativeRes = await desktopApi.startGpuCapture({
+            filename: named.filename,
+            directoryPath: diskTargetInfo.label && diskTargetInfo.mode === 'direct-disk' ? undefined : undefined,
+            ffmpegArgs: plan.ffmpegArgs,
+          });
+          if (nativeRes?.ok) {
+            nativeGpuCaptureRef.current = {
+              active: true,
+              filename: named.filename,
+              encoderLabel: plan.summaryLabel,
+              filePath: nativeRes.filePath,
+            };
+            recordingStartDateRef.current = new Date();
+            activeChaptersRef.current = [];
+            activeCaptionCuesRef.current = [];
+            setRecordedCuesCount(0);
+            setRecordDurationSec(0);
+            setRecordedBytes(0);
+            setIsPaused(false);
+            setIsRecording(true);
+            flashStatus(`Native GPU Capture started (${plan.summaryLabel})`);
+            return;
+          }
+        }
+      } catch {
+        // Fall through cleanly to Zero-Copy WebCodecs/MediaRecorder engine
+      }
+    }
 
     const res = await engine.startRecording(canvas, state.settings, {
       directPassthrough,
@@ -898,10 +1084,61 @@ export default function App() {
   const handleStopRecording = useCallback(async () => {
     if (!isRecording) return;
     const engine = mediaEngineRef.current;
-    if (!engine) return;
     const duration = Math.max(1, recordDurationRef.current);
     const chapters = [...activeChaptersRef.current];
     const startDate = recordingStartDateRef.current;
+
+    // Handle active Native GPU Direct Capture (FFmpeg ddagrab -> AV1/HEVC 10-bit SSD file)
+    if (nativeGpuCaptureRef.current.active) {
+      const capMeta = { ...nativeGpuCaptureRef.current };
+      nativeGpuCaptureRef.current = { active: false, filename: '', encoderLabel: '' };
+      const stopRes = await window.kexoDesktop?.stopGpuCapture?.();
+      setIsRecording(false);
+      setIsPaused(false);
+      setRecordDurationSec(0);
+      setRecordedBytes(0);
+      setDiskTelemetry(null);
+      activeChaptersRef.current = [];
+      autoStartedByGameRef.current = false;
+      autoPausedForDiskRef.current = false;
+      if (stopRes?.ok && stopRes.filePath) {
+        const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+        const named = buildRecordingFilename(gameName, startDate, 'mp4');
+        const item: RecordingItem = {
+          id: `rec-gpu-${Date.now().toString(36)}`,
+          title: named.displayTitle,
+          filename: capMeta.filename || named.filename,
+          gameName,
+          createdAt: startDate.toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+          durationSec: duration,
+          sizeBytes: stopRes.totalBytes || 0,
+          resolution: state.settings.resolution,
+          fps: state.settings.fps,
+          codecLabel: capMeta.encoderLabel || 'Native GPU AV1',
+          mimeType: 'video/mp4',
+          kind: 'recording',
+          url: buildNativeRecordingPlaybackUrl(
+            typeof window !== 'undefined' ? window.location.origin : '',
+            stopRes.filePath
+          ),
+          chapters,
+          storageMode: 'direct-disk',
+          savedPathHint: stopRes.filePath,
+          nativeFilePath: stopRes.filePath,
+        };
+        setRecordings((prev) => [item, ...prev]);
+        flashStatus(`Saved Native GPU recording to SSD: ${stopRes.filePath}`);
+      } else {
+        flashStatus('Native GPU recording stopped');
+      }
+      return;
+    }
+
+    if (!engine) return;
     const result = await engine.stopRecording();
     setIsRecording(false);
     setIsPaused(false);
@@ -919,6 +1156,10 @@ export default function App() {
       const micTrackUrl =
         result.micTrackBlob && result.micTrackBlob.size > 0
           ? URL.createObjectURL(result.micTrackBlob)
+          : undefined;
+      const gameTrackUrl =
+        result.gameTrackBlob && result.gameTrackBlob.size > 0
+          ? URL.createObjectURL(result.gameTrackBlob)
           : undefined;
       const fmt = getFormatSpec(state.settings.format);
       const gameName = state.settings.activeGameName.trim() || 'Gameplay';
@@ -961,6 +1202,8 @@ export default function App() {
         nativeFilePath: result.nativeFilePath,
         micTrackUrl,
         micTrackFilename: micTrackUrl ? result.micTrackFilename : undefined,
+        gameTrackUrl,
+        gameTrackFilename: gameTrackUrl ? result.gameTrackFilename : undefined,
         srtUrl,
         srtFilename,
       };
@@ -1061,7 +1304,10 @@ export default function App() {
         setPrivacyShieldActive(true);
       }
 
-      const audioStream = engine?.getMixedAudioStream() || null;
+      const excludeMusicForVod = Boolean(
+        streamConfig.vodDmcaProtection && state.settings.vodAudioTrackExclusion
+      );
+      const audioStream = engine?.getBroadcastAudioStream(excludeMusicForVod) || null;
       const res = await broadcaster.startBroadcast(
         canvas,
         audioStream,
@@ -1082,12 +1328,23 @@ export default function App() {
       }
       const preset = getStreamPlatformPreset(streamConfig.platformId);
       flashStatus(
-        testMode
+        res.mode === 'test-loopback'
           ? `Safe Test Broadcast live (${preset.shortName} profile)`
-          : `Live on ${preset.name} via encrypted WebRTC`
+          : res.mode === 'rtmp-native'
+            ? streamConfig.multistreamEnabled && streamConfig.secondaryPlatformIds.length > 0
+              ? `Live Multi-Stream active (${preset.shortName} + ${streamConfig.secondaryPlatformIds.length} more)`
+              : `Live on ${preset.name} via Native RTMPS`
+            : `Live on ${preset.name} via encrypted WebRTC WHIP`
       );
     },
-    [flashStatus, isRecording, privacyShieldActive, startRecordingNow, streamConfig]
+    [
+      flashStatus,
+      isRecording,
+      privacyShieldActive,
+      startRecordingNow,
+      state.settings.vodAudioTrackExclusion,
+      streamConfig,
+    ]
   );
 
   const handleStopBroadcast = useCallback(() => {
@@ -1179,29 +1436,41 @@ export default function App() {
       flashStatus('Buffering replay frames... try again in a second.');
       return;
     }
-    const url = URL.createObjectURL(clip.blob);
     const now = new Date();
     const fmt = getFormatSpec(state.settings.format);
     const gameName = state.settings.activeGameName.trim() || 'Gameplay';
-    const named = buildRecordingFilename(`${gameName}_Replay`, now, fmt.extension);
-    const item: RecordingItem = {
-      id: `rep-${Date.now().toString(36)}`,
-      title: named.displayTitle,
-      filename: named.filename,
-      gameName,
-      createdAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      durationSec: clip.durationSec,
-      sizeBytes: clip.blob.size,
-      resolution: state.settings.resolution,
-      fps: state.settings.fps,
-      codecLabel: fmt.codecLabel,
-      mimeType: clip.mimeType,
-      kind: 'replay',
-      url,
-      chapters: [],
-    };
-    setRecordings((prev) => [item, ...prev]);
-    flashStatus(`Saved replay ${named.filename}`);
+    const ext = clip.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const named = buildRecordingFilename(`${gameName}_Replay`, now, ext);
+
+    void (async () => {
+      const diskSaved = await engine.saveReplayClipToNativeDisk(named.filename);
+      const url = diskSaved?.playbackUrl || URL.createObjectURL(clip.blob);
+      const item: RecordingItem = {
+        id: `rep-${Date.now().toString(36)}`,
+        title: named.displayTitle,
+        filename: named.filename,
+        gameName,
+        createdAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        durationSec: clip.durationSec,
+        sizeBytes: clip.blob.size,
+        resolution: state.settings.resolution,
+        fps: Math.min(60, state.settings.fps),
+        codecLabel: `${fmt.codecLabel} Replay`,
+        mimeType: clip.mimeType,
+        kind: 'replay',
+        url,
+        nativeFilePath: diskSaved?.nativeFilePath,
+        storageMode: diskSaved?.nativeFilePath ? 'direct-disk' : 'memory',
+        savedPathHint: diskSaved?.nativeFilePath,
+        chapters: [],
+      };
+      setRecordings((prev) => [item, ...prev]);
+      flashStatus(
+        diskSaved?.nativeFilePath
+          ? `Saved ${clip.durationSec}s Instant Replay straight to SSD`
+          : `Saved ${clip.durationSec}s replay ${named.filename}`
+      );
+    })();
   }, [
     flashStatus,
     replayBufferActive,
@@ -1295,6 +1564,8 @@ export default function App() {
     }
   }, [flashStatus, micLive, state.audioChannels]);
 
+  const [taggedEventsCount, setTaggedEventsCount] = useState(0);
+
   const handleAddChapterMarker = useCallback(() => {
     const plugin = state.plugins.find((p) => p.id === 'obs-source-record');
     const prefix = String(plugin?.config.defaultMarkerPrefix || 'Highlight');
@@ -1303,8 +1574,20 @@ export default function App() {
       timeSec: recordDurationRef.current,
       label: `${prefix} ${count}`,
     });
+    setTaggedEventsCount((c) => c + 1);
     flashStatus(`Marked chapter "${prefix} ${count}"`);
   }, [flashStatus, state.plugins]);
+
+  const handleDropMatchEvent = useCallback(
+    (kind: MatchEventKind) => {
+      const marker = createMatchEventMarker(kind, recordDurationRef.current);
+      activeChaptersRef.current.push(marker);
+      setTaggedEventsCount((c) => c + 1);
+      const spec = MATCH_EVENT_SPECS[kind];
+      flashStatus(`Auto-Clipper tagged ${spec.label} at ${Math.floor(marker.timeSec / 60)}:${String(marker.timeSec % 60).padStart(2, '0')}`);
+    },
+    [flashStatus]
+  );
 
   // --- v2.4.0 Broadcast FX Handlers ---
   const handleAudioSpikeDetected = useCallback(
@@ -2824,6 +3107,182 @@ export default function App() {
 
   const resolvedOutputRes = resolveOutputResolution(state.settings);
   const resolvedFormatSpec = getFormatSpec(state.settings.format);
+  const {
+    liveInputRef,
+    telemetryRef: hardwareTelemetryRef,
+    telemetrySnap: hardwareTelemetrySnap,
+    hardwareTelemetryLine,
+    gamepadLabel,
+  } = useLiveInputAndTelemetry({
+    inputOverlay: state.settings.inputOverlay || DEFAULT_INPUT_OVERLAY_CONFIG,
+    hardwareTelemetry: state.settings.hardwareTelemetry || DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+  });
+
+  const diskCleanupPlan = useMemo(
+    () => planDiskAutoCleanup(recordings, state.settings.diskQuota || DEFAULT_DISK_QUOTA_CONFIG),
+    [recordings, state.settings.diskQuota]
+  );
+
+  const handleToggleStarRecording = useCallback((id: string) => {
+    setRecordings((prev) => prev.map((r) => (r.id === id ? { ...r, starred: !r.starred } : r)));
+  }, []);
+
+  const handleRunDiskAutoCleanup = useCallback(async () => {
+    const quota = state.settings.diskQuota || DEFAULT_DISK_QUOTA_CONFIG;
+    const plan = planDiskAutoCleanup(recordings, quota);
+    if (plan.toDeleteIds.length === 0) {
+      flashStatus('Smart SSD Quota is healthy — no old unstarred recordings exceed your budget.');
+      return;
+    }
+    const deleteSet = new Set(plan.toDeleteIds);
+    const victims = recordings.filter((r) => deleteSet.has(r.id));
+    const desk = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    for (const v of victims) {
+      if (v.nativeFilePath && desk?.deleteRecordingFile) {
+        try {
+          await desk.deleteRecordingFile(v.nativeFilePath);
+        } catch {
+          // ignore disk unlink error
+        }
+      }
+      if (v.url.startsWith('blob:')) URL.revokeObjectURL(v.url);
+      if (v.micTrackUrl?.startsWith('blob:')) URL.revokeObjectURL(v.micTrackUrl);
+      if (v.srtUrl?.startsWith('blob:')) URL.revokeObjectURL(v.srtUrl);
+    }
+    setRecordings((prev) => prev.filter((r) => !deleteSet.has(r.id)));
+    flashStatus(
+      `Smart SSD Auto-Cleanup freed ${formatBytes(plan.reclaimableBytes)} (${victims.length} old unstarred recording${victims.length === 1 ? '' : 's'}).`
+    );
+  }, [flashStatus, recordings, state.settings.diskQuota]);
+
+  const handleRunMultiMacro = useCallback(
+    (macro: MultiActionMacro) => {
+      for (const step of macro.steps) {
+        switch (step.action) {
+          case 'switch-scene': {
+            const target = (step.targetValue || '').trim().toLowerCase();
+            const match = state.scenes.find(
+              (s) => s.id === step.targetValue || s.name.toLowerCase().includes(target)
+            );
+            if (match) handleSelectScene(match.id);
+            break;
+          }
+          case 'mute-mic':
+            setState((prev) => ({
+              ...prev,
+              audioChannels: prev.audioChannels.map((c) =>
+                c.id === 'ch-mic' ? { ...c, muted: true } : c
+              ),
+            }));
+            break;
+          case 'unmute-mic':
+            setState((prev) => ({
+              ...prev,
+              audioChannels: prev.audioChannels.map((c) =>
+                c.id === 'ch-mic' ? { ...c, muted: false } : c
+              ),
+            }));
+            break;
+          case 'toggle-mic':
+            setState((prev) => ({
+              ...prev,
+              audioChannels: prev.audioChannels.map((c) =>
+                c.id === 'ch-mic' ? { ...c, muted: !c.muted } : c
+              ),
+            }));
+            break;
+          case 'start-timer': {
+            const mins = Math.max(1, Math.min(60, Number(step.targetValue) || 5));
+            setState((prev) => ({
+              ...prev,
+              widgets: {
+                ...prev.widgets,
+                timer: {
+                  ...prev.widgets.timer,
+                  enabled: true,
+                  durationSec: mins * 60,
+                  remainingSec: mins * 60,
+                  running: true,
+                },
+              },
+            }));
+            break;
+          }
+          case 'save-replay':
+            if (replayBufferActive) handleSaveReplay();
+            break;
+          case 'drop-event':
+            handleDropMatchEvent((step.targetValue as MatchEventKind) || 'hype');
+            break;
+          case 'play-sfx': {
+            const pad =
+              state.soundboardPads.find((p) => p.id === step.targetValue) || state.soundboardPads[0];
+            if (pad) handleTriggerSoundPad(pad);
+            break;
+          }
+          case 'trigger-alert':
+            handleTriggerStreamAlert({
+              kind: 'raid',
+              headline: step.targetValue || macro.name.toUpperCase(),
+              subtext: 'Triggered by Kexo Macro Sequencer',
+              accent: macro.accent || '#E11D48',
+              playSound: false,
+            });
+            break;
+          case 'toggle-hud':
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                privateHud: {
+                  ...prev.settings.privateHud,
+                  enabled: !prev.settings.privateHud.enabled,
+                },
+              },
+            }));
+            break;
+          case 'privacy-shield':
+            handleTogglePrivacyShield();
+            break;
+        }
+      }
+      flashStatus(`Executed macro "${macro.name}" (${macro.steps.length} actions)`);
+    },
+    [
+      flashStatus,
+      handleDropMatchEvent,
+      handleSaveReplay,
+      handleSelectScene,
+      handleTogglePrivacyShield,
+      handleTriggerSoundPad,
+      handleTriggerStreamAlert,
+      replayBufferActive,
+      state.scenes,
+      state.soundboardPads,
+    ]
+  );
+
+  // Global keyboard listener for Multi-Action Macros (e.g. Ctrl+Alt+1..4)
+  useEffect(() => {
+    const activeMacros = state.multiMacros || [];
+    if (!state.settings.hotkeysEnabled || activeMacros.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      for (const macro of activeMacros) {
+        if (macro.hotkey && matchesHotkey(e, macro.hotkey)) {
+          e.preventDefault();
+          handleRunMultiMacro(macro);
+          return;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRunMultiMacro, state.multiMacros, state.settings.hotkeysEnabled]);
+
   const micChannelMuted = Boolean(
     state.audioChannels.find((c) => c.id === 'ch-mic')?.muted
   );
@@ -2850,6 +3309,13 @@ export default function App() {
       hotkeyStart: state.settings.hotkeys.startRecord,
       hotkeyPause: state.settings.hotkeys.pauseResume,
       hotkeyStop: state.settings.hotkeys.stopRecord,
+      hudShowInGameChat: state.settings.privateHud.showInGameChat !== false,
+      inGameChatLines,
+      healthWarning: healthWarning || '',
+      hardwareTelemetryLine:
+        state.settings.hardwareTelemetry?.enabled && state.settings.hardwareTelemetry.showInPrivateHud
+          ? hardwareTelemetryLine
+          : '',
     },
     hotkeysEnabled: state.settings.hotkeysEnabled,
     hotkeys: state.settings.hotkeys,
@@ -3441,6 +3907,29 @@ export default function App() {
               },
             }))
           }
+          inGameChatLines={inGameChatLines}
+          healthWarning={healthWarning}
+          onToggleInGameChatHud={() => {
+            setState((prev) => {
+              const next = prev.settings.privateHud.showInGameChat === false;
+              flashStatus(
+                next
+                  ? 'In-Game Chat HUD ON — live chat mirrored to transparent overlay'
+                  : 'In-Game Chat HUD OFF'
+              );
+              return {
+                ...prev,
+                settings: {
+                  ...prev.settings,
+                  privateHud: {
+                    ...prev.settings.privateHud,
+                    showInGameChat: next,
+                  },
+                },
+              };
+            });
+          }}
+          onUnifiedChatChange={setUnifiedChatMessages}
           privacyShieldActive={privacyShieldActive}
           onTogglePrivacyShield={handleTogglePrivacyShield}
           preRollRemainingSec={preRollRemainingSec}
@@ -3533,6 +4022,52 @@ export default function App() {
           onToggleSecondaryCamera={handleToggleSecondaryCamera}
           guestConnected={guestConnected}
           onOpenGuestRoom={() => setGuestRoomOpen(true)}
+          multiMacros={state.multiMacros || DEFAULT_MULTI_MACROS}
+          taggedEventsCount={taggedEventsCount}
+          liveInputRef={liveInputRef}
+          hardwareTelemetryRef={hardwareTelemetryRef}
+          hardwareTelemetrySnap={hardwareTelemetrySnap}
+          gamepadLabel={gamepadLabel}
+          onRunMultiMacro={handleRunMultiMacro}
+          onAddMultiMacro={(macro: MultiActionMacro) => {
+            setState((prev) => ({
+              ...prev,
+              multiMacros: [...(prev.multiMacros || DEFAULT_MULTI_MACROS), macro],
+            }));
+            flashStatus(`Created multi-action macro "${macro.name}" (${macro.hotkey})`);
+          }}
+          onDeleteMultiMacro={(id: string) => {
+            setState((prev) => ({
+              ...prev,
+              multiMacros: (prev.multiMacros || DEFAULT_MULTI_MACROS).filter((m) => m.id !== id),
+            }));
+            flashStatus('Removed custom macro');
+          }}
+          onDropMatchEvent={handleDropMatchEvent}
+          onUpdateInputOverlay={(patch: Partial<InputOverlayConfig>) => {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                inputOverlay: {
+                  ...(prev.settings.inputOverlay || DEFAULT_INPUT_OVERLAY_CONFIG),
+                  ...patch,
+                },
+              },
+            }));
+          }}
+          onUpdateHardwareTelemetry={(patch: Partial<HardwareTelemetryConfig>) => {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                hardwareTelemetry: {
+                  ...(prev.settings.hardwareTelemetry || DEFAULT_HARDWARE_TELEMETRY_CONFIG),
+                  ...patch,
+                },
+              },
+            }));
+          }}
         />
       </div>
 
@@ -3713,9 +4248,14 @@ export default function App() {
             streamTags: state.settings.streamTags,
             tickerItems: state.widgets.ticker.items,
           }}
+          diskQuota={state.settings.diskQuota || DEFAULT_DISK_QUOTA_CONFIG}
           onRename={(id, title) =>
             setRecordings((prev) => prev.map((r) => (r.id === id ? { ...r, title } : r)))
           }
+          onToggleStar={handleToggleStarRecording}
+          onRunDiskCleanup={() => {
+            void handleRunDiskAutoCleanup();
+          }}
           onDelete={(id) => {
             setRecordings((prev) => {
               const found = prev.find((r) => r.id === id);
@@ -3753,6 +4293,19 @@ export default function App() {
           autoCloudSync={autoCloudSync}
           cloudSyncBusy={cloudSyncBusy}
           lastCloudSyncLabel={lastCloudSyncLabel}
+          sessionHealth={sessionHealth}
+          diskCleanupPlan={diskCleanupPlan}
+          onRunDiskCleanup={() => {
+            void handleRunDiskAutoCleanup();
+          }}
+          onNotice={flashStatus}
+          onApplyAutoTune={(patch: Partial<StudioSettings>) => {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, ...patch },
+            }));
+            flashStatus('Applied Encoding Health Auto-Tune for next match');
+          }}
           onToggleAutoCloudSync={handleToggleAutoCloudSync}
           onSignInGoogle={handleSignInGoogle}
           onSignOutGoogle={handleSignOutGoogle}

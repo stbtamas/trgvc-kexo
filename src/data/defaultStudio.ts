@@ -2,6 +2,13 @@ import { AudioChannel, Scene, SourceFilters, StudioPlugin, StudioSettings, Studi
 import { DEFAULT_SOUNDBOARD_PADS } from '../utils/broadcastFx';
 import { DEFAULT_LIVE_CAPTIONS, DEFAULT_STREAM_WIDGETS } from '../utils/studioProFeatures';
 import { getCanonicalTrgvcScenes } from '../utils/trgvcScenes';
+import { DEFAULT_APP_AUDIO_ROUTES, resolveVocalChainConfig } from '../utils/ultimateSuite';
+import {
+  DEFAULT_DISK_QUOTA_CONFIG,
+  DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+  DEFAULT_INPUT_OVERLAY_CONFIG,
+  DEFAULT_MULTI_MACROS,
+} from '../utils/nextGenSuite';
 
 export const STUDIO_WEBCAM_ASSET = '/src/assets/images/studio_webcam_demo_1797544900744.jpg';
 export const STUDIO_BACKDROP_ASSET = '/src/assets/images/studio_backdrop_slate_1797544901498.jpg';
@@ -740,6 +747,18 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   autoRecordReplayBuffer: false,
   githubReleaseRepo: '',
   zeroCopyCapture: true,
+  nativeGpuDirectCapture: false,
+  nativeGpuCaptureCodec: 'av1-10bit',
+  crashSafeFragmentedMp4: true,
+  hdrToneMapping: 'off',
+  micNoiseGateEnabled: true,
+  micNoiseGateThresholdDb: -44,
+  vocalChain: resolveVocalChainConfig('broadcast'),
+  perAppAudioEnabled: true,
+  appAudioRoutes: DEFAULT_APP_AUDIO_ROUTES,
+  inputOverlay: DEFAULT_INPUT_OVERLAY_CONFIG,
+  hardwareTelemetry: DEFAULT_HARDWARE_TELEMETRY_CONFIG,
+  diskQuota: DEFAULT_DISK_QUOTA_CONFIG,
   replayBufferSeconds: 30,
   audioSampleRate: 48000,
   audioChannels: 'stereo',
@@ -760,6 +779,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
     showStorage: true,
     showTimer: true,
     showGameName: true,
+    showInGameChat: true,
   },
   hotkeysEnabled: true,
   hotkeys: {
@@ -810,6 +830,7 @@ export const INITIAL_STUDIO_STATE: StudioState = {
       action: 'mark-chapter',
     },
   ],
+  multiMacros: DEFAULT_MULTI_MACROS,
   soundboardPads: DEFAULT_SOUNDBOARD_PADS,
   captions: DEFAULT_LIVE_CAPTIONS,
   widgets: DEFAULT_STREAM_WIDGETS,
