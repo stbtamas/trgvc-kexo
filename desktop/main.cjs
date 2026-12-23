@@ -63,6 +63,10 @@ let hudWindow = null;
 let hudTopmostTimer = null;
 let gameDetectTimer = null;
 let detectedGameTitle = '';
+let detectedGameProcess = '';
+let detectedGameWindowTitle = '';
+let detectedRunningGames = [];
+let pendingCaptureSourceId = null;
 let tray = null;
 let lastTrayMenuSignature = '';
 let staticServer = null;
@@ -79,39 +83,212 @@ const GAME_PROCESS_MAP = {
   'csgo.exe': 'Counter-Strike',
   'fortniteclient-win64-shipping.exe': 'Fortnite',
   'r5apex.exe': 'Apex Legends',
+  'r5apex_dx12.exe': 'Apex Legends',
   'league of legends.exe': 'League of Legends',
   'dota2.exe': 'Dota 2',
   'overwatch.exe': 'Overwatch 2',
   'cod.exe': 'Call of Duty',
+  'sp24-cod.exe': 'Call of Duty: Black Ops 6',
+  'blackops6.exe': 'Call of Duty: Black Ops 6',
+  'modernwarfare.exe': 'Call of Duty: Modern Warfare',
+  'iw8ship.exe': 'Call of Duty: Warzone',
+  'iw9ship.exe': 'Call of Duty: Warzone',
   'gta5.exe': 'Grand Theft Auto V',
+  'gta5_enhanced.exe': 'Grand Theft Auto V',
   'fivem.exe': 'FiveM',
+  'fivem_gtaprocess.exe': 'FiveM',
+  'rdr2.exe': 'Red Dead Redemption 2',
   'eldenring.exe': 'Elden Ring',
   'cyberpunk2077.exe': 'Cyberpunk 2077',
   'rocketleague.exe': 'Rocket League',
   'rainbowsix.exe': 'Rainbow Six Siege',
+  'rainbowsix_vulkan.exe': 'Rainbow Six Siege',
+  'rainbowsix_be.exe': 'Rainbow Six Siege',
   'javaw.exe': 'Minecraft',
   'minecraft.windows.exe': 'Minecraft',
   'robloxplayerbeta.exe': 'Roblox',
   'escapefromtarkov.exe': 'Escape from Tarkov',
+  'escapefromtarkovarena.exe': 'Escape from Tarkov: Arena',
   'helldivers2.exe': 'Helldivers 2',
   'marvel-win64-shipping.exe': 'Marvel Rivals',
   'deadlock.exe': 'Deadlock',
   'rustclient.exe': 'Rust',
   'tslgame.exe': 'PUBG: Battlegrounds',
   'dayz_x64.exe': 'DayZ',
-  'bg3.exe': 'Baldur\'s Gate 3',
-  'bg3_dx11.exe': 'Baldur\'s Gate 3',
+  'bg3.exe': "Baldur's Gate 3",
+  'bg3_dx11.exe': "Baldur's Gate 3",
   'genshinimpact.exe': 'Genshin Impact',
+  'starrail.exe': 'Honkai: Star Rail',
+  'zenlesszonezero.exe': 'Zenless Zone Zero',
+  'client-win64-shipping.exe': 'Wuthering Waves',
   'diablo iv.exe': 'Diablo IV',
+  'pathofexile.exe': 'Path of Exile',
   'pathofexile_x64.exe': 'Path of Exile',
+  'pathofexile2.exe': 'Path of Exile 2',
+  'pathofexile2_x64.exe': 'Path of Exile 2',
   'wow.exe': 'World of Warcraft',
+  'wowclassic.exe': 'World of Warcraft Classic',
   'destiny2.exe': 'Destiny 2',
   'warframe.x64.exe': 'Warframe',
   'forzahorizon5.exe': 'Forza Horizon 5',
+  'forza_gaming.desktop.x64_release_final.exe': 'Forza Motorsport',
   'fc24.exe': 'EA Sports FC 24',
   'fc25.exe': 'EA Sports FC 25',
   'fc26.exe': 'EA Sports FC 26',
+  'bf2042.exe': 'Battlefield 2042',
+  'bfv.exe': 'Battlefield V',
+  'bf1.exe': 'Battlefield 1',
+  'discovery.exe': 'The Finals',
+  'palworld-win64-shipping.exe': 'Palworld',
+  'b1-win64-shipping.exe': 'Black Myth: Wukong',
+  'deltaforceclient-win64-shipping.exe': 'Delta Force',
+  'readyornot-win64-shipping.exe': 'Ready or Not',
+  'huntgame.exe': 'Hunt: Showdown 1896',
+  'deadbydaylight-win64-shipping.exe': 'Dead by Daylight',
+  'aces.exe': 'War Thunder',
+  'worldoftanks.exe': 'World of Tanks',
+  'worldofwarships64.exe': 'World of Warships',
+  'monsterhunterwilds.exe': 'Monster Hunter Wilds',
+  'monsterhunterworld.exe': 'Monster Hunter: World',
+  'stalker2-win64-shipping.exe': 'S.T.A.L.K.E.R. 2',
+  'warhammer 40000 space marine 2 - retail.exe': 'Space Marine 2',
+  'lethal company.exe': 'Lethal Company',
+  'repo.exe': 'R.E.P.O.',
+  'phasmophobia.exe': 'Phasmophobia',
+  'schedule i.exe': 'Schedule I',
+  'hogwartslegacy.exe': 'Hogwarts Legacy',
+  'starcitizen.exe': 'Star Citizen',
+  'sotgame.exe': 'Sea of Thieves',
+  'haloinfinite.exe': 'Halo Infinite',
+  'doometernalx64vk.exe': 'DOOM Eternal',
+  'beamng.drive.x64.exe': 'BeamNG.drive',
+  'acs.exe': 'Assetto Corsa',
+  'ac2-win64-shipping.exe': 'Assetto Corsa Competizione',
+  'iracingsim64dx11.exe': 'iRacing',
+  'eurotrucks2.exe': 'Euro Truck Simulator 2',
+  'amtrucks.exe': 'American Truck Simulator',
+  'flightsimulator.exe': 'Microsoft Flight Simulator',
+  'flightsimulator2024.exe': 'Microsoft Flight Simulator 2024',
+  'osu!.exe': 'osu!',
+  'geometrydash.exe': 'Geometry Dash',
+  'stardew valley.exe': 'Stardew Valley',
+  'terraria.exe': 'Terraria',
+  'factorio.exe': 'Factorio',
+  'factorygame-win64-shipping.exe': 'Satisfactory',
+  'nms.exe': "No Man's Sky",
+  'among us.exe': 'Among Us',
+  'fallguys_client_game.exe': 'Fall Guys',
+  'streetfighter6.exe': 'Street Fighter 6',
+  'polaris-win64-shipping.exe': 'Tekken 8',
+  'mk12.exe': 'Mortal Kombat 1',
+  'squadgame.exe': 'Squad',
+  'hll-win64-shipping.exe': 'Hell Let Loose',
+  'armareforgersteam.exe': 'Arma Reforger',
+  'chivalry2-win64-shipping.exe': 'Chivalry 2',
+  'once_human.exe': 'Once Human',
+  'm1-win64-shipping.exe': 'The First Descendant',
+  'fragpunk.exe': 'FragPunk',
+  'gzwclientsteam-win64-shipping.exe': 'Gray Zone Warfare',
+  'uagame.exe': 'Arena Breakout: Infinite',
+  'splitfiction.exe': 'Split Fiction',
+  'left4dead2.exe': 'Left 4 Dead 2',
+  'hl2.exe': 'Half-Life 2',
+  'portal2.exe': 'Portal 2',
+  'witcher3.exe': 'The Witcher 3',
+  'skyrimse.exe': 'Skyrim Special Edition',
+  'fallout4.exe': 'Fallout 4',
+  'starfield.exe': 'Starfield',
+  'hearthstone.exe': 'Hearthstone',
+  'mtga.exe': 'MTG Arena',
+  'smite2-win64-shipping.exe': 'SMITE 2',
+  'remnant2-win64-shipping.exe': 'Remnant II',
+  'pioneergame.exe': 'ARC Raiders',
 };
+
+const KNOWN_GAME_TITLE_KEYWORDS = Object.values(GAME_PROCESS_MAP)
+  .map((title) => ({ title, lower: title.toLowerCase() }))
+  .filter((item, idx, arr) => arr.findIndex((x) => x.lower === item.lower) === idx);
+
+function cleanDesktopWindowTitle(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/\s*\((?:64-bit|32-bit|DX11|DX12|DirectX\s*\d+|Vulkan|OpenGL)[^)]*\)/gi, '')
+    .replace(/\s*[-–—]\s*(?:Direct3D|DirectX|Vulkan|OpenGL)\s*\d*.*$/i, '')
+    .replace(/[™®©]/g, '')
+    .trim();
+  const lower = cleaned.toLowerCase();
+  if (
+    !cleaned ||
+    cleaned.length < 2 ||
+    lower === 'n/a' ||
+    lower === 'program manager' ||
+    lower === 'settings' ||
+    lower === 'windows input experience' ||
+    lower.startsWith('kexo studio')
+  ) {
+    return '';
+  }
+  return cleaned.slice(0, 72);
+}
+
+function inferDesktopGameFromProcess(rawProc, rawWinTitle) {
+  const proc = String(rawProc || '').trim().toLowerCase();
+  if (!proc) return null;
+  if (GAME_PROCESS_MAP[proc]) return GAME_PROCESS_MAP[proc];
+  const ueMatch = proc.match(/^([a-z0-9 _.-]+?)-(?:win64|wingdk|win32)-(?:shipping|test)(?:-[a-z0-9]+)?\.exe$/i);
+  if (ueMatch) {
+    const cleanWin = cleanDesktopWindowTitle(rawWinTitle);
+    if (cleanWin) return cleanWin;
+    const slug = ueMatch[1].replace(/client$/i, '').replace(/game$/i, '').replace(/[-_]+/g, ' ').trim();
+    if (slug.length >= 2) {
+      return slug
+        .split(/\s+/)
+        .map((w) => (w.length <= 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+        .join(' ');
+    }
+  }
+  return null;
+}
+
+function matchWindowTitleToGame(rawName) {
+  const clean = cleanDesktopWindowTitle(rawName);
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  for (let i = 0; i < KNOWN_GAME_TITLE_KEYWORDS.length; i++) {
+    const entry = KNOWN_GAME_TITLE_KEYWORDS[i];
+    if (lower === entry.lower || lower.includes(entry.lower)) {
+      return entry.title;
+    }
+  }
+  if (/(?:directx|direct3d|vulkan|dx11|dx12|opengl|64-bit)/i.test(String(rawName || ''))) {
+    return clean;
+  }
+  return null;
+}
+
+function parseCsvLine(line) {
+  const fields = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      fields.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
 
 /** Active native Node.js FileHandle disk writers for 100GB+ zero-RAM crash-proof recording */
 const activeDiskStreams = new Map();
@@ -1024,36 +1201,118 @@ function destroyHudWindow() {
   hudWindow = null;
 }
 
+function emitDetectedGameUpdate() {
+  const payload = {
+    detectedGame: detectedGameTitle || null,
+    processName: detectedGameProcess || null,
+    windowTitle: detectedGameWindowTitle || null,
+    runningGames: detectedRunningGames,
+  };
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    try {
+      mainWindow.webContents.send('kexo:game-detected', payload);
+    } catch {
+      // ignore closed renderer
+    }
+  }
+  syncHudWindow();
+}
+
 function startGameDetectionLoop() {
-  if (!IS_WIN || gameDetectTimer) return;
+  if (gameDetectTimer) return;
+  let lastSignature = '';
+
+  const applyDetectedList = (foundGames) => {
+    const primary = foundGames[0] || null;
+    const nextTitle = primary ? primary.title : '';
+    const nextProc = primary ? primary.processName : '';
+    const nextWin = primary ? primary.windowTitle || '' : '';
+    const sig = `${nextTitle}|${nextProc}|${foundGames.map((g) => g.title).join(',')}`;
+    detectedGameTitle = nextTitle;
+    detectedGameProcess = nextProc;
+    detectedGameWindowTitle = nextWin;
+    detectedRunningGames = foundGames;
+    if (sig !== lastSignature) {
+      lastSignature = sig;
+      emitDetectedGameUpdate();
+    }
+  };
+
   const scan = () => {
     if (isQuitting) return;
-    execFile(
-      'tasklist',
-      ['/FO', 'CSV', '/NH'],
-      { windowsHide: true, timeout: 3000, maxBuffer: 2 * 1024 * 1024 },
-      (err, stdout) => {
-        if (err || !stdout) return;
-        let found = '';
-        const lines = stdout.split(/\r?\n/);
-        for (let i = 0; i < lines.length; i++) {
-          const m = lines[i].match(/^"([^"]+)"/);
-          if (!m) continue;
-          const proc = m[1].toLowerCase();
-          if (GAME_PROCESS_MAP[proc]) {
-            found = GAME_PROCESS_MAP[proc];
-            break;
+    if (IS_WIN) {
+      execFile(
+        'tasklist',
+        ['/V', '/FO', 'CSV', '/NH'],
+        { windowsHide: true, timeout: 4000, maxBuffer: 4 * 1024 * 1024 },
+        (err, stdout) => {
+          const foundMap = new Map();
+          if (!err && stdout) {
+            const lines = stdout.split(/\r?\n/);
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i].trim();
+              if (!line) continue;
+              const cols = parseCsvLine(line);
+              const proc = (cols[0] || '').trim();
+              const winTitle = (cols[8] || '').trim();
+              const inferred = inferDesktopGameFromProcess(proc, winTitle);
+              if (inferred && !foundMap.has(inferred.toLowerCase())) {
+                foundMap.set(inferred.toLowerCase(), {
+                  title: inferred,
+                  processName: proc,
+                  windowTitle: cleanDesktopWindowTitle(winTitle) || null,
+                });
+              }
+            }
+          }
+          // Fallback: also check open window titles via desktopCapturer if tasklist missed a custom launcher game
+          if (foundMap.size === 0) {
+            desktopCapturer
+              .getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } })
+              .then((sources) => {
+                for (const s of sources) {
+                  const matched = matchWindowTitleToGame(s.name);
+                  if (matched && !foundMap.has(matched.toLowerCase())) {
+                    foundMap.set(matched.toLowerCase(), {
+                      title: matched,
+                      processName: '',
+                      windowTitle: cleanDesktopWindowTitle(s.name) || s.name,
+                    });
+                  }
+                }
+                applyDetectedList(Array.from(foundMap.values()));
+              })
+              .catch(() => applyDetectedList(Array.from(foundMap.values())));
+          } else {
+            applyDetectedList(Array.from(foundMap.values()));
           }
         }
-        if (found !== detectedGameTitle) {
-          detectedGameTitle = found;
-          syncHudWindow();
+      );
+      return;
+    }
+
+    // macOS & Linux: scan visible window titles for running games
+    desktopCapturer
+      .getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } })
+      .then((sources) => {
+        const foundMap = new Map();
+        for (const s of sources) {
+          const matched = matchWindowTitleToGame(s.name);
+          if (matched && !foundMap.has(matched.toLowerCase())) {
+            foundMap.set(matched.toLowerCase(), {
+              title: matched,
+              processName: '',
+              windowTitle: cleanDesktopWindowTitle(s.name) || s.name,
+            });
+          }
         }
-      }
-    );
+        applyDetectedList(Array.from(foundMap.values()));
+      })
+      .catch(() => {});
   };
+
   scan();
-  gameDetectTimer = setInterval(scan, 4000);
+  gameDetectTimer = setInterval(scan, 2500);
 }
 
 function stopGameDetectionLoop() {
@@ -1317,29 +1576,41 @@ function registerDynamicGlobalHotkeys(config) {
 }
 
 function setupDisplayCaptureHandler() {
-  // Native Electron display/game capture without Chrome's floating "is sharing your screen" bar
+  // Native Electron display/game capture honoring the exact Game Window or Display chosen in Kexo Studio
   session.defaultSession.setDisplayMediaRequestHandler(
     async (_request, callback) => {
       try {
         const sources = await desktopCapturer.getSources({
-          types: ['screen', 'window'],
-          thumbnailSize: { width: 320, height: 180 },
+          types: ['window', 'screen'],
+          thumbnailSize: { width: 1, height: 1 },
         });
-        const primaryScreen =
-          sources.find((s) => s.id.startsWith('screen:')) || sources[0];
-        if (!primaryScreen) {
+        let chosen = null;
+        if (pendingCaptureSourceId) {
+          chosen = sources.find((s) => s.id === pendingCaptureSourceId) || null;
+          pendingCaptureSourceId = null;
+        }
+        if (!chosen && detectedGameTitle) {
+          const needle = detectedGameTitle.toLowerCase();
+          chosen =
+            sources.find(
+              (s) => !s.id.startsWith('screen:') && s.name.toLowerCase().includes(needle)
+            ) || null;
+        }
+        if (!chosen) {
+          chosen = sources.find((s) => s.id.startsWith('screen:')) || sources[0];
+        }
+        if (!chosen) {
           callback({});
           return;
         }
         callback({
-          video: primaryScreen,
+          video: chosen,
           audio: IS_WIN ? 'loopback' : undefined,
         });
       } catch {
         callback({});
       }
-    },
-    { useSystemPicker: IS_MAC }
+    }
   );
 }
 
@@ -1937,16 +2208,54 @@ function setupIpcHandlers() {
 
   ipcMain.handle('kexo:get-capture-sources', async () => {
     const sources = await desktopCapturer.getSources({
-      types: ['screen', 'window'],
-      thumbnailSize: { width: 320, height: 180 },
+      types: ['window', 'screen'],
+      thumbnailSize: { width: 420, height: 236 },
+      fetchWindowIcons: true,
     });
-    return sources.map((s) => ({
-      id: s.id,
-      name: s.name,
-      isScreen: s.id.startsWith('screen:'),
-      thumbnailDataUrl: s.thumbnail.toDataURL(),
-    }));
+    const detectedLower = (detectedGameTitle || '').toLowerCase();
+    return sources
+      .filter((s) => {
+        const name = (s.name || '').trim();
+        const lower = name.toLowerCase();
+        if (!name) return false;
+        if (s.id.startsWith('screen:')) return true;
+        if (lower.startsWith('kexo studio') || lower === 'program manager' || lower === 'windows input experience') {
+          return false;
+        }
+        return true;
+      })
+      .map((s) => {
+        const isScreen = s.id.startsWith('screen:');
+        const matchedTitle = !isScreen ? matchWindowTitleToGame(s.name) : null;
+        const matchesActiveDetected =
+          !isScreen &&
+          Boolean(detectedLower) &&
+          (s.name.toLowerCase().includes(detectedLower) ||
+            (detectedGameWindowTitle && s.name.toLowerCase().includes(detectedGameWindowTitle.toLowerCase())));
+        const isLikelyGame = Boolean(matchedTitle || matchesActiveDetected);
+        return {
+          id: s.id,
+          name: s.name,
+          isScreen,
+          isLikelyGame,
+          detectedGameTitle: matchesActiveDetected ? detectedGameTitle : matchedTitle,
+          thumbnailDataUrl: s.thumbnail ? s.thumbnail.toDataURL() : '',
+          appIconDataUrl: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '',
+        };
+      });
   });
+
+  ipcMain.handle('kexo:select-capture-source', (_event, sourceId) => {
+    pendingCaptureSourceId = typeof sourceId === 'string' && sourceId.trim() ? sourceId.trim() : null;
+    return { ok: true, sourceId: pendingCaptureSourceId };
+  });
+
+  ipcMain.handle('kexo:get-detected-game', () => ({
+    detectedGame: detectedGameTitle || null,
+    processName: detectedGameProcess || null,
+    windowTitle: detectedGameWindowTitle || null,
+    runningGames: detectedRunningGames,
+  }));
 
   ipcMain.handle('kexo:pick-recording-folder', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };

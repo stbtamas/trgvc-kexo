@@ -905,7 +905,13 @@ export class StudioMediaEngine {
   public async startDisplayCapture(
     desktopChannel?: AudioChannel,
     onEnded?: () => void,
-    targetCapture?: { width?: number; height?: number; fps?: number }
+    targetCapture?: {
+      width?: number;
+      height?: number;
+      fps?: number;
+      sourceId?: string;
+      sourceLabel?: string;
+    }
   ): Promise<{ ok: boolean; label?: string; error?: string }> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
       return { ok: false, error: 'Screen capture is not supported in this browser environment.' };
@@ -915,9 +921,25 @@ export class StudioMediaEngine {
       const targetW = Math.min(7680, Math.max(1280, Math.round(targetCapture?.width || 3840)));
       const targetH = Math.min(4320, Math.max(720, Math.round(targetCapture?.height || 2160)));
       const targetFps = Math.min(120, Math.max(30, Math.round(targetCapture?.fps || 60)));
+
+      const desktopBridge =
+        typeof window !== 'undefined'
+          ? (window as Window & {
+              kexoDesktop?: {
+                selectCaptureSource?: (id: string | null) => Promise<{ ok: boolean }>;
+              };
+            }).kexoDesktop
+          : undefined;
+
+      const selectDesktopSourceIfNeeded = async () => {
+        if (targetCapture?.sourceId && desktopBridge?.selectCaptureSource) {
+          await desktopBridge.selectCaptureSource(targetCapture.sourceId).catch(() => {});
+        }
+      };
+
       const displayOpts = {
         video: {
-          frameRate: { ideal: targetFps, min: Math.min(60, targetFps), max: Math.max(120, targetFps) },
+          frameRate: { ideal: targetFps, max: Math.max(120, targetFps) },
           width: { ideal: targetW, max: Math.max(3840, targetW) },
           height: { ideal: targetH, max: Math.max(2160, targetH) },
         },
@@ -927,7 +949,23 @@ export class StudioMediaEngine {
         preferCurrentTab: false,
       } as DisplayMediaStreamOptions;
 
-      const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
+      let stream: MediaStream;
+      try {
+        await selectDesktopSourceIfNeeded();
+        stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
+      } catch (firstErr) {
+        const errName = firstErr instanceof DOMException ? firstErr.name : '';
+        if (errName === 'NotAllowedError' || errName === 'AbortError') {
+          throw firstErr;
+        }
+        // Retry once with relaxed video-only constraints so alt-tabbed / low-menu-FPS game windows still capture cleanly
+        await selectDesktopSourceIfNeeded();
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: targetFps } },
+          audio: false,
+        });
+      }
+
       this.displayStream = stream;
       this.displayVideo.srcObject = stream;
       await this.displayVideo.play().catch(() => {});
@@ -951,7 +989,7 @@ export class StudioMediaEngine {
           onEnded?.();
         };
       }
-      return { ok: true, label: videoTrack?.label || 'Live Display' };
+      return { ok: true, label: targetCapture?.sourceLabel || videoTrack?.label || 'Live Display' };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Screen capture permission denied.';
       return { ok: false, error: msg };

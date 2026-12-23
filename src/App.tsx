@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AutoUpdaterModal } from './components/AutoUpdaterModal';
+import { CaptureSourcePickerModal } from './components/CaptureSourcePickerModal';
 import { DesktopInstallerModal } from './components/DesktopInstallerModal';
 import { FriendsView } from './components/FriendsView';
 import { GuestJoinView } from './components/GuestJoinView';
@@ -48,6 +49,7 @@ import {
 } from './lib/firebase';
 import { CompanionHotkeyAction } from './utils/companionBridge';
 import { DiskWriteTelemetry } from './utils/diskRecording';
+import { CaptureSourceItem, DetectedGamePayload } from './utils/gameCaptureHelper';
 import {
   evaluateDiskSpaceHealth,
   formatRecoveredOpfsName,
@@ -342,6 +344,12 @@ export default function App() {
   const [pinnedChat, setPinnedChat] = useState<PinnedChatOverlay | null>(null);
   const [installerOpen, setInstallerOpen] = useState(false);
   const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [capturePickerOpen, setCapturePickerOpen] = useState(false);
+  const [captureSources, setCaptureSources] = useState<CaptureSourceItem[]>([]);
+  const [captureSourcesLoading, setCaptureSourcesLoading] = useState(false);
+  const [captureSourcesError, setCaptureSourcesError] = useState<string | null>(null);
+  const [capturingSourceId, setCapturingSourceId] = useState<string | null>(null);
+  const lastDesktopDetectedGameRef = useRef<string | null>(null);
   const [studioLiveFps, setStudioLiveFps] = useState<number>(() => INITIAL_STUDIO_STATE.settings.fps);
   const [diskTelemetry, setDiskTelemetry] = useState<DiskWriteTelemetry | null>(null);
   const [recoverableSessions, setRecoverableSessions] = useState<RecoverableOpfsRecording[]>([]);
@@ -1480,6 +1488,74 @@ export default function App() {
     state.settings.resolution,
   ]);
 
+  const loadDesktopCaptureSources = useCallback(async () => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.getCaptureSources) return;
+    setCaptureSourcesLoading(true);
+    setCaptureSourcesError(null);
+    try {
+      const sources = await api.getCaptureSources();
+      setCaptureSources(Array.isArray(sources) ? sources : []);
+    } catch (err) {
+      setCaptureSourcesError(
+        err instanceof Error ? err.message : 'Unable to enumerate open game windows and displays.'
+      );
+    } finally {
+      setCaptureSourcesLoading(false);
+    }
+  }, []);
+
+  const handleSelectCaptureSource = useCallback(
+    async (source: CaptureSourceItem) => {
+      const engine = mediaEngineRef.current;
+      if (!engine) return;
+      setCapturingSourceId(source.id);
+      setCaptureSourcesError(null);
+      const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
+      const outRes = resolveOutputResolution(state.settings);
+      const preferredLabel = source.detectedGameTitle || source.name;
+      const res = await engine.startDisplayCapture(
+        desktopCh,
+        () => {
+          setDisplayLive(false);
+          flashStatus('Capture window closed');
+        },
+        {
+          width: outRes.width,
+          height: outRes.height,
+          fps: state.settings.fps,
+          sourceId: source.id,
+          sourceLabel: preferredLabel,
+        }
+      );
+      setCapturingSourceId(null);
+      if (res.ok) {
+        setCapturePickerOpen(false);
+        setDisplayLive(true);
+        const detected =
+          source.detectedGameTitle ||
+          (state.settings.autoDetectGame && res.label
+            ? detectGameTitleFromTrackLabel(res.label)
+            : null);
+        if (detected && state.settings.autoDetectGame) {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, activeGameName: detected },
+          }));
+          flashStatus(`Capturing game: ${detected}`);
+          return;
+        }
+        flashStatus(`Capturing: ${res.label || preferredLabel}`);
+      } else {
+        setCaptureSourcesError(
+          res.error ||
+            'Could not capture that window. Try switching the game to Borderless Fullscreen or choose a Display.'
+        );
+      }
+    },
+    [flashStatus, state.audioChannels, state.settings]
+  );
+
   const handleToggleDisplayCapture = useCallback(async () => {
     const engine = mediaEngineRef.current;
     if (!engine) return;
@@ -1489,6 +1565,16 @@ export default function App() {
       flashStatus('Game / screen capture stopped');
       return;
     }
+
+    // On Native Desktop (Electron), open the live Game & Display Capture Picker so the user sees
+    // detected games, open windows, and monitors with live thumbnails instead of silently locking to Screen 1.
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (desktopApi?.isNativeDesktop && typeof desktopApi.getCaptureSources === 'function') {
+      setCapturePickerOpen(true);
+      void loadDesktopCaptureSources();
+      return;
+    }
+
     const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
     const outRes = resolveOutputResolution(state.settings);
     const res = await engine.startDisplayCapture(
@@ -1523,6 +1609,7 @@ export default function App() {
   }, [
     displayLive,
     flashStatus,
+    loadDesktopCaptureSources,
     state.audioChannels,
     state.settings,
   ]);
@@ -2980,6 +3067,30 @@ export default function App() {
         };
       });
 
+      const macroPluginActive = state.plugins.some(
+        (p) => p.id === 'obs-advanced-scene-switcher' && p.installed && p.enabled
+      );
+      if (macroPluginActive) {
+        const triggered = evaluateMacros(state.macros, 'on-game-detected');
+        for (const macro of triggered) {
+          if (macro.action === 'switch-scene' && macro.targetSceneId) {
+            setState((prev) =>
+              prev.scenes.some((s) => s.id === macro.targetSceneId)
+                ? { ...prev, activeSceneId: macro.targetSceneId! }
+                : prev
+            );
+          } else if (macro.action === 'show-hud') {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                privateHud: { ...prev.settings.privateHud, enabled: true },
+              },
+            }));
+          }
+        }
+      }
+
       if (state.settings.autoRecordReplayBuffer && !replayBufferActive) {
         handleToggleReplayBuffer();
       }
@@ -2999,6 +3110,8 @@ export default function App() {
       isRecording,
       replayBufferActive,
       startRecordingNow,
+      state.macros,
+      state.plugins,
       state.settings.autoRecordOnGameLaunch,
       state.settings.autoRecordReplayBuffer,
     ]
@@ -3287,7 +3400,36 @@ export default function App() {
     state.audioChannels.find((c) => c.id === 'ch-mic')?.muted
   );
 
-  useNativeDesktopBridge({
+  const handleDesktopGameDetected = useCallback(
+    (payload: DetectedGamePayload) => {
+      const prevGame = lastDesktopDetectedGameRef.current;
+      const nextGame = payload.detectedGame || null;
+      lastDesktopDetectedGameRef.current = nextGame;
+
+      if (nextGame && nextGame !== prevGame) {
+        if (state.settings.autoDetectGame) {
+          handleCompanionGameDetected(nextGame);
+        }
+        if (capturePickerOpen) {
+          void loadDesktopCaptureSources();
+        }
+      } else if (!nextGame && prevGame) {
+        handleCompanionGameExited(prevGame);
+        if (capturePickerOpen) {
+          void loadDesktopCaptureSources();
+        }
+      }
+    },
+    [
+      capturePickerOpen,
+      handleCompanionGameDetected,
+      handleCompanionGameExited,
+      loadDesktopCaptureSources,
+      state.settings.autoDetectGame,
+    ]
+  );
+
+  const { detectedDesktopGame } = useNativeDesktopBridge({
     syncState: {
       isRecording,
       isPaused,
@@ -3320,6 +3462,7 @@ export default function App() {
     hotkeysEnabled: state.settings.hotkeysEnabled,
     hotkeys: state.settings.hotkeys,
     onHotkeyAction: handleCompanionHotkey,
+    onGameDetected: handleDesktopGameDetected,
     onCrashRecovery: (info) => {
       const savedCount = info.savedFiles.length;
       if (savedCount > 0) {
@@ -3940,7 +4083,9 @@ export default function App() {
           onOpenSettings={() => setActiveTab('settings')}
           companionConnected={companionConnected}
           isFloatingHudOpen={isFloatingHudOpen}
-          modalOpen={installerOpen || updaterOpen || remoteDeckOpen || guestRoomOpen}
+          modalOpen={
+            installerOpen || updaterOpen || remoteDeckOpen || guestRoomOpen || capturePickerOpen
+          }
           diskTargetInfo={diskTargetInfo}
           diskTelemetry={diskTelemetry}
           diskSpaceHealth={diskSpaceHealth}
@@ -4392,6 +4537,26 @@ export default function App() {
             }
           }
           setGuestRoute({ isGuest: true, roomId: guestRoomId });
+        }}
+      />
+
+      <CaptureSourcePickerModal
+        isOpen={capturePickerOpen}
+        sources={captureSources}
+        isLoading={captureSourcesLoading}
+        error={captureSourcesError}
+        detectedGameTitle={detectedDesktopGame?.detectedGame || null}
+        capturingSourceId={capturingSourceId}
+        onSelectSource={(src) => {
+          void handleSelectCaptureSource(src);
+        }}
+        onRefresh={() => {
+          void loadDesktopCaptureSources();
+        }}
+        onClose={() => {
+          if (!capturingSourceId) {
+            setCapturePickerOpen(false);
+          }
         }}
       />
 

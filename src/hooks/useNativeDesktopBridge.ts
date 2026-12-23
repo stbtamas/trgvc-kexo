@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StudioSettings } from '../types/studio';
 import { CompanionHotkeyAction } from '../utils/companionBridge';
+import { CaptureSourceItem, DetectedGamePayload } from '../utils/gameCaptureHelper';
 
 export interface NativeDesktopSyncState {
   isRecording: boolean;
@@ -96,9 +97,12 @@ export interface NativeDesktopBridgeApi {
     enabled: boolean;
     hotkeys: StudioSettings['hotkeys'];
   }) => Promise<{ ok: boolean; registered: Record<string, boolean> }>;
-  getCaptureSources: () => Promise<
-    Array<{ id: string; name: string; isScreen: boolean; thumbnailDataUrl: string }>
-  >;
+  getCaptureSources: () => Promise<CaptureSourceItem[]>;
+  selectCaptureSource?: (
+    sourceId: string | null
+  ) => Promise<{ ok: boolean; sourceId?: string | null }>;
+  getDetectedGame?: () => Promise<DetectedGamePayload>;
+  onGameDetected?: (callback: (payload: DetectedGamePayload) => void) => () => void;
   pickRecordingFolder: () => Promise<{ ok: boolean; path?: string }>;
   openRecordingsFolder?: (
     dirPath?: string
@@ -239,6 +243,7 @@ interface UseNativeDesktopBridgeOptions {
   hotkeys: StudioSettings['hotkeys'];
   onHotkeyAction: (action: CompanionHotkeyAction) => void;
   onCrashRecovery?: (info: NativeCrashRecoveryInfo) => void;
+  onGameDetected?: (payload: DetectedGamePayload) => void;
 }
 
 export function useNativeDesktopBridge({
@@ -247,12 +252,16 @@ export function useNativeDesktopBridge({
   hotkeys,
   onHotkeyAction,
   onCrashRecovery,
+  onGameDetected,
 }: UseNativeDesktopBridgeOptions) {
   const [isNativeDesktop, setIsNativeDesktop] = useState(false);
   const [nativePlatform, setNativePlatform] = useState<string | null>(null);
+  const [detectedDesktopGame, setDetectedDesktopGame] = useState<DetectedGamePayload | null>(null);
   const recoveryCheckedRef = useRef(false);
   const onCrashRecoveryRef = useRef(onCrashRecovery);
   onCrashRecoveryRef.current = onCrashRecovery;
+  const onGameDetectedRef = useRef(onGameDetected);
+  onGameDetectedRef.current = onGameDetected;
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
@@ -273,14 +282,35 @@ export function useNativeDesktopBridge({
         .catch(() => {});
     }
 
-    const unsubscribe = api.onHotkey((payload) => {
+    if (api.getDetectedGame) {
+      void api
+        .getDetectedGame()
+        .then((payload) => {
+          if (payload) {
+            setDetectedDesktopGame(payload);
+            if (payload.detectedGame) {
+              onGameDetectedRef.current?.(payload);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsubscribeHotkey = api.onHotkey((payload) => {
       if (payload?.action) {
         onHotkeyAction(payload.action);
       }
     });
 
+    const unsubscribeGame = api.onGameDetected?.((payload) => {
+      if (!payload) return;
+      setDetectedDesktopGame(payload);
+      onGameDetectedRef.current?.(payload);
+    });
+
     return () => {
-      unsubscribe?.();
+      unsubscribeHotkey?.();
+      unsubscribeGame?.();
     };
   }, [onHotkeyAction]);
 
@@ -338,5 +368,6 @@ export function useNativeDesktopBridge({
   return {
     isNativeDesktop,
     nativePlatform,
+    detectedDesktopGame,
   };
 }

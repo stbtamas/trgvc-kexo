@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   syncState: (state) => ipcRenderer.invoke('kexo:sync-state', state),
   registerHotkeys: (config) => ipcRenderer.invoke('kexo:register-hotkeys', config),
   getCaptureSources: () => ipcRenderer.invoke('kexo:get-capture-sources'),
+  selectCaptureSource: (sourceId) => ipcRenderer.invoke('kexo:select-capture-source', sourceId),
+  getDetectedGame: () => ipcRenderer.invoke('kexo:get-detected-game'),
+  onGameDetected: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('kexo:game-detected', handler);
+    return () => ipcRenderer.removeListener('kexo:game-detected', handler);
+  },
   pickRecordingFolder: () => ipcRenderer.invoke('kexo:pick-recording-folder'),
   openRecordingsFolder: (dirPath) => ipcRenderer.invoke('kexo:open-recordings-folder', dirPath),
   openFile: (filePath) => ipcRenderer.invoke('kexo:open-file', filePath),
