@@ -111,12 +111,32 @@ export function buildNativeGpuCapturePlan(opts: {
         : 'nv12';
 
   const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-y'];
+  const hasWinAudio = Boolean(opts.audioInputDevice && isWin);
+
+  // Input streams MUST precede filter_complex and output mappings in FFmpeg
+  if (hasWinAudio) {
+    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${opts.audioInputDevice}`);
+  }
 
   if (captureBackend === 'ddagrab') {
-    args.push(
-      '-filter_complex',
-      `ddagrab=framerate=${safeFps}:draw_mouse=1,hwdownload,format=bgra,scale=${safeW}:${safeH}:flags=lanczos,format=${pixelFormat}[vout]`
-    );
+    const ddaFmt = bitDepth === 10 ? 'x2bgr10' : 'bgra';
+    if (encoder.endsWith('_nvenc')) {
+      // Zero-copy VRAM-only path: DXGI Desktop Duplication -> D3D11 surface -> NVENC (no CPU hwdownload/lanczos!)
+      args.push(
+        '-filter_complex',
+        `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt}[vout]`
+      );
+    } else {
+      // Fast hardware-friendly conversion without slow CPU Lanczos downscaling
+      args.push(
+        '-filter_complex',
+        `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}[vout]`
+      );
+    }
+    args.push('-map', '[vout]');
+    if (hasWinAudio) {
+      args.push('-map', '0:a:0');
+    }
   } else if (captureBackend === 'gdigrab') {
     args.push(
       '-f',
@@ -128,8 +148,11 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       'desktop',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=lanczos,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
     );
+    if (hasWinAudio) {
+      args.push('-map', '1:v:0', '-map', '0:a:0');
+    }
   } else if (captureBackend === 'avfoundation') {
     args.push(
       '-f',
@@ -139,9 +162,9 @@ export function buildNativeGpuCapturePlan(opts: {
       '-capture_cursor',
       '1',
       '-i',
-      '1:none',
+      '1:0',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=lanczos,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
     );
   } else {
     args.push(
@@ -152,16 +175,12 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       ':0.0',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=lanczos,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
     );
   }
 
-  if (captureBackend === 'ddagrab') {
-    args.push('-map', '[vout]');
-  }
-
-  if (opts.audioInputDevice && isWin) {
-    args.push('-f', 'dshow', '-i', `audio=${opts.audioInputDevice}`, '-c:a', 'aac', '-b:a', '320k', '-ar', '48000');
+  if (hasWinAudio || captureBackend === 'avfoundation') {
+    args.push('-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2');
   }
 
   args.push('-c:v', encoder);
@@ -169,9 +188,13 @@ export function buildNativeGpuCapturePlan(opts: {
   if (encoder.endsWith('_nvenc')) {
     args.push(
       '-preset',
-      'p5',
+      'p4',
       '-tune',
-      'hq',
+      'll',
+      '-zerolatency',
+      '1',
+      '-bf',
+      '0',
       '-rc',
       'vbr',
       '-cq',
@@ -185,8 +208,10 @@ export function buildNativeGpuCapturePlan(opts: {
     );
   } else if (encoder.endsWith('_amf')) {
     args.push(
+      '-usage',
+      'lowlatency',
       '-quality',
-      'quality',
+      'speed',
       '-rc',
       'vbr_latency',
       '-b:v',
@@ -197,7 +222,9 @@ export function buildNativeGpuCapturePlan(opts: {
   } else if (encoder.endsWith('_qsv')) {
     args.push(
       '-preset',
-      'medium',
+      'veryfast',
+      '-low_power',
+      '1',
       '-global_quality',
       String(safeCq),
       '-b:v',
@@ -208,13 +235,16 @@ export function buildNativeGpuCapturePlan(opts: {
   } else if (encoder.endsWith('_videotoolbox')) {
     args.push('-b:v', `${safeBitrate}k`, '-realtime', 'true');
   } else {
-    args.push('-preset', 'veryfast', '-crf', String(safeCq), '-maxrate', `${safeBitrate}k`, '-bufsize', `${safeBitrate * 2}k`);
+    args.push('-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', String(safeCq), '-maxrate', `${safeBitrate}k`, '-bufsize', `${safeBitrate * 2}k`);
   }
 
-  args.push('-g', String(gop), '-keyint_min', String(gop));
+  args.push('-g', String(gop), '-keyint_min', String(gop), '-vsync', 'cfr', '-r', String(safeFps));
 
   if (bitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
-    args.push('-pix_fmt', 'p010le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc');
+    if (!encoder.endsWith('_nvenc') || captureBackend !== 'ddagrab') {
+      args.push('-pix_fmt', 'p010le');
+    }
+    args.push('-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc');
   }
 
   if (opts.crashSafeFragmented) {

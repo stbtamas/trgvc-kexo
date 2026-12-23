@@ -25,6 +25,7 @@ import { PluginsView } from './components/PluginsView';
 import { PresetsView } from './components/PresetsView';
 import { PromoLandingPage } from './components/PromoLandingPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { RecordingSetupModal } from './components/RecordingSetupModal';
 import { RecordingsView } from './components/RecordingsView';
 import { RemoteDeckModal } from './components/RemoteDeckModal';
 import { SettingsView } from './components/SettingsView';
@@ -345,6 +346,8 @@ export default function App() {
   const [installerOpen, setInstallerOpen] = useState(false);
   const [updaterOpen, setUpdaterOpen] = useState(false);
   const [capturePickerOpen, setCapturePickerOpen] = useState(false);
+  const [recordingSetupOpen, setRecordingSetupOpen] = useState(false);
+  const [activeCaptureLabel, setActiveCaptureLabel] = useState<string | null>(null);
   const [captureSources, setCaptureSources] = useState<CaptureSourceItem[]>([]);
   const [captureSourcesLoading, setCaptureSourcesLoading] = useState(false);
   const [captureSourcesError, setCaptureSourcesError] = useState<string | null>(null);
@@ -496,16 +499,39 @@ export default function App() {
     mediaEngineRef.current!.getDiskTargetInfo()
   );
 
-  // Hydrate persisted SSD folder (Electron localStorage/Cloud Sync or Web IndexedDB DirectoryHandle) on startup
+  // Hydrate persisted SSD folder (Electron desktop prefs + localStorage/Cloud Sync or Web IndexedDB DirectoryHandle) on startup
   useEffect(() => {
     const engine = mediaEngineRef.current;
     if (!engine) return;
     if (state.settings.recordingFolderPath) {
       engine.setNativeDiskDirectoryPath(state.settings.recordingFolderPath);
     }
-    void engine.hydratePersistedDiskTarget().then((info) => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    const hydrate = async () => {
+      if (desktopApi?.isNativeDesktop && desktopApi.getRecordingFolder) {
+        try {
+          const saved = await desktopApi.getRecordingFolder();
+          if (saved?.ok && saved.path) {
+            engine.setNativeDiskDirectoryPath(saved.path);
+            setState((prev) =>
+              prev.settings.recordingFolderPath === saved.path
+                ? prev
+                : {
+                    ...prev,
+                    settings: { ...prev.settings, recordingFolderPath: saved.path! },
+                  }
+            );
+          } else if (state.settings.recordingFolderPath && desktopApi.setRecordingFolder) {
+            void desktopApi.setRecordingFolder(state.settings.recordingFolderPath);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const info = await engine.hydratePersistedDiskTarget();
       setDiskTargetInfo(info);
-    });
+    };
+    void hydrate();
   }, [state.settings.recordingFolderPath]);
 
   const formatStatuses = useMemo(
@@ -559,6 +585,7 @@ export default function App() {
     const engine = mediaEngineRef.current;
     if (!engine) return;
     engine.clearDiskTarget();
+    void window.kexoDesktop?.setRecordingFolder?.(null).catch(() => {});
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, recordingFolderPath: undefined },
@@ -904,25 +931,25 @@ export default function App() {
         state.widgets.ticker.enabled ||
         state.widgets.timer.enabled
     );
-    const directPassthrough =
-      state.settings.hdrToneMapping === 'off' &&
-      shouldUseDirectDisplayPassthrough({
-        displayLive: engine.isDisplayLive(),
-        zeroCopyCapture: state.settings.zeroCopyCapture,
-        privacyShieldActive,
-        cameraLive: engine.isCameraLive(),
-        secondaryCameraLive: engine.isSecondaryCameraLive(),
-        guestLive: engine.isGuestLive(),
-        hasVisibleOverlaySources,
-        hasActiveWidgetsOrCaptions,
-        hasActiveAlertsOrReplay: Boolean(activeAlert || instantReplayFeed || pinnedChat),
-        isVerticalOutput: outRes.height > outRes.width,
-      });
-
-    // Native Desktop GPU Direct Capture Engine (AV1 / HEVC 10-bit via DXGI ddagrab -> SSD fMP4)
     const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    const captureMode =
+      state.settings.recordingCaptureMode ||
+      (state.settings.nativeGpuDirectCapture ? 'native-gpu-ffmpeg' : 'direct-game');
+    const chosenNativeDir =
+      engine.getNativeDiskDirectoryPath() || state.settings.recordingFolderPath || undefined;
+
+    // Auto-connect Microphone if user enabled "Record Microphone" in Recording Setup
+    if (state.settings.recordMicAudio && !engine.isMicLive()) {
+      const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+      const micRes = await engine.startMicCapture(micCh, state.settings.selectedMicDeviceId || undefined);
+      if (micRes.ok) {
+        setMicLive(true);
+      }
+    }
+
+    // Native Desktop GPU Direct Capture Engine (AV1 / HEVC / H.264 via DXGI ddagrab -> SSD fMP4)
     if (
-      state.settings.nativeGpuDirectCapture &&
+      (captureMode === 'native-gpu-ffmpeg' || state.settings.nativeGpuDirectCapture) &&
       desktopApi?.isNativeDesktop &&
       desktopApi.startGpuCapture &&
       desktopApi.checkRtmpEngine
@@ -944,10 +971,11 @@ export default function App() {
             cqLevel: state.settings.cqLevel,
             outputPath: named.filename,
             crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
+            audioInputDevice: state.settings.selectedNativeAudioDevice || undefined,
           });
           const nativeRes = await desktopApi.startGpuCapture({
             filename: named.filename,
-            directoryPath: diskTargetInfo.label && diskTargetInfo.mode === 'direct-disk' ? undefined : undefined,
+            directoryPath: chosenNativeDir,
             ffmpegArgs: plan.ffmpegArgs,
           });
           if (nativeRes?.ok) {
@@ -965,14 +993,75 @@ export default function App() {
             setRecordedBytes(0);
             setIsPaused(false);
             setIsRecording(true);
-            flashStatus(`Native GPU Capture started (${plan.summaryLabel})`);
+            flashStatus(
+              `Native GPU Capture (${plan.summaryLabel}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
+            );
             return;
           }
         }
       } catch {
-        // Fall through cleanly to Zero-Copy WebCodecs/MediaRecorder engine
+        // Fall through cleanly to Zero-Copy WebCodecs GPU engine
       }
     }
+
+    // On Native Desktop, if no game/display capture is live yet (e.g. Auto-Record on Game Launch or 1-click Record),
+    // automatically attach to the running game window (or primary display for exclusive fullscreen) + system audio!
+    if (!engine.isDisplayLive() && desktopApi?.isNativeDesktop && typeof desktopApi.getCaptureSources === 'function') {
+      try {
+        const sources = await desktopApi.getCaptureSources();
+        const activeName = state.settings.activeGameName.trim().toLowerCase();
+        const matchedGame =
+          sources.find(
+            (s) =>
+              !s.isScreen &&
+              ((activeName &&
+                (s.name.toLowerCase().includes(activeName) ||
+                  (s.detectedGameTitle || '').toLowerCase().includes(activeName))) ||
+                s.isLikelyGame)
+          ) || null;
+        const autoTarget = matchedGame || sources.find((s) => s.isScreen) || sources[0] || null;
+        if (autoTarget) {
+          const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
+          const autoCap = await engine.startDisplayCapture(
+            desktopCh,
+            () => {
+              setDisplayLive(false);
+              setActiveCaptureLabel(null);
+              flashStatus('Capture window closed');
+            },
+            {
+              width: outRes.width,
+              height: outRes.height,
+              fps: state.settings.fps,
+              sourceId: autoTarget.id,
+              sourceLabel: autoTarget.detectedGameTitle || autoTarget.name,
+            }
+          );
+          if (autoCap.ok) {
+            setDisplayLive(true);
+            setActiveCaptureLabel(autoCap.label || autoTarget.name);
+          }
+        }
+      } catch {
+        // Continue cleanly
+      }
+    }
+
+    const directPassthrough =
+      state.settings.hdrToneMapping === 'off' &&
+      shouldUseDirectDisplayPassthrough({
+        displayLive: engine.isDisplayLive(),
+        zeroCopyCapture: state.settings.zeroCopyCapture,
+        recordingCaptureMode: captureMode,
+        privacyShieldActive,
+        cameraLive: engine.isCameraLive(),
+        secondaryCameraLive: engine.isSecondaryCameraLive(),
+        guestLive: engine.isGuestLive(),
+        hasVisibleOverlaySources,
+        hasActiveWidgetsOrCaptions,
+        hasActiveAlertsOrReplay: Boolean(activeAlert || instantReplayFeed || pinnedChat),
+        isVerticalOutput: outRes.height > outRes.width,
+      });
 
     const res = await engine.startRecording(canvas, state.settings, {
       directPassthrough,
@@ -1518,6 +1607,7 @@ export default function App() {
         desktopCh,
         () => {
           setDisplayLive(false);
+          setActiveCaptureLabel(null);
           flashStatus('Capture window closed');
         },
         {
@@ -1532,6 +1622,8 @@ export default function App() {
       if (res.ok) {
         setCapturePickerOpen(false);
         setDisplayLive(true);
+        setActiveCaptureLabel(res.label || preferredLabel);
+        const audioTag = res.hasAudio ? ' · Game Audio ON' : ' · Video Only';
         const detected =
           source.detectedGameTitle ||
           (state.settings.autoDetectGame && res.label
@@ -1542,10 +1634,10 @@ export default function App() {
             ...prev,
             settings: { ...prev.settings, activeGameName: detected },
           }));
-          flashStatus(`Capturing game: ${detected}`);
+          flashStatus(`Capturing game: ${detected}${audioTag}`);
           return;
         }
-        flashStatus(`Capturing: ${res.label || preferredLabel}`);
+        flashStatus(`Capturing: ${res.label || preferredLabel}${audioTag}`);
       } else {
         setCaptureSourcesError(
           res.error ||
@@ -1562,6 +1654,7 @@ export default function App() {
     if (displayLive) {
       engine.stopDisplayCapture();
       setDisplayLive(false);
+      setActiveCaptureLabel(null);
       flashStatus('Game / screen capture stopped');
       return;
     }
@@ -1581,6 +1674,7 @@ export default function App() {
       desktopCh,
       () => {
         setDisplayLive(false);
+        setActiveCaptureLabel(null);
         flashStatus('Capture window closed');
       },
       {
@@ -1591,6 +1685,8 @@ export default function App() {
     );
     if (res.ok) {
       setDisplayLive(true);
+      setActiveCaptureLabel(res.label || 'Live Display');
+      const audioTag = res.hasAudio ? ' · Audio ON' : '';
       if (state.settings.autoDetectGame && res.label) {
         const detected = detectGameTitleFromTrackLabel(res.label);
         if (detected) {
@@ -1598,11 +1694,11 @@ export default function App() {
             ...prev,
             settings: { ...prev.settings, activeGameName: detected },
           }));
-          flashStatus(`Detected game: ${detected}`);
+          flashStatus(`Detected game: ${detected}${audioTag}`);
           return;
         }
       }
-      flashStatus(`Capturing: ${res.label}`);
+      flashStatus(`Capturing: ${res.label}${audioTag}`);
     } else {
       flashStatus(res.error || 'Screen capture cancelled');
     }
@@ -1638,18 +1734,26 @@ export default function App() {
     if (micLive) {
       engine.stopMicCapture();
       setMicLive(false);
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, recordMicAudio: false },
+      }));
       flashStatus('Microphone disconnected');
       return;
     }
     const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
-    const res = await engine.startMicCapture(micCh);
+    const res = await engine.startMicCapture(micCh, state.settings.selectedMicDeviceId || undefined);
     if (res.ok) {
       setMicLive(true);
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, recordMicAudio: true },
+      }));
       flashStatus(`Microphone live: ${res.label}`);
     } else {
       flashStatus(res.error || 'Microphone access unavailable');
     }
-  }, [flashStatus, micLive, state.audioChannels]);
+  }, [flashStatus, micLive, state.audioChannels, state.settings.selectedMicDeviceId]);
 
   const [taggedEventsCount, setTaggedEventsCount] = useState(0);
 
@@ -4084,8 +4188,14 @@ export default function App() {
           companionConnected={companionConnected}
           isFloatingHudOpen={isFloatingHudOpen}
           modalOpen={
-            installerOpen || updaterOpen || remoteDeckOpen || guestRoomOpen || capturePickerOpen
+            installerOpen ||
+            updaterOpen ||
+            remoteDeckOpen ||
+            guestRoomOpen ||
+            capturePickerOpen ||
+            recordingSetupOpen
           }
+          onOpenRecordingSetup={() => setRecordingSetupOpen(true)}
           diskTargetInfo={diskTargetInfo}
           diskTelemetry={diskTelemetry}
           diskSpaceHealth={diskSpaceHealth}
@@ -4537,6 +4647,94 @@ export default function App() {
             }
           }
           setGuestRoute({ isGuest: true, roomId: guestRoomId });
+        }}
+      />
+
+      <RecordingSetupModal
+        isOpen={recordingSetupOpen}
+        onClose={() => setRecordingSetupOpen(false)}
+        settings={state.settings}
+        mediaEngine={mediaEngineRef.current!}
+        diskTargetInfo={diskTargetInfo}
+        displayLive={displayLive}
+        micLive={micLive}
+        isRecording={isRecording}
+        activeCaptureLabel={activeCaptureLabel}
+        onUpdateSettings={(patch) => {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, ...patch },
+          }));
+        }}
+        onOpenCaptureSourcePicker={() => {
+          const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+          if (desktopApi?.isNativeDesktop && typeof desktopApi.getCaptureSources === 'function') {
+            setCapturePickerOpen(true);
+            void loadDesktopCaptureSources();
+          } else {
+            void handleToggleDisplayCapture();
+          }
+        }}
+        onPickDiskDirectory={() => {
+          void handlePickDiskDirectory();
+        }}
+        onOpenDiskFolder={() => {
+          const dir =
+            mediaEngineRef.current?.getNativeDiskDirectoryPath() ||
+            state.settings.recordingFolderPath;
+          void window.kexoDesktop?.openRecordingsFolder?.(dir).catch(() => {});
+        }}
+        onToggleSystemAudio={(enabled) => {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, recordSystemAudio: enabled },
+            audioChannels: prev.audioChannels.map((ch) =>
+              ch.id === 'ch-desktop' ? { ...ch, muted: !enabled } : ch
+            ),
+          }));
+          flashStatus(enabled ? 'Game & Desktop audio recording ON' : 'Game & Desktop audio muted');
+        }}
+        onToggleMicAudio={(enabled, deviceId) => {
+          const engine = mediaEngineRef.current;
+          if (!engine) return;
+          if (!enabled) {
+            engine.stopMicCapture();
+            setMicLive(false);
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, recordMicAudio: false },
+            }));
+            flashStatus('Microphone recording OFF');
+            return;
+          }
+          const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+          void engine.startMicCapture(micCh, deviceId || state.settings.selectedMicDeviceId).then((r) => {
+            if (r.ok) {
+              setMicLive(true);
+              setState((prev) => ({
+                ...prev,
+                settings: { ...prev.settings, recordMicAudio: true },
+                audioChannels: prev.audioChannels.map((ch) =>
+                  ch.id === 'ch-mic' ? { ...ch, muted: false } : ch
+                ),
+              }));
+              flashStatus(`Microphone recording ON: ${r.label}`);
+            } else {
+              flashStatus(r.error || 'Unable to connect microphone');
+            }
+          });
+        }}
+        onSelectMicDevice={(deviceId) => {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, selectedMicDeviceId: deviceId },
+          }));
+          if (micLive && mediaEngineRef.current) {
+            const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+            void mediaEngineRef.current.startMicCapture(micCh, deviceId || undefined).then((r) => {
+              if (r.ok) flashStatus(`Switched microphone to: ${r.label}`);
+            });
+          }
         }}
       />
 

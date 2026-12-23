@@ -16,6 +16,7 @@ export interface PositionalDiskSink {
 export interface WebCodecsRecorderStartOptions {
   videoTrack: MediaStreamTrack;
   audioTrack?: MediaStreamTrack | null;
+  audioSampleRate?: number;
   width: number;
   height: number;
   fps: number;
@@ -46,7 +47,7 @@ interface WindowWithTrackProcessor extends Window {
 }
 
 const KEYFRAME_INTERVAL_US = 2_000_000; // Forced I-frame every 2.0 seconds (zero datamoshing/smearing)
-const MAX_VIDEO_ENCODE_QUEUE = 4; // Strict VRAM backpressure guard
+const MAX_VIDEO_ENCODE_QUEUE = 12; // Generous VRAM headroom so transient GPU spikes never drop gameplay frames
 
 /**
  * Hardware-accelerated WebCodecs + mp4-muxer recording engine.
@@ -166,7 +167,7 @@ export class WebCodecsProRecorder {
           bitrate: targetBitrateBps,
           framerate: targetFps,
           bitrateMode: 'variable',
-          latencyMode: 'quality',
+          latencyMode: 'realtime',
           hardwareAcceleration: cand.hardwareAcceleration,
           ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
           ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
@@ -188,12 +189,12 @@ export class WebCodecsProRecorder {
         return { ok: false, error: 'No supported hardware WebCodecs video profile found.' };
       }
 
-      // Probe AudioEncoder (AAC-LC 48kHz stereo 320kbps preferred for universal MP4 VLC/Premiere compatibility; Opus fallback)
+      // Probe AudioEncoder (AAC-LC matching exact OS AudioContext sampleRate for universal MP4 VLC/Premiere/Windows playback; Opus fallback)
       let chosenAudioConfig: AudioEncoderConfig | null = null;
       let chosenAudioMuxerCodec: 'aac' | 'opus' | null = null;
       if (opts.audioTrack && typeof AudioEncoder === 'function') {
         const trackSettings = opts.audioTrack.getSettings?.() || {};
-        const sampleRate = trackSettings.sampleRate || 48000;
+        const sampleRate = Math.round(opts.audioSampleRate || trackSettings.sampleRate || 48000);
         const numberOfChannels = Math.min(2, Math.max(1, trackSettings.channelCount || 2));
         const audioCandidates: Array<{ codec: string; muxer: 'aac' | 'opus'; bitrate: number }> = [
           { codec: 'mp4a.40.2', muxer: 'aac', bitrate: Math.min(320_000, Math.max(128_000, opts.audioBitrateBps || 256_000)) },
@@ -467,9 +468,43 @@ export class WebCodecsProRecorder {
         }
         this.lastAudioOutTsUs = adjustedTsUs;
 
+        let toEncode: AudioData = audioData;
+        let clonedAudio = false;
+        if (audioData.timestamp !== adjustedTsUs && audioData.format) {
+          try {
+            const isPlanar = audioData.format.endsWith('-planar');
+            const planeCount = isPlanar ? audioData.numberOfChannels : 1;
+            let totalByteLen = 0;
+            const planeSizes: number[] = [];
+            for (let p = 0; p < planeCount; p++) {
+              const sz = audioData.allocationSize({ planeIndex: p });
+              planeSizes.push(sz);
+              totalByteLen += sz;
+            }
+            const combined = new Uint8Array(totalByteLen);
+            let offset = 0;
+            for (let p = 0; p < planeCount; p++) {
+              audioData.copyTo(combined.subarray(offset, offset + planeSizes[p]), { planeIndex: p });
+              offset += planeSizes[p];
+            }
+            toEncode = new AudioData({
+              format: audioData.format,
+              sampleRate: audioData.sampleRate,
+              numberOfFrames: audioData.numberOfFrames,
+              numberOfChannels: audioData.numberOfChannels,
+              timestamp: adjustedTsUs,
+              data: combined,
+            });
+            clonedAudio = true;
+          } catch {
+            toEncode = audioData;
+          }
+        }
+
         try {
-          this.audioEncoder.encode(audioData);
+          this.audioEncoder.encode(toEncode);
         } finally {
+          if (clonedAudio) toEncode.close();
           audioData.close();
         }
       }

@@ -104,9 +104,12 @@ export interface NativeDesktopBridgeApi {
   getDetectedGame?: () => Promise<DetectedGamePayload>;
   onGameDetected?: (callback: (payload: DetectedGamePayload) => void) => () => void;
   pickRecordingFolder: () => Promise<{ ok: boolean; path?: string }>;
+  getRecordingFolder?: () => Promise<{ ok: boolean; path: string | null; defaultPath?: string }>;
+  setRecordingFolder?: (dirPath: string | null) => Promise<{ ok: boolean; path: string | null }>;
   openRecordingsFolder?: (
     dirPath?: string
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  listDshowAudioDevices?: () => Promise<{ ok: boolean; devices: string[] }>;
   openFile?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   showInFolder?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   openDiskStream?: (opts: {

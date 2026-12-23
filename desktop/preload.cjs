@@ -19,7 +19,10 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
     return () => ipcRenderer.removeListener('kexo:game-detected', handler);
   },
   pickRecordingFolder: () => ipcRenderer.invoke('kexo:pick-recording-folder'),
+  getRecordingFolder: () => ipcRenderer.invoke('kexo:get-recording-folder'),
+  setRecordingFolder: (dirPath) => ipcRenderer.invoke('kexo:set-recording-folder', dirPath),
   openRecordingsFolder: (dirPath) => ipcRenderer.invoke('kexo:open-recordings-folder', dirPath),
+  listDshowAudioDevices: () => ipcRenderer.invoke('kexo:list-dshow-audio-devices'),
   openFile: (filePath) => ipcRenderer.invoke('kexo:open-file', filePath),
   showInFolder: (filePath) => ipcRenderer.invoke('kexo:show-in-folder', filePath),
   openDiskStream: (opts) => ipcRenderer.invoke('kexo:disk-open', opts),

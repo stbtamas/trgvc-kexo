@@ -540,12 +540,40 @@ export class StudioMediaEngine {
 
       limiter.connect(this.mixDest);
       vodLimiter.connect(this.vodSafeMixDest);
+
+      // Keep the MediaStreamAudioDestinationNode clock ticking continuously even during silence
+      // so WebCodecs AudioEncoder & mp4-muxer never starve or stall on quiet game menus.
+      try {
+        const keepAlive = this.audioCtx.createConstantSource();
+        keepAlive.offset.value = 0;
+        const silentGain = this.audioCtx.createGain();
+        silentGain.gain.value = 0;
+        keepAlive.connect(silentGain);
+        silentGain.connect(limiter);
+        keepAlive.start();
+      } catch {
+        // ignore if unsupported
+      }
+
       this.startDuckingMonitor();
     }
     if (this.audioCtx.state === 'suspended') {
       this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
+  }
+
+  public async resumeAudioContext(): Promise<AudioContext | null> {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return null;
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore autoplay restriction
+      }
+    }
+    return ctx;
   }
 
   private startDuckingMonitor() {
@@ -912,7 +940,7 @@ export class StudioMediaEngine {
       sourceId?: string;
       sourceLabel?: string;
     }
-  ): Promise<{ ok: boolean; label?: string; error?: string }> {
+  ): Promise<{ ok: boolean; label?: string; hasAudio?: boolean; error?: string }> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
       return { ok: false, error: 'Screen capture is not supported in this browser environment.' };
     }
@@ -926,6 +954,7 @@ export class StudioMediaEngine {
         typeof window !== 'undefined'
           ? (window as Window & {
               kexoDesktop?: {
+                isNativeDesktop?: boolean;
                 selectCaptureSource?: (id: string | null) => Promise<{ ok: boolean }>;
               };
             }).kexoDesktop
@@ -937,13 +966,16 @@ export class StudioMediaEngine {
         }
       };
 
+      // On Electron Desktop (Windows WASAPI loopback), requesting `audio: true` avoids
+      // OverconstrainedError on sampleRate/channelCount constraints that silently stripped audio!
+      const isNativeDesktop = Boolean(desktopBridge?.isNativeDesktop);
       const displayOpts = {
         video: {
           frameRate: { ideal: targetFps, max: Math.max(120, targetFps) },
           width: { ideal: targetW, max: Math.max(3840, targetW) },
           height: { ideal: targetH, max: Math.max(2160, targetH) },
         },
-        audio: buildStudioAudioConstraints('desktop'),
+        audio: isNativeDesktop ? true : buildStudioAudioConstraints('desktop'),
         surfaceSwitching: 'exclude',
         selfBrowserSurface: 'exclude',
         preferCurrentTab: false,
@@ -958,19 +990,34 @@ export class StudioMediaEngine {
         if (errName === 'NotAllowedError' || errName === 'AbortError') {
           throw firstErr;
         }
-        // Retry once with relaxed video-only constraints so alt-tabbed / low-menu-FPS game windows still capture cleanly
-        await selectDesktopSourceIfNeeded();
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: targetFps } },
-          audio: false,
-        });
+        // Retry 1: Relax video constraints while STILL keeping audio: true!
+        try {
+          await selectDesktopSourceIfNeeded();
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: targetFps } },
+            audio: true,
+          });
+        } catch (secondErr) {
+          const secondName = secondErr instanceof DOMException ? secondErr.name : '';
+          if (secondName === 'NotAllowedError' || secondName === 'AbortError') {
+            throw secondErr;
+          }
+          // Retry 2: Video-only last resort if the OS refuses audio loopback
+          await selectDesktopSourceIfNeeded();
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: targetFps } },
+            audio: false,
+          });
+        }
       }
 
       this.displayStream = stream;
       this.displayVideo.srcObject = stream;
       await this.displayVideo.play().catch(() => {});
 
-      if (stream.getAudioTracks().length > 0) {
+      const hasAudio = stream.getAudioTracks().length > 0;
+      if (hasAudio) {
+        await this.resumeAudioContext();
         this.attachAudioStream('ch-desktop', stream, desktopChannel);
       }
 
@@ -989,7 +1036,11 @@ export class StudioMediaEngine {
           onEnded?.();
         };
       }
-      return { ok: true, label: targetCapture?.sourceLabel || videoTrack?.label || 'Live Display' };
+      return {
+        ok: true,
+        label: targetCapture?.sourceLabel || videoTrack?.label || 'Live Display',
+        hasAudio,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Screen capture permission denied.';
       return { ok: false, error: msg };
@@ -1119,17 +1170,43 @@ export class StudioMediaEngine {
     this.setGuestStream(null);
   }
 
-  public async startMicCapture(micChannel?: AudioChannel): Promise<{ ok: boolean; label?: string; error?: string }> {
+  public async listAudioInputDevices(): Promise<{ deviceId: string; label: string }[]> {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audioinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || (d.deviceId === 'default' ? 'System Default Microphone' : `Microphone ${idx + 1}`),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  public async startMicCapture(
+    micChannel?: AudioChannel,
+    preferredDeviceId?: string
+  ): Promise<{ ok: boolean; label?: string; error?: string }> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       return { ok: false, error: 'Microphone capture is unavailable in this browser.' };
     }
     try {
       this.stopMicCapture();
+      const baseAudio = buildStudioAudioConstraints('mic', micChannel?.filters.noiseSuppression ?? true);
+      const audioConstraint: MediaTrackConstraints =
+        preferredDeviceId && preferredDeviceId !== 'default'
+          ? { ...baseAudio, deviceId: { ideal: preferredDeviceId } }
+          : baseAudio;
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: buildStudioAudioConstraints('mic', micChannel?.filters.noiseSuppression ?? true),
+        audio: audioConstraint,
         video: false,
       });
       this.micStream = stream;
+      await this.resumeAudioContext();
       this.attachAudioStream('ch-mic', stream, micChannel);
       const label = stream.getAudioTracks()[0]?.label || 'Default Microphone';
       return { ok: true, label };
@@ -1144,6 +1221,14 @@ export class StudioMediaEngine {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
     }
+  }
+
+  public hasDesktopAudioTrack(): boolean {
+    return Boolean(this.displayStream?.getAudioTracks().some((t) => t.readyState === 'live'));
+  }
+
+  public isMicLive(): boolean {
+    return Boolean(this.micStream?.getAudioTracks().some((t) => t.readyState === 'live'));
   }
 
   public isDisplayLive(): boolean {
@@ -1573,6 +1658,21 @@ export class StudioMediaEngine {
       const segSpec = getSegmentStrategy(settings.diskSegmentStrategy);
       this.maxSegmentBytes = segSpec.maxSegmentBytes;
 
+      // Ensure user's chosen SSD folder path is synced immediately before opening the file stream
+      if (settings.recordingFolderPath && !this.nativeDiskDirPath) {
+        this.nativeDiskDirPath = settings.recordingFolderPath;
+      }
+
+      // Guarantee Web Audio context is running & game/desktop audio is connected before recording starts
+      const audioCtx = await this.resumeAudioContext();
+      if (
+        this.displayStream &&
+        this.displayStream.getAudioTracks().some((t) => t.readyState === 'live') &&
+        !this.channelNodes.has('ch-desktop')
+      ) {
+        this.attachAudioStream('ch-desktop', this.displayStream);
+      }
+
       await this.openDiskWritableForSession(named.filename);
 
       const requestedKbps = Math.min(
@@ -1580,7 +1680,7 @@ export class StudioMediaEngine {
         Math.max(2000, Math.round(settings.videoBitrateKbps || outRes.recommendedBitrateKbps))
       );
 
-      // PRIMARY PATH: WebCodecs GPU Quality VideoEncoder + mp4-muxer StreamTarget (direct positional SSD writes!)
+      // PRIMARY PATH: WebCodecs GPU VideoEncoder + mp4-muxer StreamTarget (direct positional SSD writes!)
       let startedWebCodecs = false;
       if (canUseWebCodecs && this.activePositionalSink) {
         const displayTrack = this.displayStream?.getVideoTracks().find((t) => t.readyState === 'live') || null;
@@ -1610,14 +1710,17 @@ export class StudioMediaEngine {
         }
 
         if (videoTrack) {
+          const wantAnyAudio =
+            settings.recordSystemAudio !== false || Boolean(settings.recordMicAudio) || Boolean(this.micStream);
           const audioTrack =
-            this.mixDest && this.mixDest.stream.getAudioTracks().length > 0
+            wantAnyAudio && this.mixDest && this.mixDest.stream.getAudioTracks().length > 0
               ? this.mixDest.stream.getAudioTracks()[0]
               : null;
           const proRec = new WebCodecsProRecorder();
           const startRes = await proRec.start({
             videoTrack,
             audioTrack,
+            audioSampleRate: audioCtx?.sampleRate || 48000,
             width: encW,
             height: encH,
             fps: settings.fps || 60,

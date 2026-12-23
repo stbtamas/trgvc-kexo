@@ -193,6 +193,7 @@ export function buildVideoEncoderCodecCandidates(
 export interface DirectPassthroughCheckInput {
   displayLive: boolean;
   zeroCopyCapture: boolean;
+  recordingCaptureMode?: 'direct-game' | 'scene-compositor' | 'native-gpu-ffmpeg';
   privacyShieldActive: boolean;
   cameraLive: boolean;
   secondaryCameraLive: boolean;
@@ -206,17 +207,60 @@ export interface DirectPassthroughCheckInput {
 /**
  * Determines when Kexo can route the raw OS/WGC display capture track directly into
  * the hardware VideoEncoder (ZERO 2D canvas redraws, ZERO rAF throttling behind fullscreen DX12 games).
+ *
+ * When recordingCaptureMode === 'direct-game' (default OBS-grade Gameplay Mode), zero-copy direct
+ * capture stays active even if the default studio scene contains demo lower-thirds or clock widgets.
  */
 export function shouldUseDirectDisplayPassthrough(input: DirectPassthroughCheckInput): boolean {
   if (!input.displayLive) return false;
   if (!input.zeroCopyCapture) return false;
   if (input.privacyShieldActive) return false;
   if (input.isVerticalOutput) return false;
+
+  if (input.recordingCaptureMode === 'direct-game') {
+    return true;
+  }
+
+  if (input.recordingCaptureMode === 'scene-compositor') {
+    return false;
+  }
+
   if (input.cameraLive || input.secondaryCameraLive || input.guestLive) return false;
   if (input.hasVisibleOverlaySources) return false;
   if (input.hasActiveWidgetsOrCaptions) return false;
   if (input.hasActiveAlertsOrReplay) return false;
   return true;
+}
+
+/**
+ * Computes the preview canvas redraw interval (ms) so Studio stops burning GPU/CPU
+ * drawing a hidden 60fps 1440p/4K preview while recording gameplay with zero-copy or FFmpeg.
+ */
+export function computePreviewThrottleIntervalMs(opts: {
+  isRecording: boolean;
+  isDirectPassthrough: boolean;
+  isNativeGpuCapture: boolean;
+  isLive: boolean;
+  lowOverheadPreview: boolean;
+  isWindowHidden: boolean;
+  targetFps: number;
+}): number {
+  const safeFps = Math.min(120, Math.max(24, Math.round(opts.targetFps || 60)));
+  const normalMs = Math.max(8, Math.floor(1000 / safeFps));
+
+  // If the preview isn't feeding the encoder (Direct Passthrough / Native FFmpeg GPU) and not streaming,
+  // drop preview redraw rate to 1 FPS when hidden/behind game or 4 FPS when visible — matching OBS Game Mode.
+  const previewFeedsEncoder = (opts.isRecording && !opts.isDirectPassthrough && !opts.isNativeGpuCapture) || opts.isLive;
+  if (previewFeedsEncoder) {
+    return normalMs;
+  }
+  if (opts.isWindowHidden) {
+    return 1000;
+  }
+  if (opts.isRecording && opts.lowOverheadPreview) {
+    return 250;
+  }
+  return normalMs;
 }
 
 export interface HardenedMediaRecorderConfig {

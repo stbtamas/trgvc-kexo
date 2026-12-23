@@ -60,6 +60,7 @@ import {
   computeCompositorFrameIntervalMs,
   computeProgramBackingSize,
 } from '../utils/companionBridge';
+import { computePreviewThrottleIntervalMs } from '../utils/recordingPipeline';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { DiskSpaceHealth } from '../utils/marathonSafety';
 import {
@@ -263,6 +264,7 @@ interface StudioViewProps {
   onDropMatchEvent: (kind: MatchEventKind) => void;
   onUpdateInputOverlay: (patch: Partial<InputOverlayConfig>) => void;
   onUpdateHardwareTelemetry: (patch: Partial<HardwareTelemetryConfig>) => void;
+  onOpenRecordingSetup?: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -409,6 +411,7 @@ export function StudioView({
   onDropMatchEvent,
   onUpdateInputOverlay,
   onUpdateHardwareTelemetry,
+  onOpenRecordingSetup,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
@@ -570,23 +573,36 @@ export function StudioView({
       const hasAnimatedMotion =
         sceneHasMotionLayer(programScene) || (cur.studioMode && sceneHasMotionLayer(previewScene));
       const directPassthroughActive = isRecordingRef.current && mediaEngine.isUsingDirectPassthrough();
-      const targetInterval = directPassthroughActive
-        ? 33 // GPU VideoEncoder captures display track directly at full 60/120fps; keep UI preview gentle to spare game GPU
-        : computeCompositorFrameIntervalMs({
-            targetFps: cur.settings.fps,
-            isRecording: isRecordingRef.current,
-            isLive: isLiveRef.current,
-            displayLive: displayLiveRef.current,
-            cameraLive: cameraLiveRef.current,
-            isDraggingOrTransitioning:
-              Boolean(activeTransitionRef.current) ||
-              Boolean(dragRef.current) ||
-              Boolean(activeAlertRef.current) ||
-              Boolean(instantReplayRef.current),
-            hasAnimatedMotion,
-            lowOverheadPreview: lowOverheadPreviewRef.current,
-            modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
-          });
+      const nativeGpuModeActive =
+        isRecordingRef.current &&
+        (cur.settings.recordingCaptureMode === 'native-gpu-ffmpeg' || Boolean(cur.settings.nativeGpuDirectCapture));
+      const isWindowHidden = typeof document !== 'undefined' && document.hidden;
+      const targetInterval =
+        directPassthroughActive || nativeGpuModeActive
+          ? computePreviewThrottleIntervalMs({
+              isRecording: isRecordingRef.current,
+              isDirectPassthrough: directPassthroughActive,
+              isNativeGpuCapture: nativeGpuModeActive,
+              isLive: isLiveRef.current,
+              lowOverheadPreview: cur.settings.lowOverheadPreviewWhileRecording !== false,
+              isWindowHidden,
+              targetFps: cur.settings.fps,
+            })
+          : computeCompositorFrameIntervalMs({
+              targetFps: cur.settings.fps,
+              isRecording: isRecordingRef.current,
+              isLive: isLiveRef.current,
+              displayLive: displayLiveRef.current,
+              cameraLive: cameraLiveRef.current,
+              isDraggingOrTransitioning:
+                Boolean(activeTransitionRef.current) ||
+                Boolean(dragRef.current) ||
+                Boolean(activeAlertRef.current) ||
+                Boolean(instantReplayRef.current),
+              hasAnimatedMotion,
+              lowOverheadPreview: lowOverheadPreviewRef.current,
+              modalOpen: modalOpenRef.current || addSourceOpen || obsImportOpen,
+            });
 
       // Use 0.78 tolerance so 60Hz/120Hz VSync jitter (e.g. 15.8ms vs 16ms) NEVER double-skips frames down to 30fps
       if (now - lastDraw < targetInterval * 0.78) return;
@@ -727,10 +743,17 @@ export function StudioView({
 
     rafId = requestAnimationFrame(tick);
 
-    // Inline Web Worker ticker: prevents Windows DWM from throttling canvas recording when behind fullscreen DX12 games!
+    // Inline Web Worker ticker: ONLY run when the 2D canvas itself feeds the encoder (Studio Scene mode or Live stream).
+    // When Zero-Copy Direct Capture or Native FFmpeg GPU is active, skip the 60fps worker to spare 100% of CPU/GPU for the game!
     let bgWorker: Worker | null = null;
     let bgWorkerUrl: string | null = null;
-    if ((isRecording || isLive) && typeof Worker !== 'undefined') {
+    const canvasFeedsEncoder =
+      isLive ||
+      (isRecording &&
+        !mediaEngine.isUsingDirectPassthrough() &&
+        stateRef.current.settings.recordingCaptureMode !== 'native-gpu-ffmpeg' &&
+        !stateRef.current.settings.nativeGpuDirectCapture);
+    if (canvasFeedsEncoder && typeof Worker !== 'undefined') {
       try {
         const targetMs = Math.max(8, Math.floor(1000 / Math.min(120, Math.max(30, stateRef.current.settings.fps || 60))));
         const workerSrc = `let t=setInterval(()=>postMessage(0),${targetMs});onmessage=e=>{if(e.data==='stop')clearInterval(t);};`;
@@ -738,6 +761,7 @@ export function StudioView({
         bgWorkerUrl = URL.createObjectURL(blob);
         bgWorker = new Worker(bgWorkerUrl);
         bgWorker.onmessage = () => {
+          if (mediaEngine.isUsingDirectPassthrough()) return;
           // Only drive draw from worker if rAF fell behind (e.g. window minimized or behind fullscreen game)
           if (performance.now() - lastDraw >= targetMs * 1.15) {
             renderFrame(performance.now());
@@ -1216,6 +1240,24 @@ export function StudioView({
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
                 Inputs &amp; Storage
               </div>
+
+              {onOpenRecordingSetup && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenRecordingSetup();
+                    setOpenStageMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Sliders className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                    <span>Recording Setup (Sources &amp; Audio)</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[#34D399]">Configure</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2067,6 +2109,18 @@ export function StudioView({
                 )}
                 <span>{cameraLive ? 'Stop Cam' : 'Camera'}</span>
               </button>
+
+              {onOpenRecordingSetup && (
+                <button
+                  type="button"
+                  data-testid="open-recording-setup-btn"
+                  onClick={onOpenRecordingSetup}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[#34D399]" />
+                  <span>Recording Setup</span>
+                </button>
+              )}
             </div>
 
             {/* Right: Recording Controls (Pause, Stop, Chapter, Replay Buffer, Screenshot) */}

@@ -2257,10 +2257,89 @@ function setupIpcHandlers() {
     runningGames: detectedRunningGames,
   }));
 
+  function getDesktopPrefsPath() {
+    return path.join(app.getPath('userData'), 'kexo-desktop-prefs.json');
+  }
+
+  function loadDesktopRecordingFolder() {
+    try {
+      const p = getDesktopPrefsPath();
+      if (!fs.existsSync(p)) return null;
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const saved = typeof parsed?.recordingFolderPath === 'string' ? parsed.recordingFolderPath.trim() : '';
+      return saved ? path.resolve(saved) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveDesktopRecordingFolder(dirPath) {
+    try {
+      const p = getDesktopPrefsPath();
+      let existing = {};
+      if (fs.existsSync(p)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(p, 'utf8')) || {};
+        } catch {
+          existing = {};
+        }
+      }
+      existing.recordingFolderPath = dirPath ? path.resolve(dirPath) : '';
+      fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+    } catch {
+      // ignore prefs write errors
+    }
+  }
+
+  function resolveRecordingTargetDir(requestedDir) {
+    const defaultDir = path.resolve(path.join(app.getPath('videos'), 'Kexo Recordings'));
+    const candidates = [];
+    if (requestedDir && typeof requestedDir === 'string' && requestedDir.trim()) {
+      candidates.push(path.resolve(requestedDir.trim()));
+    }
+    const persisted = loadDesktopRecordingFolder();
+    if (persisted && !candidates.includes(persisted)) {
+      candidates.push(persisted);
+    }
+    candidates.push(defaultDir);
+
+    for (const candidate of candidates) {
+      try {
+        fs.mkdirSync(candidate, { recursive: true });
+        allowedRecordingDirs.add(candidate);
+        return candidate;
+      } catch {
+        // Try next candidate if drive is disconnected or read-only
+      }
+    }
+    fs.mkdirSync(defaultDir, { recursive: true });
+    allowedRecordingDirs.add(defaultDir);
+    return defaultDir;
+  }
+
+  ipcMain.handle('kexo:get-recording-folder', () => {
+    const saved = loadDesktopRecordingFolder();
+    if (saved) allowedRecordingDirs.add(saved);
+    return {
+      ok: true,
+      path: saved || null,
+      defaultPath: path.resolve(path.join(app.getPath('videos'), 'Kexo Recordings')),
+    };
+  });
+
+  ipcMain.handle('kexo:set-recording-folder', (_event, dirPath) => {
+    const clean = typeof dirPath === 'string' && dirPath.trim() ? path.resolve(dirPath.trim()) : null;
+    saveDesktopRecordingFolder(clean);
+    if (clean) allowedRecordingDirs.add(clean);
+    return { ok: true, path: clean };
+  });
+
   ipcMain.handle('kexo:pick-recording-folder', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    const currentSaved = loadDesktopRecordingFolder();
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Choose Kexo Recordings Folder',
+      title: 'Choose Kexo Recordings Folder (SSD / HDD)',
+      defaultPath: currentSaved && fs.existsSync(currentSaved) ? currentSaved : undefined,
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || result.filePaths.length === 0) {
@@ -2268,20 +2347,56 @@ function setupIpcHandlers() {
     }
     const chosen = path.resolve(result.filePaths[0]);
     allowedRecordingDirs.add(chosen);
+    saveDesktopRecordingFolder(chosen);
     return { ok: true, path: chosen };
   });
 
   ipcMain.handle('kexo:open-recordings-folder', async (_event, dirPath) => {
     try {
-      const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
-      const target =
-        dirPath && typeof dirPath === 'string' && fs.existsSync(dirPath) ? dirPath : defaultDir;
-      fs.mkdirSync(target, { recursive: true });
-      allowedRecordingDirs.add(path.resolve(target));
+      const target = resolveRecordingTargetDir(dirPath);
       await shell.openPath(target);
       return { ok: true, path: target };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Unable to open folder.' };
+    }
+  });
+
+  ipcMain.handle('kexo:list-dshow-audio-devices', async () => {
+    if (!IS_WIN) return { ok: true, devices: [] };
+    try {
+      const probe = await probeFfmpegCapabilities();
+      if (!probe.available || !probe.ffmpegPath) return { ok: true, devices: [] };
+      const stderrText = await new Promise((resolve) => {
+        execFile(
+          probe.ffmpegPath,
+          ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
+          { windowsHide: true, timeout: 4500 },
+          (_err, _stdout, stderr) => resolve(String(stderr || ''))
+        );
+      });
+      const devices = [];
+      const seen = new Set();
+      let inAudioSection = false;
+      for (const line of String(stderrText).split(/\r?\n/)) {
+        if (/DirectShow audio devices/i.test(line)) {
+          inAudioSection = true;
+          continue;
+        }
+        if (/DirectShow video devices/i.test(line)) {
+          inAudioSection = false;
+          continue;
+        }
+        const isAudioLine = inAudioSection || /\(audio\)/i.test(line);
+        if (!isAudioLine || /Alternative name/i.test(line)) continue;
+        const m = line.match(/"([^"]+)"/);
+        if (m && m[1] && !seen.has(m[1])) {
+          seen.add(m[1]);
+          devices.push(m[1]);
+        }
+      }
+      return { ok: true, devices };
+    } catch {
+      return { ok: true, devices: [] };
     }
   });
 
@@ -2345,13 +2460,7 @@ function setupIpcHandlers() {
   ipcMain.handle('kexo:disk-open', async (_event, opts) => {
     try {
       const safeName = sanitizeFilename(opts?.filename);
-      const defaultDir = path.join(app.getPath('videos'), 'Kexo Recordings');
-      const targetDir =
-        opts?.directoryPath && typeof opts.directoryPath === 'string' && fs.existsSync(opts.directoryPath)
-          ? path.resolve(opts.directoryPath)
-          : defaultDir;
-      fs.mkdirSync(targetDir, { recursive: true });
-      allowedRecordingDirs.add(targetDir);
+      const targetDir = resolveRecordingTargetDir(opts?.directoryPath);
       const filePath = path.resolve(path.join(targetDir, safeName));
       const fh = await fs.promises.open(filePath, 'w');
       recordedFilePaths.add(filePath);
@@ -2550,12 +2659,7 @@ function setupIpcHandlers() {
       const rawName = String(opts?.filename || `Kexo_GPU_${Date.now()}.mp4`)
         .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
         .slice(0, 180);
-      const targetDir =
-        opts?.directoryPath && typeof opts.directoryPath === 'string' && fs.existsSync(opts.directoryPath)
-          ? opts.directoryPath
-          : path.join(app.getPath('videos'), 'Kexo Recordings');
-      fs.mkdirSync(targetDir, { recursive: true });
-      allowedRecordingDirs.add(path.resolve(targetDir));
+      const targetDir = resolveRecordingTargetDir(opts?.directoryPath);
       const outPath = path.resolve(targetDir, rawName.endsWith('.mp4') ? rawName : `${rawName}.mp4`);
 
       const args = Array.isArray(opts?.ffmpegArgs) ? [...opts.ffmpegArgs] : [];
@@ -2578,11 +2682,37 @@ function setupIpcHandlers() {
       activeGpuCaptureFilePath = outPath;
       recordedFilePaths.add(outPath);
 
-      proc.on('exit', () => {
+      let stderrTail = '';
+      let exitedEarlyCode = null;
+      let spawnErrMsg = '';
+      if (proc.stderr) {
+        proc.stderr.on('data', (chunk) => {
+          const text = String(chunk || '').trim();
+          if (text) stderrTail = `${stderrTail} ${text}`.slice(-320);
+        });
+      }
+      proc.on('error', (err) => {
+        spawnErrMsg = err?.message || 'FFmpeg spawn failed';
+        if (activeGpuCaptureProcess === proc) activeGpuCaptureProcess = null;
+      });
+      proc.on('exit', (code) => {
+        exitedEarlyCode = code;
         if (activeGpuCaptureProcess === proc) {
           activeGpuCaptureProcess = null;
         }
       });
+
+      // Wait briefly to confirm FFmpeg initialized cleanly (catches invalid ddagrab/NVENC/audio flags immediately!)
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      if (spawnErrMsg || exitedEarlyCode !== null) {
+        return {
+          ok: false,
+          error:
+            spawnErrMsg ||
+            stderrTail.trim() ||
+            `FFmpeg GPU capture exited early (code ${exitedEarlyCode}). Falling back to WebCodecs GPU encoder.`,
+        };
+      }
 
       return { ok: true, filePath: outPath, encoder: probe.preferredEncoder };
     } catch (err) {

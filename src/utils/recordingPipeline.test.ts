@@ -5,6 +5,7 @@ import {
   buildHardenedMediaRecorderFallback,
   buildNativeRecordingPlaybackUrl,
   buildVideoEncoderCodecCandidates,
+  computePreviewThrottleIntervalMs,
   computeProVideoBitrateBps,
   shouldUseDirectDisplayPassthrough,
 } from './recordingPipeline';
@@ -70,7 +71,7 @@ test('buildVideoEncoderCodecCandidates prioritizes GPU hardware profiles matchin
   assert.ok(av1.some((c) => c.muxerCodec === 'avc'));
 });
 
-test('shouldUseDirectDisplayPassthrough enables zero-copy direct capture only for pure gameplay', () => {
+test('shouldUseDirectDisplayPassthrough respects direct-game vs scene-compositor modes', () => {
   const base = {
     displayLive: true,
     zeroCopyCapture: true,
@@ -89,6 +90,84 @@ test('shouldUseDirectDisplayPassthrough enables zero-copy direct capture only fo
   assert.equal(shouldUseDirectDisplayPassthrough({ ...base, zeroCopyCapture: false }), false);
   assert.equal(shouldUseDirectDisplayPassthrough({ ...base, privacyShieldActive: true }), false);
   assert.equal(shouldUseDirectDisplayPassthrough({ ...base, isVerticalOutput: true }), false);
+
+  // Direct Game Capture stays zero-copy even when default Studio demo overlays/widgets exist
+  assert.equal(
+    shouldUseDirectDisplayPassthrough({
+      ...base,
+      recordingCaptureMode: 'direct-game',
+      hasVisibleOverlaySources: true,
+      hasActiveWidgetsOrCaptions: true,
+    }),
+    true
+  );
+
+  // Studio Scene mode always routes through the 2D compositor
+  assert.equal(
+    shouldUseDirectDisplayPassthrough({
+      ...base,
+      recordingCaptureMode: 'scene-compositor',
+    }),
+    false
+  );
+});
+
+test('computePreviewThrottleIntervalMs throttles hidden/background preview to save game GPU/CPU FPS', () => {
+  // Recording in Direct Passthrough with low-overhead enabled -> 4 FPS (250ms) when visible
+  assert.equal(
+    computePreviewThrottleIntervalMs({
+      isRecording: true,
+      isDirectPassthrough: true,
+      isNativeGpuCapture: false,
+      isLive: false,
+      lowOverheadPreview: true,
+      isWindowHidden: false,
+      targetFps: 60,
+    }),
+    250
+  );
+
+  // Window behind fullscreen game -> 1 FPS (1000ms)
+  assert.equal(
+    computePreviewThrottleIntervalMs({
+      isRecording: true,
+      isDirectPassthrough: true,
+      isNativeGpuCapture: false,
+      isLive: false,
+      lowOverheadPreview: true,
+      isWindowHidden: true,
+      targetFps: 60,
+    }),
+    1000
+  );
+
+  // Native FFmpeg GPU capture -> 4 FPS (250ms) visible, 1 FPS (1000ms) hidden
+  assert.equal(
+    computePreviewThrottleIntervalMs({
+      isRecording: true,
+      isDirectPassthrough: false,
+      isNativeGpuCapture: true,
+      isLive: false,
+      lowOverheadPreview: true,
+      isWindowHidden: false,
+      targetFps: 60,
+    }),
+    250
+  );
+
+  // Scene compositor recording or livestreaming feeds the encoder -> must stay full 60 FPS (16ms)
+  assert.equal(
+    computePreviewThrottleIntervalMs({
+      isRecording: true,
+      isDirectPassthrough: false,
+      isNativeGpuCapture: false,
+      isLive: false,
+      lowOverheadPreview: true,
+      isWindowHidden: true,
+      targetFps: 60,
+    }),
+    16
+  );
 });
 
 test('buildHardenedMediaRecorderFallback avoids glitchy fMP4 when WebM H.264 is supported and enforces 2s keyframes', () => {

@@ -460,6 +460,12 @@ export interface StudioSettings {
   githubReleaseRepo: string;
   recordingFolderPath?: string;
   zeroCopyCapture: boolean;
+  recordingCaptureMode?: 'direct-game' | 'scene-compositor' | 'native-gpu-ffmpeg';
+  recordSystemAudio?: boolean;
+  recordMicAudio?: boolean;
+  selectedMicDeviceId?: string;
+  selectedNativeAudioDevice?: string;
+  lowOverheadPreviewWhileRecording?: boolean;
   nativeGpuDirectCapture: boolean;
   nativeGpuCaptureCodec: NativeGpuCaptureCodec;
   crashSafeFragmentedMp4: boolean;
