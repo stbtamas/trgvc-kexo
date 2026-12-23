@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   setRecordingFolder: (dirPath) => ipcRenderer.invoke('kexo:set-recording-folder', dirPath),
   openRecordingsFolder: (dirPath) => ipcRenderer.invoke('kexo:open-recordings-folder', dirPath),
   listDshowAudioDevices: () => ipcRenderer.invoke('kexo:list-dshow-audio-devices'),
+  benchmarkSsd: (dirPath) => ipcRenderer.invoke('kexo:benchmark-ssd', dirPath),
   openFile: (filePath) => ipcRenderer.invoke('kexo:open-file', filePath),
   showInFolder: (filePath) => ipcRenderer.invoke('kexo:show-in-folder', filePath),
   openDiskStream: (opts) => ipcRenderer.invoke('kexo:disk-open', opts),

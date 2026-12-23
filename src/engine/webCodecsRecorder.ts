@@ -25,9 +25,19 @@ export interface WebCodecsRecorderStartOptions {
   storagePreset: StoragePresetId;
   audioBitrateBps: number;
   crashSafeFragmented?: boolean;
+  matchTrackResolution?: boolean;
   sink: PositionalDiskSink;
   onBytesWritten?: (totalBytes: number, encodedFps: number) => void;
   onError?: (err: Error) => void;
+}
+
+export interface WebCodecsEncodingMetrics {
+  encodedFps: number;
+  encodedFrames: number;
+  droppedFrames: number;
+  dropRatePct: number;
+  encodeQueueSize: number;
+  codecLabel: string;
 }
 
 export interface WebCodecsRecorderStopStats {
@@ -55,8 +65,8 @@ const MAX_VIDEO_ENCODE_QUEUE = 12; // Generous VRAM headroom so transient GPU sp
  * Unlike Chromium's MediaRecorder (which runs in WebRTC realtime mode with aggressive
  * downscaling, infinite GOPs, and broken fMP4 muxing under heavy DX12 game load),
  * this engine drives the OS GPU encoder (NVENC / AMD AMF / Intel QSV / VideoToolbox)
- * in explicit `latencyMode: 'quality'` with forced 2s I-frames, OBS-grade bitrate floors,
- * and positional direct-to-SSD chunked streaming (0 MB RAM accumulation!).
+ * in zero-latency realtime mode with forced 2s I-frames, keyframe recovery on drop,
+ * OBS-grade bitrate floors, and positional direct-to-SSD chunked streaming (0 MB RAM ceiling).
  */
 export class WebCodecsProRecorder {
   private muxer: Muxer<StreamTarget> | null = null;
@@ -71,6 +81,7 @@ export class WebCodecsProRecorder {
   private maxFileOffset = 0;
   private encodedFrames = 0;
   private droppedFrames = 0;
+  private forceNextKeyframe = false;
   private recentFrameTimestamps: number[] = [];
   private activeCodecLabel = 'H.264 GPU';
   private activeMimeType = 'video/mp4';
@@ -110,6 +121,19 @@ export class WebCodecsProRecorder {
     return this.droppedFrames;
   }
 
+  public getEncodingMetrics(): WebCodecsEncodingMetrics {
+    const total = this.encodedFrames + this.droppedFrames;
+    const dropRatePct = total > 0 ? Number(((this.droppedFrames / total) * 100).toFixed(2)) : 0;
+    return {
+      encodedFps: this.getCurrentEncodedFps(),
+      encodedFrames: this.encodedFrames,
+      droppedFrames: this.droppedFrames,
+      dropRatePct,
+      encodeQueueSize: this.videoEncoder?.encodeQueueSize ?? 0,
+      codecLabel: this.activeCodecLabel,
+    };
+  }
+
   public getCurrentEncodedFps(): number {
     const now = performance.now();
     while (this.recentFrameTimestamps.length > 0 && now - this.recentFrameTimestamps[0] > 1200) {
@@ -136,7 +160,16 @@ export class WebCodecsProRecorder {
     }
 
     try {
-      const aligned = alignEncoderDimensions(opts.width, opts.height);
+      const trackSettings = opts.videoTrack.getSettings?.() || {};
+      const nativeW =
+        opts.matchTrackResolution && trackSettings.width && trackSettings.width >= 640
+          ? trackSettings.width
+          : opts.width;
+      const nativeH =
+        opts.matchTrackResolution && trackSettings.height && trackSettings.height >= 360
+          ? trackSettings.height
+          : opts.height;
+      const aligned = alignEncoderDimensions(nativeW, nativeH);
       const targetFps = Math.min(120, Math.max(24, Math.round(opts.fps || 60)));
       const targetBitrateBps = computeProVideoBitrateBps({
         width: aligned.width,
@@ -227,6 +260,7 @@ export class WebCodecsProRecorder {
       this.maxFileOffset = 0;
       this.encodedFrames = 0;
       this.droppedFrames = 0;
+      this.forceNextKeyframe = false;
       this.recentFrameTimestamps = [];
       this.firstVideoTsUs = null;
       this.lastVideoOutTsUs = -1;
@@ -384,6 +418,7 @@ export class WebCodecsProRecorder {
         // Strict VRAM backpressure: never let GPU frames pile up and cause OOM crashes!
         if (this.videoEncoder.encodeQueueSize > MAX_VIDEO_ENCODE_QUEUE) {
           this.droppedFrames += 1;
+          this.forceNextKeyframe = true;
           frame.close();
           continue;
         }
@@ -398,9 +433,12 @@ export class WebCodecsProRecorder {
         this.lastVideoOutTsUs = adjustedTsUs;
 
         const needsKeyframe =
-          this.encodedFrames === 0 || adjustedTsUs - this.lastKeyframeTsUs >= KEYFRAME_INTERVAL_US;
+          this.encodedFrames === 0 ||
+          this.forceNextKeyframe ||
+          adjustedTsUs - this.lastKeyframeTsUs >= KEYFRAME_INTERVAL_US;
         if (needsKeyframe) {
           this.lastKeyframeTsUs = adjustedTsUs;
+          this.forceNextKeyframe = false;
         }
 
         // Wrap frame with monotonic timestamp (zero pixel copy on GPU!)

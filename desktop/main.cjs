@@ -9,6 +9,7 @@ const {
   ipcMain,
   Menu,
   nativeImage,
+  powerSaveBlocker,
   screen,
   session,
   shell,
@@ -76,6 +77,33 @@ let isQuitting = false;
 let lastCrashRecovery = null;
 let latestNativeUpdate = null;
 let updateDownloadInProgress = false;
+let activePowerBlockerId = null;
+let elevatedRecordingPriority = false;
+
+function syncRecordingOsBoost(active) {
+  try {
+    if (active) {
+      if (activePowerBlockerId === null || !powerSaveBlocker.isStarted(activePowerBlockerId)) {
+        activePowerBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+      }
+      if (!elevatedRecordingPriority && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
+        os.setPriority(process.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+        elevatedRecordingPriority = true;
+      }
+    } else {
+      if (activePowerBlockerId !== null && powerSaveBlocker.isStarted(activePowerBlockerId)) {
+        powerSaveBlocker.stop(activePowerBlockerId);
+      }
+      activePowerBlockerId = null;
+      if (elevatedRecordingPriority && os.constants?.priority?.PRIORITY_NORMAL !== undefined) {
+        os.setPriority(process.pid, os.constants.priority.PRIORITY_NORMAL);
+        elevatedRecordingPriority = false;
+      }
+    }
+  } catch {
+    // Non-fatal if OS restricts process priority changes
+  }
+}
 
 const GAME_PROCESS_MAP = {
   'valorant-win64-shipping.exe': 'Valorant',
@@ -2201,6 +2229,7 @@ function setupIpcHandlers() {
         : [],
       healthWarning: typeof patch.healthWarning === 'string' ? patch.healthWarning.slice(0, 80) : '',
     };
+    syncRecordingOsBoost(Boolean(liveState.isRecording || liveState.isLive));
     syncHudWindow();
     updateTrayMenu();
     return { ok: true };
@@ -2397,6 +2426,47 @@ function setupIpcHandlers() {
       return { ok: true, devices };
     } catch {
       return { ok: true, devices: [] };
+    }
+  });
+
+  // Real 16 MB sequential SSD write speed benchmark in the user's chosen recording folder
+  ipcMain.handle('kexo:benchmark-ssd', async (_event, dirPath) => {
+    const targetDir = resolveRecordingTargetDir(dirPath);
+    const probeFile = path.join(targetDir, `.kexo_ssd_bench_${Date.now()}.tmp`);
+    try {
+      const totalBytes = 16 * 1024 * 1024; // 16 MB sequential burst
+      const chunkBytes = 2 * 1024 * 1024; // 2 MB aligned blocks matching WebCodecs StreamTarget
+      const block = Buffer.alloc(chunkBytes, 0x5a);
+      const startNs = process.hrtime.bigint();
+      const fd = fs.openSync(probeFile, 'w');
+      try {
+        for (let written = 0; written < totalBytes; written += chunkBytes) {
+          fs.writeSync(fd, block, 0, chunkBytes, written);
+        }
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      const elapsedSec = Math.max(0.001, Number(process.hrtime.bigint() - startNs) / 1e9);
+      const writeMBps = Number(((totalBytes / (1024 * 1024)) / elapsedSec).toFixed(1));
+      return {
+        ok: true,
+        writeMBps,
+        elapsedMs: Math.round(elapsedSec * 1000),
+        path: targetDir,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to write test file to SSD folder.',
+        path: targetDir,
+      };
+    } finally {
+      try {
+        if (fs.existsSync(probeFile)) fs.unlinkSync(probeFile);
+      } catch {
+        // ignore cleanup error
+      }
     }
   });
 
@@ -2678,6 +2748,13 @@ function setupIpcHandlers() {
         windowsHide: true,
         stdio: ['pipe', 'ignore', 'pipe'],
       });
+      if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+        } catch {
+          // ignore if restricted
+        }
+      }
       activeGpuCaptureProcess = proc;
       activeGpuCaptureFilePath = outPath;
       recordedFilePaths.add(outPath);

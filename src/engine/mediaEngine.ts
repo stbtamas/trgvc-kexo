@@ -1729,6 +1729,7 @@ export class StudioMediaEngine {
             storagePreset: settings.storagePreset,
             audioBitrateBps: STUDIO_AUDIO_BITRATE_BPS,
             crashSafeFragmented: settings.crashSafeFragmentedMp4 !== false,
+            matchTrackResolution: useDirect,
             sink: this.activePositionalSink,
             onBytesWritten: (totalBytes) => {
               this.recordedBytes = totalBytes;
@@ -2420,12 +2421,54 @@ export class StudioMediaEngine {
     }
   }
 
+  public getRecordingMetrics(): {
+    encodedFps: number;
+    encodedFrames: number;
+    droppedFrames: number;
+    dropRatePct: number;
+    encodeQueueSize: number;
+    isDirectPassthrough: boolean;
+    encoderLabel: string;
+    writeRateMBps: number;
+  } {
+    const wc = this.webCodecsRecorder?.getEncodingMetrics();
+    return {
+      encodedFps: wc?.encodedFps ?? 0,
+      encodedFrames: wc?.encodedFrames ?? 0,
+      droppedFrames: wc?.droppedFrames ?? 0,
+      dropRatePct: wc?.dropRatePct ?? 0,
+      encodeQueueSize: wc?.encodeQueueSize ?? 0,
+      isDirectPassthrough: this.activeDirectPassthrough,
+      encoderLabel: wc?.codecLabel ?? this.activeEncoderLabel,
+      writeRateMBps: this.currentWriteRateMBps,
+    };
+  }
+
   public startReplayBuffer(canvas: HTMLCanvasElement, settings: StudioSettings): boolean {
     if (typeof MediaRecorder === 'undefined') return false;
     this.stopReplayBuffer();
     try {
-      const replayFps = Math.min(60, Math.max(30, settings.fps || 60));
-      const stream = this.buildCompositeStream(canvas, replayFps);
+      void this.resumeAudioContext();
+      const replayFps = Math.min(120, Math.max(30, settings.fps || 60));
+
+      // True ShadowPlay Zero-Copy Replay Buffer: bypass 2D canvas whenever live display capture is active in Direct mode!
+      const displayTrack =
+        this.displayStream?.getVideoTracks().find((t) => t.readyState === 'live') || null;
+      const preferDirectReplay =
+        Boolean(displayTrack && this.isDisplayLive()) &&
+        settings.recordingCaptureMode !== 'scene-compositor';
+
+      let stream: MediaStream;
+      if (preferDirectReplay && displayTrack) {
+        const tracks: MediaStreamTrack[] = [displayTrack];
+        if (this.mixDest && this.mixDest.stream.getAudioTracks().length > 0) {
+          tracks.push(...this.mixDest.stream.getAudioTracks());
+        }
+        stream = new MediaStream(tracks);
+      } else {
+        stream = this.buildCompositeStream(canvas, Math.min(60, replayFps));
+      }
+
       const vTrack = stream.getVideoTracks()[0];
       if (vTrack && 'contentHint' in vTrack) {
         try {
@@ -2439,8 +2482,21 @@ export class StudioMediaEngine {
       this.replayWindowMs = Math.min(300, Math.max(15, settings.replayBufferSeconds || 30)) * 1000;
       this.replayChunks = [];
 
+      const outRes = resolveOutputResolution(settings);
+      const replayBps = Math.min(
+        32_000_000,
+        computeProVideoBitrateBps({
+          width: outRes.width,
+          height: outRes.height,
+          fps: Math.min(60, replayFps),
+          requestedBitrateKbps: Math.min(28000, settings.videoBitrateKbps || 20000),
+          formatId: settings.format,
+          storagePreset: settings.storagePreset,
+        })
+      );
+
       const options: MediaRecorderOptions & { videoKeyFrameIntervalDuration?: number } = {
-        videoBitsPerSecond: Math.min(Math.max(10000, settings.videoBitrateKbps || 16000), 20000) * 1000,
+        videoBitsPerSecond: replayBps,
         audioBitsPerSecond: STUDIO_AUDIO_BITRATE_BPS,
         videoKeyFrameIntervalDuration: 2000,
       };

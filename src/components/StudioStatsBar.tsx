@@ -1,5 +1,6 @@
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
+import { evaluateStreamResilience } from '../utils/streamReadiness';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface StudioStatsBarProps {
@@ -7,16 +8,23 @@ interface StudioStatsBarProps {
   targetFps: number;
   resolutionShort: string;
   codecLabel: string;
+  captureModeLabel?: string;
+  audioStatusLabel?: string;
+  droppedFrames?: number;
+  dropRatePct?: number;
+  writeRateMBps?: number;
   mbPerMinute: number;
   availableStorageBytes: number | null;
   isLive: boolean;
   liveDurationSec: number;
   liveStats: LiveBroadcastStats | null;
+  targetStreamBitrateKbps?: number;
   viewerSnapshot: LiveViewerSnapshot | null;
   isRecording: boolean;
   isPaused: boolean;
   recordDurationSec: number;
   recordedBytes: number;
+  compact?: boolean;
 }
 
 export function StudioStatsBar({
@@ -24,19 +32,26 @@ export function StudioStatsBar({
   targetFps,
   resolutionShort,
   codecLabel,
+  captureModeLabel = 'Zero-Copy GPU',
+  audioStatusLabel = 'Game Audio',
+  droppedFrames = 0,
+  dropRatePct = 0,
+  writeRateMBps = 0,
   mbPerMinute,
   availableStorageBytes,
   isLive,
   liveDurationSec,
   liveStats,
+  targetStreamBitrateKbps = 6000,
   viewerSnapshot,
   isRecording,
   isPaused,
   recordDurationSec,
   recordedBytes,
+  compact = false,
 }: StudioStatsBarProps) {
   const diskText =
-    availableStorageBytes !== null ? formatBytes(availableStorageBytes) : 'Quota OK';
+    availableStorageBytes !== null ? formatBytes(availableStorageBytes) : 'SSD Ready';
   const frameTimeMs = liveFps > 0 ? (1000 / Math.max(liveFps, 1)).toFixed(1) : '16.7';
   const viewerPart = viewerSnapshot?.isLive
     ? `${formatViewerCount(viewerSnapshot.viewerCount)} watching`
@@ -44,13 +59,96 @@ export function StudioStatsBar({
       ? '0 watching'
       : null;
 
+  const streamResilience = isLive
+    ? evaluateStreamResilience({
+        targetBitrateKbps: targetStreamBitrateKbps,
+        actualBitrateKbps: liveStats?.bitrateKbps ?? targetStreamBitrateKbps,
+        packetLossPct: 0,
+        rttMs: liveStats?.rttMs ?? 28,
+        droppedFramesPct: dropRatePct,
+      })
+    : null;
+
+  const dropColor =
+    droppedFrames === 0
+      ? 'text-[#34D399]'
+      : dropRatePct >= 2
+        ? 'text-[#FB7185]'
+        : 'text-[#FBBF24]';
+
+  if (compact) {
+    return (
+      <div
+        aria-label="Live Performance Telemetry"
+        data-testid="studio-performance-strip"
+        className="px-3 pb-2 flex justify-center shrink-0"
+      >
+        <div className="w-full max-w-[960px] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-1.5 rounded-xl bg-[#0C0C0F] border border-white/[0.06] text-[11px] text-[#A1A1AA]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+            <span>
+              <span className="text-[#71717A] font-sans mr-1">FPS</span>
+              <span className="text-[#FAFAFA] font-medium">
+                {liveFps.toFixed(0)}/{targetFps}
+              </span>
+            </span>
+            <span className="text-white/15" aria-hidden="true">·</span>
+            <span>
+              <span className="text-[#71717A] font-sans mr-1">Frame</span>
+              <span className="text-[#D4D4D8]">{frameTimeMs}ms</span>
+            </span>
+            <span className="text-white/15" aria-hidden="true">·</span>
+            <span>
+              <span className="text-[#71717A] font-sans mr-1">Drops</span>
+              <span className={dropColor}>
+                {droppedFrames} ({dropRatePct.toFixed(1)}%)
+              </span>
+            </span>
+            <span className="text-white/15" aria-hidden="true">·</span>
+            <span className="font-sans text-[#D4D4D8]">{captureModeLabel}</span>
+            <span className="text-white/15" aria-hidden="true">·</span>
+            <span className="font-sans text-[#D4D4D8]">{audioStatusLabel}</span>
+          </div>
+
+          <div className="flex items-center gap-x-3 font-mono tabular-nums">
+            {isRecording ? (
+              <span className="text-[#34D399]">
+                {isPaused ? 'PAUSED' : 'REC'} {formatTimecode(recordDurationSec)} · {formatBytes(recordedBytes)}
+                {writeRateMBps > 0 ? ` · ${writeRateMBps.toFixed(1)} MB/s` : ''}
+              </span>
+            ) : (
+              <span className="text-[#71717A]">
+                {resolutionShort} · {codecLabel} · {diskText}
+              </span>
+            )}
+            {isLive && streamResilience && (
+              <>
+                <span className="text-white/15" aria-hidden="true">·</span>
+                <span
+                  className={
+                    streamResilience.grade === 'critical'
+                      ? 'text-[#FB7185]'
+                      : streamResilience.grade === 'degraded'
+                        ? 'text-[#FBBF24]'
+                        : 'text-[#34D399]'
+                  }
+                >
+                  LIVE {streamResilience.label} ({liveStats?.bitrateKbps ?? 0} kb/s)
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <footer
       aria-label="Broadcast Stats"
       data-testid="vertical-stats-bar"
       className="rounded-xl kexo-panel border border-white/[0.07] px-3.5 py-2.5 shrink-0"
     >
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-[11px]">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-2 text-[11px]">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[#71717A]">FPS</span>
           <span className="font-mono text-[#FAFAFA] tabular-nums">
@@ -58,17 +156,23 @@ export function StudioStatsBar({
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A]">Drops</span>
+          <span className={`font-mono tabular-nums ${dropColor}`}>
+            {droppedFrames} ({dropRatePct.toFixed(1)}%)
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[#71717A]">Frame Time</span>
           <span className="font-mono text-[#D4D4D8] tabular-nums">{frameTimeMs} ms</span>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[#71717A]">Disk Free</span>
-          <span className="font-mono text-[#D4D4D8] tabular-nums">{diskText}</span>
+          <span className="text-[#71717A]">Engine</span>
+          <span className="text-[#D4D4D8] truncate">{captureModeLabel}</span>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[#71717A]">Profile</span>
-          <span className="font-mono text-[#D4D4D8] truncate">
-            {resolutionShort} · {codecLabel}
+          <span className="text-[#71717A]">Disk</span>
+          <span className="font-mono text-[#D4D4D8] tabular-nums">
+            {isRecording && writeRateMBps > 0 ? `${writeRateMBps.toFixed(1)} MB/s` : diskText}
           </span>
         </div>
       </div>
@@ -82,10 +186,10 @@ export function StudioStatsBar({
             }`}
           >
             {isLive
-              ? `LIVE · ${formatTimecode(liveDurationSec)} · ${viewerPart ?? '0 watching'} · ${liveStats?.bitrateKbps ?? 0} kb/s`
+              ? `LIVE · ${streamResilience?.label ?? 'Active'} · ${formatTimecode(liveDurationSec)} · ${viewerPart ?? '0 watching'} · ${liveStats?.bitrateKbps ?? 0} kb/s`
               : viewerPart
                 ? `${viewerPart} · Peak ${formatViewerCount(viewerSnapshot?.peakViewers ?? 0)}`
-                : 'Inactive · 0 kb/s'}
+                : `Inactive · ${audioStatusLabel}`}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2 bg-[#09090B]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.05]">
@@ -97,7 +201,7 @@ export function StudioStatsBar({
           >
             {isRecording
               ? `${isPaused ? 'PAUSED' : 'REC'} · ${formatTimecode(recordDurationSec)} · ${formatBytes(recordedBytes)}`
-              : `Inactive · ~${mbPerMinute.toFixed(0)} MB/min`}
+              : `${resolutionShort} · ${codecLabel} · ~${mbPerMinute.toFixed(0)} MB/min`}
           </span>
         </div>
       </div>

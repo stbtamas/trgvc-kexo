@@ -110,6 +110,13 @@ export interface NativeDesktopBridgeApi {
     dirPath?: string
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
   listDshowAudioDevices?: () => Promise<{ ok: boolean; devices: string[] }>;
+  benchmarkSsd?: (dirPath?: string) => Promise<{
+    ok: boolean;
+    writeMBps?: number;
+    elapsedMs?: number;
+    path?: string;
+    error?: string;
+  }>;
   openFile?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   showInFolder?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   openDiskStream?: (opts: {

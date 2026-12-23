@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sliders,
   Gamepad2,
@@ -16,9 +16,18 @@ import {
   Sparkles,
   CheckCircle2,
   AlertTriangle,
+  Gauge,
+  XCircle,
 } from 'lucide-react';
 import { StudioSettings } from '../types/studio';
 import { DiskTargetInfo, StudioMediaEngine } from '../engine/mediaEngine';
+import {
+  evaluateRecordingReadiness,
+  evaluateSsdBenchmarkVerdict,
+  ReadinessFixAction,
+  selectPreferredWindowsAudioDevice,
+  SsdBenchmarkVerdict,
+} from '../utils/streamReadiness';
 
 interface RecordingSetupModalProps {
   isOpen: boolean;
@@ -60,6 +69,16 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
   const [micDevices, setMicDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [dshowDevices, setDshowDevices] = useState<string[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
+  const [benchmarkingSsd, setBenchmarkingSsd] = useState(false);
+  const [ssdVerdict, setSsdVerdict] = useState<SsdBenchmarkVerdict | null>(null);
+  const [ssdBenchError, setSsdBenchError] = useState<string | null>(null);
+  const ssdResultRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (ssdVerdict) {
+      ssdResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [ssdVerdict]);
 
   const isNativeDesktop = Boolean(
     typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop
@@ -103,12 +122,120 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const activeFolderPath =
     settings.recordingFolderPath ||
     mediaEngine.getNativeDiskDirectoryPath() ||
     diskTargetInfo.label;
+
+  const readiness = useMemo(
+    () =>
+      evaluateRecordingReadiness({
+        displayLive,
+        hasDesktopAudio,
+        recordSystemAudio,
+        recordMicAudio,
+        micLive,
+        captureMode,
+        isNativeDesktop,
+        hasDiskFolderSelected: Boolean(
+          settings.recordingFolderPath ||
+            mediaEngine.getNativeDiskDirectoryPath() ||
+            diskTargetInfo.mode === 'direct-disk'
+        ),
+        diskFolderLabel: activeFolderPath,
+        selectedNativeAudioDevice: settings.selectedNativeAudioDevice,
+        supportsWebCodecs: typeof window !== 'undefined' && typeof VideoEncoder === 'function',
+        lowOverheadPreview: lowOverhead,
+      }),
+    [
+      displayLive,
+      hasDesktopAudio,
+      recordSystemAudio,
+      recordMicAudio,
+      micLive,
+      captureMode,
+      isNativeDesktop,
+      settings.recordingFolderPath,
+      mediaEngine,
+      diskTargetInfo.mode,
+      activeFolderPath,
+      settings.selectedNativeAudioDevice,
+      lowOverhead,
+    ]
+  );
+
+  const handleRunSsdBenchmark = async () => {
+    setBenchmarkingSsd(true);
+    setSsdBenchError(null);
+    try {
+      if (isNativeDesktop && window.kexoDesktop?.benchmarkSsd) {
+        const res = await window.kexoDesktop.benchmarkSsd(
+          settings.recordingFolderPath || mediaEngine.getNativeDiskDirectoryPath() || undefined
+        );
+        if (res?.ok && typeof res.writeMBps === 'number') {
+          setSsdVerdict(evaluateSsdBenchmarkVerdict(res.writeMBps));
+        } else {
+          setSsdBenchError(res?.error || 'Could not test SSD folder speed.');
+        }
+        return;
+      }
+      // Browser OPFS sequential write throughput benchmark (8 MB)
+      if (navigator.storage && typeof navigator.storage.getDirectory === 'function') {
+        const root = await navigator.storage.getDirectory();
+        const name = `.kexo_bench_${Date.now()}.tmp`;
+        const fh = await root.getFileHandle(name, { create: true });
+        const writable = await fh.createWritable();
+        const block = new Uint8Array(2 * 1024 * 1024);
+        const start = performance.now();
+        for (let i = 0; i < 4; i++) {
+          await writable.write(block);
+        }
+        await writable.close();
+        const elapsedSec = Math.max(0.005, (performance.now() - start) / 1000);
+        await root.removeEntry(name).catch(() => {});
+        setSsdVerdict(evaluateSsdBenchmarkVerdict(8 / elapsedSec));
+      } else {
+        setSsdBenchError('Direct SSD speed test requires the Desktop app or Chromium OPFS.');
+      }
+    } catch (err) {
+      setSsdBenchError(err instanceof Error ? err.message : 'SSD speed test failed.');
+    } finally {
+      setBenchmarkingSsd(false);
+    }
+  };
+
+  const handleFixReadiness = (action?: ReadinessFixAction) => {
+    if (!action) return;
+    switch (action) {
+      case 'pick-source':
+        onClose();
+        onOpenCaptureSourcePicker();
+        break;
+      case 'enable-audio':
+        onToggleSystemAudio(true);
+        break;
+      case 'pick-ssd':
+        onPickDiskDirectory();
+        break;
+      case 'enable-direct-mode':
+        onUpdateSettings({
+          recordingCaptureMode: 'direct-game',
+          zeroCopyCapture: true,
+          nativeGpuDirectCapture: false,
+          lowOverheadPreviewWhileRecording: true,
+        });
+        break;
+      case 'select-ffmpeg-audio': {
+        const best = selectPreferredWindowsAudioDevice(dshowDevices);
+        if (best) {
+          onUpdateSettings({ selectedNativeAudioDevice: best });
+        }
+        break;
+      }
+    }
+  };
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -148,7 +275,7 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-3.5">
           {isRecording && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
@@ -156,10 +283,69 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
             </div>
           )}
 
+          {/* Live Pre-Flight Readiness Summary */}
+          <section
+            data-testid="recording-preflight-panel"
+            className="rounded-xl border border-zinc-800/90 bg-zinc-950/70 p-3.5 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-zinc-200">
+                Pre-Flight Readiness Check
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-zinc-400">
+                {readiness.passCount}/{readiness.totalCount} ready ·{' '}
+                <span
+                  className={
+                    readiness.status === 'ready'
+                      ? 'text-emerald-400'
+                      : readiness.status === 'warning'
+                        ? 'text-amber-400'
+                        : 'text-rose-400'
+                  }
+                >
+                  {readiness.status === 'ready'
+                    ? 'All Clear'
+                    : readiness.status === 'warning'
+                      ? 'Review Recommended'
+                      : 'Action Needed'}
+                </span>
+              </div>
+            </div>
+            <div className="divide-y divide-zinc-800/70">
+              {readiness.checks.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {item.status === 'pass' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    ) : item.status === 'warn' ? (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    )}
+                    <span className="font-medium text-zinc-200 shrink-0">{item.label}</span>
+                    <span className="text-zinc-500 truncate">{item.detail}</span>
+                  </div>
+                  {item.fixAction && item.fixLabel && !isRecording && (
+                    <button
+                      type="button"
+                      onClick={() => handleFixReadiness(item.fixAction)}
+                      className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800 whitespace-nowrap"
+                    >
+                      {item.fixLabel}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* 1. Video Source & Capture Mode */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <h3 className="text-xs font-semibold text-zinc-400">
                 1. Video Source &amp; Engine (OBS-Grade FPS)
               </h3>
               <button
@@ -403,51 +589,86 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
 
           {/* 3. SSD Save Location */}
           <section className="space-y-2.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            <h3 className="text-xs font-semibold text-zinc-400">
               3. SSD Recording Folder
             </h3>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-3.5">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
-                  <HardDrive className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <span>Direct-to-SSD Destination</span>
+            <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                    <HardDrive className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span>Direct-to-SSD Destination</span>
+                  </div>
+                  <div
+                    data-testid="recording-setup-ssd-path"
+                    className="mt-1 truncate font-mono text-[11px] text-emerald-300"
+                    title={activeFolderPath}
+                  >
+                    {activeFolderPath}
+                  </div>
                 </div>
-                <div
-                  data-testid="recording-setup-ssd-path"
-                  className="mt-1 truncate font-mono text-[11px] text-emerald-300"
-                  title={activeFolderPath}
-                >
-                  {activeFolderPath}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isRecording}
-                  data-testid="recording-setup-pick-ssd"
-                  onClick={onPickDiskDirectory}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  <HardDrive className="h-3.5 w-3.5" />
-                  Choose SSD Folder
-                </button>
-                {isNativeDesktop && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={onOpenDiskFolder}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                    disabled={isRecording}
+                    data-testid="recording-setup-pick-ssd"
+                    onClick={onPickDiskDirectory}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-50 whitespace-nowrap"
                   >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    Open
+                    <HardDrive className="h-3.5 w-3.5" />
+                    Choose SSD Folder
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={isRecording || benchmarkingSsd}
+                    data-testid="benchmark-ssd-btn"
+                    onClick={() => {
+                      void handleRunSsdBenchmark();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Gauge className={`h-3.5 w-3.5 text-sky-400 ${benchmarkingSsd ? 'animate-spin' : ''}`} />
+                    {benchmarkingSsd ? 'Testing...' : 'Test SSD Speed'}
+                  </button>
+                  {isNativeDesktop && (
+                    <button
+                      type="button"
+                      onClick={onOpenDiskFolder}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 whitespace-nowrap"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Open
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {ssdVerdict && (
+                <div
+                  ref={ssdResultRef}
+                  data-testid="ssd-benchmark-result"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <span className="font-semibold text-emerald-400">{ssdVerdict.writeMBps} MB/s</span>
+                    <span className="text-zinc-600" aria-hidden="true">·</span>
+                    <span className="text-zinc-200 font-sans font-medium">{ssdVerdict.maxProfile}</span>
+                  </div>
+                  <span className="text-[11px] text-zinc-400">{ssdVerdict.summary}</span>
+                </div>
+              )}
+
+              {ssdBenchError && (
+                <div className="border-t border-zinc-800/80 pt-2 text-[11px] text-rose-400">
+                  {ssdBenchError}
+                </div>
+              )}
             </div>
           </section>
 
           {/* 4. Performance & Auto-Record */}
           <section className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            <h3 className="text-xs font-semibold text-zinc-400">
               4. Game FPS Optimization &amp; Auto-Record
             </h3>
             <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-3.5">

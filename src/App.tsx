@@ -16,6 +16,7 @@ import { AutoUpdaterModal } from './components/AutoUpdaterModal';
 import { CaptureSourcePickerModal } from './components/CaptureSourcePickerModal';
 import { DesktopInstallerModal } from './components/DesktopInstallerModal';
 import { FriendsView } from './components/FriendsView';
+import { GameProfilesModal } from './components/GameProfilesModal';
 import { GuestJoinView } from './components/GuestJoinView';
 import { GuestRoomModal } from './components/GuestRoomModal';
 import { LiveStreamView } from './components/LiveStreamView';
@@ -26,6 +27,15 @@ import { PresetsView } from './components/PresetsView';
 import { PromoLandingPage } from './components/PromoLandingPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RecordingSetupModal } from './components/RecordingSetupModal';
+import {
+  deleteGameProfile,
+  GameRecordingProfile,
+  loadSavedGameProfiles,
+  profileToSettingsPatch,
+  resolveGameProfileForTitle,
+  saveGameProfiles,
+  upsertGameProfile,
+} from './utils/gameProfiles';
 import { RecordingsView } from './components/RecordingsView';
 import { RemoteDeckModal } from './components/RemoteDeckModal';
 import { SettingsView } from './components/SettingsView';
@@ -347,6 +357,15 @@ export default function App() {
   const [updaterOpen, setUpdaterOpen] = useState(false);
   const [capturePickerOpen, setCapturePickerOpen] = useState(false);
   const [recordingSetupOpen, setRecordingSetupOpen] = useState(false);
+  const [gameProfilesOpen, setGameProfilesOpen] = useState(false);
+  const [gameProfiles, setGameProfiles] = useState<GameRecordingProfile[]>(() =>
+    loadSavedGameProfiles()
+  );
+  const [autoApplyGameProfiles, setAutoApplyGameProfiles] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const saved = window.localStorage.getItem('kexo_auto_apply_game_profiles_v1');
+    return saved === null ? true : saved === 'true';
+  });
   const [activeCaptureLabel, setActiveCaptureLabel] = useState<string | null>(null);
   const [captureSources, setCaptureSources] = useState<CaptureSourceItem[]>([]);
   const [captureSourcesLoading, setCaptureSourcesLoading] = useState(false);
@@ -3154,17 +3173,33 @@ export default function App() {
 
   const handleCompanionGameDetected = useCallback(
     (gameName: string) => {
-      setState((prev) => {
-        const gameplayScene = prev.settings.autoSwitchGameplayScene
-          ? prev.scenes.find((s) => /game|play/i.test(s.name))
+      const resolvedProfile =
+        autoApplyGameProfiles && !isRecording
+          ? resolveGameProfileForTitle(gameName, gameProfiles).profile
           : null;
+      const profilePatch = resolvedProfile ? profileToSettingsPatch(resolvedProfile) : null;
+
+      setState((prev) => {
+        const linkedScene =
+          resolvedProfile?.linkedSceneId &&
+          prev.scenes.some((s) => s.id === resolvedProfile.linkedSceneId)
+            ? prev.scenes.find((s) => s.id === resolvedProfile.linkedSceneId) || null
+            : null;
+        const gameplayScene =
+          linkedScene ||
+          (prev.settings.autoSwitchGameplayScene
+            ? prev.scenes.find((s) => /game|play/i.test(s.name))
+            : null);
+        const nextAutoRecord =
+          profilePatch?.autoRecordOnGameLaunch ?? prev.settings.autoRecordOnGameLaunch;
         return {
           ...prev,
           activeSceneId: gameplayScene ? gameplayScene.id : prev.activeSceneId,
           settings: {
             ...prev.settings,
+            ...(profilePatch || {}),
             activeGameName: gameName,
-            privateHud: prev.settings.autoRecordOnGameLaunch
+            privateHud: nextAutoRecord
               ? { ...prev.settings.privateHud, enabled: true }
               : prev.settings.privateHud,
           },
@@ -3199,17 +3234,29 @@ export default function App() {
         handleToggleReplayBuffer();
       }
 
-      if (state.settings.autoRecordOnGameLaunch && !isRecording) {
+      const shouldAutoRecord =
+        profilePatch?.autoRecordOnGameLaunch ?? state.settings.autoRecordOnGameLaunch;
+      if (shouldAutoRecord && !isRecording) {
         autoStartedByGameRef.current = true;
         void startRecordingNow();
-        flashStatus(`Auto-Recording started for ${gameName}`);
+        flashStatus(
+          resolvedProfile
+            ? `Auto-Recording ${gameName} (${resolvedProfile.resolution} · ${resolvedProfile.fps} FPS)`
+            : `Auto-Recording started for ${gameName}`
+        );
         return;
       }
 
-      flashStatus(`Game detected automatically: ${gameName}`);
+      flashStatus(
+        resolvedProfile
+          ? `Detected ${gameName} — applied ${resolvedProfile.resolution} · ${resolvedProfile.fps} FPS profile`
+          : `Game detected automatically: ${gameName}`
+      );
     },
     [
+      autoApplyGameProfiles,
       flashStatus,
+      gameProfiles,
       handleToggleReplayBuffer,
       isRecording,
       replayBufferActive,
@@ -4193,9 +4240,11 @@ export default function App() {
             remoteDeckOpen ||
             guestRoomOpen ||
             capturePickerOpen ||
-            recordingSetupOpen
+            recordingSetupOpen ||
+            gameProfilesOpen
           }
           onOpenRecordingSetup={() => setRecordingSetupOpen(true)}
+          onOpenGameProfiles={() => setGameProfilesOpen(true)}
           diskTargetInfo={diskTargetInfo}
           diskTelemetry={diskTelemetry}
           diskSpaceHealth={diskSpaceHealth}
@@ -4735,6 +4784,63 @@ export default function App() {
               if (r.ok) flashStatus(`Switched microphone to: ${r.label}`);
             });
           }
+        }}
+      />
+
+      <GameProfilesModal
+        isOpen={gameProfilesOpen}
+        onClose={() => setGameProfilesOpen(false)}
+        profiles={gameProfiles}
+        activeGameName={state.settings.activeGameName}
+        autoApplyProfiles={autoApplyGameProfiles}
+        scenes={state.scenes}
+        isRecording={isRecording}
+        onToggleAutoApply={(enabled) => {
+          setAutoApplyGameProfiles(enabled);
+          try {
+            window.localStorage.setItem('kexo_auto_apply_game_profiles_v1', String(enabled));
+          } catch {
+            // ignore
+          }
+          flashStatus(
+            enabled
+              ? 'Auto-Apply Per-Game Profiles enabled'
+              : 'Auto-Apply Per-Game Profiles paused'
+          );
+        }}
+        onSaveProfile={(profile) => {
+          setGameProfiles((prev) => {
+            const next = upsertGameProfile(prev, profile);
+            saveGameProfiles(next);
+            return next;
+          });
+        }}
+        onDeleteProfile={(id) => {
+          setGameProfiles((prev) => {
+            const next = deleteGameProfile(prev, id);
+            saveGameProfiles(next);
+            return next;
+          });
+        }}
+        onApplyProfile={(profile) => {
+          const patch = profileToSettingsPatch(profile);
+          setState((prev) => ({
+            ...prev,
+            activeSceneId:
+              profile.linkedSceneId && prev.scenes.some((s) => s.id === profile.linkedSceneId)
+                ? profile.linkedSceneId
+                : prev.activeSceneId,
+            settings: {
+              ...prev.settings,
+              ...patch,
+            },
+            audioChannels: prev.audioChannels.map((ch) =>
+              ch.id === 'ch-desktop' ? { ...ch, muted: !profile.recordSystemAudio } : ch
+            ),
+          }));
+          flashStatus(
+            `Applied ${profile.gameName} profile (${profile.resolution} · ${profile.fps} FPS · ${Math.round(profile.videoBitrateKbps / 1000)} Mbps)`
+          );
         }}
       />
 

@@ -265,6 +265,7 @@ interface StudioViewProps {
   onUpdateInputOverlay: (patch: Partial<InputOverlayConfig>) => void;
   onUpdateHardwareTelemetry: (patch: Partial<HardwareTelemetryConfig>) => void;
   onOpenRecordingSetup?: () => void;
+  onOpenGameProfiles?: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -412,6 +413,7 @@ export function StudioView({
   onUpdateInputOverlay,
   onUpdateHardwareTelemetry,
   onOpenRecordingSetup,
+  onOpenGameProfiles,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
@@ -2023,22 +2025,50 @@ export function StudioView({
         </div>
 
         {/* Bottom Broadcast Stats Strip */}
-        <StudioStatsBar
-          liveFps={liveFps}
-          targetFps={state.settings.fps}
-          resolutionShort={resSpec.shortLabel}
-          codecLabel={formatSpec.codecLabel}
-          mbPerMinute={storageEstimate.mbPerMinute}
-          availableStorageBytes={availableStorageBytes}
-          isLive={isLive}
-          liveDurationSec={liveDurationSec}
-          liveStats={liveStats}
-          viewerSnapshot={viewerSnapshot}
-          isRecording={isRecording}
-          isPaused={isPaused}
-          recordDurationSec={recordDurationSec}
-          recordedBytes={recordedBytes}
-        />
+        {(() => {
+          const recMetrics = mediaEngine.getRecordingMetrics();
+          const captureModeLabel =
+            state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+            state.settings.nativeGpuDirectCapture
+              ? 'Native FFmpeg GPU'
+              : state.settings.recordingCaptureMode === 'scene-compositor'
+                ? 'Studio Scene'
+                : 'Zero-Copy GPU';
+          const sysAudioOn = state.settings.recordSystemAudio !== false;
+          const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
+          const audioStatusLabel =
+            sysAudioOn && micAudioOn
+              ? 'Game + Mic'
+              : sysAudioOn
+                ? 'Game Audio'
+                : micAudioOn
+                  ? 'Mic Only'
+                  : 'Audio Muted';
+          return (
+            <StudioStatsBar
+              liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
+              targetFps={state.settings.fps}
+              resolutionShort={resSpec.shortLabel}
+              codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
+              captureModeLabel={captureModeLabel}
+              audioStatusLabel={audioStatusLabel}
+              droppedFrames={recMetrics.droppedFrames}
+              dropRatePct={recMetrics.dropRatePct}
+              writeRateMBps={recMetrics.writeRateMBps}
+              mbPerMinute={storageEstimate.mbPerMinute}
+              availableStorageBytes={availableStorageBytes}
+              isLive={isLive}
+              liveDurationSec={liveDurationSec}
+              liveStats={liveStats}
+              targetStreamBitrateKbps={streamConfig.bitrateKbps}
+              viewerSnapshot={viewerSnapshot}
+              isRecording={isRecording}
+              isPaused={isPaused}
+              recordDurationSec={recordDurationSec}
+              recordedBytes={recordedBytes}
+            />
+          );
+        })()}
 
         <AddSourceModal
           open={addSourceOpen}
@@ -2121,6 +2151,18 @@ export function StudioView({
                   <span>Recording Setup</span>
                 </button>
               )}
+
+              {onOpenGameProfiles && (
+                <button
+                  type="button"
+                  data-testid="open-game-profiles-btn"
+                  onClick={onOpenGameProfiles}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-[#818CF8]" />
+                  <span>Game Profiles</span>
+                </button>
+              )}
             </div>
 
             {/* Right: Recording Controls (Pause, Stop, Chapter, Replay Buffer, Screenshot) */}
@@ -2199,6 +2241,53 @@ export function StudioView({
             </div>
           </div>
         </div>
+
+        {/* Compact Real-Time Performance & Stream Telemetry Strip */}
+        {(() => {
+          const recMetrics = mediaEngine.getRecordingMetrics();
+          const captureModeLabel =
+            state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+            state.settings.nativeGpuDirectCapture
+              ? 'Native FFmpeg GPU'
+              : state.settings.recordingCaptureMode === 'scene-compositor'
+                ? 'Studio Scene'
+                : 'Zero-Copy GPU';
+          const sysAudioOn = state.settings.recordSystemAudio !== false;
+          const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
+          const audioStatusLabel =
+            sysAudioOn && micAudioOn
+              ? 'Game + Mic'
+              : sysAudioOn
+                ? 'Game Audio'
+                : micAudioOn
+                  ? 'Mic Only'
+                  : 'Audio Muted';
+          return (
+            <StudioStatsBar
+              compact
+              liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
+              targetFps={state.settings.fps}
+              resolutionShort={resSpec.shortLabel}
+              codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
+              captureModeLabel={captureModeLabel}
+              audioStatusLabel={audioStatusLabel}
+              droppedFrames={recMetrics.droppedFrames}
+              dropRatePct={recMetrics.dropRatePct}
+              writeRateMBps={recMetrics.writeRateMBps}
+              mbPerMinute={storageEstimate.mbPerMinute}
+              availableStorageBytes={availableStorageBytes}
+              isLive={isLive}
+              liveDurationSec={liveDurationSec}
+              liveStats={liveStats}
+              targetStreamBitrateKbps={streamConfig.bitrateKbps}
+              viewerSnapshot={viewerSnapshot}
+              isRecording={isRecording}
+              isPaused={isPaused}
+              recordDurationSec={recordDurationSec}
+              recordedBytes={recordedBytes}
+            />
+          );
+        })()}
       </main>
 
       {/* Right Floating Dock: Tabbed Inspector & Mixer | Soundboard & Alerts | Real-Time Live Chat */}
