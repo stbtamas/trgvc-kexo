@@ -82,4 +82,7 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   getHardwareTelemetry: () => ipcRenderer.invoke('kexo:hardware-telemetry'),
   deleteRecordingFile: (filePath) => ipcRenderer.invoke('kexo:delete-recording-file', filePath),
   trimAutoClip: (opts) => ipcRenderer.invoke('kexo:trim-auto-clip', opts),
+  startNativeReplayBuffer: (opts) => ipcRenderer.invoke('kexo:native-replay-start', opts),
+  saveNativeReplayBuffer: (opts) => ipcRenderer.invoke('kexo:native-replay-save', opts),
+  stopNativeReplayBuffer: () => ipcRenderer.invoke('kexo:native-replay-stop'),
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
@@ -12,21 +12,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
-import { AutoUpdaterModal } from './components/AutoUpdaterModal';
-import { CaptureSourcePickerModal } from './components/CaptureSourcePickerModal';
-import { DesktopInstallerModal } from './components/DesktopInstallerModal';
-import { FriendsView } from './components/FriendsView';
-import { GameProfilesModal } from './components/GameProfilesModal';
-import { GuestJoinView } from './components/GuestJoinView';
-import { GuestRoomModal } from './components/GuestRoomModal';
-import { LiveStreamView } from './components/LiveStreamView';
-import { MobileRemoteDeckView } from './components/MobileRemoteDeckView';
+import { CommandPaletteModal, ExecutableCommandAction } from './components/CommandPaletteModal';
 import { ObsImportCommitPayload } from './components/ObsImportPanel';
-import { PluginsView } from './components/PluginsView';
-import { PresetsView } from './components/PresetsView';
-import { PromoLandingPage } from './components/PromoLandingPage';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { RecordingSetupModal } from './components/RecordingSetupModal';
+import { StudioView } from './components/StudioView';
+import { TopBar } from './components/TopBar';
 import {
   deleteGameProfile,
   GameRecordingProfile,
@@ -36,11 +26,68 @@ import {
   saveGameProfiles,
   upsertGameProfile,
 } from './utils/gameProfiles';
-import { RecordingsView } from './components/RecordingsView';
-import { RemoteDeckModal } from './components/RemoteDeckModal';
-import { SettingsView } from './components/SettingsView';
-import { StudioView } from './components/StudioView';
-import { TopBar } from './components/TopBar';
+import {
+  buildSessionDebriefReport,
+  SessionDebriefAction,
+  SessionDebriefReport,
+} from './utils/sessionReport';
+import { buildNativeReplayBufferArgs } from './utils/performanceOpt';
+
+// Code-split secondary views & modals so Studio boots instantaneously with minimal idle RAM
+const AutoConfigWizardModal = lazy(() =>
+  import('./components/AutoConfigWizardModal').then((m) => ({ default: m.AutoConfigWizardModal }))
+);
+const AutoUpdaterModal = lazy(() =>
+  import('./components/AutoUpdaterModal').then((m) => ({ default: m.AutoUpdaterModal }))
+);
+const CaptureSourcePickerModal = lazy(() =>
+  import('./components/CaptureSourcePickerModal').then((m) => ({ default: m.CaptureSourcePickerModal }))
+);
+const DesktopInstallerModal = lazy(() =>
+  import('./components/DesktopInstallerModal').then((m) => ({ default: m.DesktopInstallerModal }))
+);
+const FriendsView = lazy(() =>
+  import('./components/FriendsView').then((m) => ({ default: m.FriendsView }))
+);
+const GameProfilesModal = lazy(() =>
+  import('./components/GameProfilesModal').then((m) => ({ default: m.GameProfilesModal }))
+);
+const GuestJoinView = lazy(() =>
+  import('./components/GuestJoinView').then((m) => ({ default: m.GuestJoinView }))
+);
+const GuestRoomModal = lazy(() =>
+  import('./components/GuestRoomModal').then((m) => ({ default: m.GuestRoomModal }))
+);
+const LiveStreamView = lazy(() =>
+  import('./components/LiveStreamView').then((m) => ({ default: m.LiveStreamView }))
+);
+const MobileRemoteDeckView = lazy(() =>
+  import('./components/MobileRemoteDeckView').then((m) => ({ default: m.MobileRemoteDeckView }))
+);
+const PluginsView = lazy(() =>
+  import('./components/PluginsView').then((m) => ({ default: m.PluginsView }))
+);
+const PresetsView = lazy(() =>
+  import('./components/PresetsView').then((m) => ({ default: m.PresetsView }))
+);
+const PromoLandingPage = lazy(() =>
+  import('./components/PromoLandingPage').then((m) => ({ default: m.PromoLandingPage }))
+);
+const RecordingSetupModal = lazy(() =>
+  import('./components/RecordingSetupModal').then((m) => ({ default: m.RecordingSetupModal }))
+);
+const RecordingsView = lazy(() =>
+  import('./components/RecordingsView').then((m) => ({ default: m.RecordingsView }))
+);
+const RemoteDeckModal = lazy(() =>
+  import('./components/RemoteDeckModal').then((m) => ({ default: m.RemoteDeckModal }))
+);
+const SessionSummaryModal = lazy(() =>
+  import('./components/SessionSummaryModal').then((m) => ({ default: m.SessionSummaryModal }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
 import { INITIAL_STUDIO_STATE } from './data/defaultStudio';
 import { LiveInstantReplayFeed } from './engine/canvasCompositor';
 import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
@@ -358,6 +405,10 @@ export default function App() {
   const [capturePickerOpen, setCapturePickerOpen] = useState(false);
   const [recordingSetupOpen, setRecordingSetupOpen] = useState(false);
   const [gameProfilesOpen, setGameProfilesOpen] = useState(false);
+  const [autoConfigOpen, setAutoConfigOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [lastSessionReport, setLastSessionReport] = useState<SessionDebriefReport | null>(null);
+  const [sessionSummaryOpen, setSessionSummaryOpen] = useState(false);
   const [gameProfiles, setGameProfiles] = useState<GameRecordingProfile[]>(() =>
     loadSavedGameProfiles()
   );
@@ -402,7 +453,7 @@ export default function App() {
   });
   const [presetsSubTab, setPresetsSubTab] = useState<PresetsSubTabId>('presets');
   const [focusCustomBuilderToken, setFocusCustomBuilderToken] = useState(0);
-  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('account-sync');
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('video');
   const autoRestoredUidRef = useRef<string | null>(null);
   const cloudHydratedRef = useRef<boolean>(false);
   const lastSyncedSignatureRef = useRef<string>('');
@@ -425,6 +476,7 @@ export default function App() {
     encoderLabel: string;
     filePath?: string;
   }>({ active: false, filename: '', encoderLabel: '' });
+  const nativeReplayActiveRef = useRef(false);
 
   // Show Promo Landing Page on clean root `/`; go directly into Studio on ?studio=1, ?companion=1, or native Electron shell
   const [showPromo, setShowPromo] = useState<boolean>(() => {
@@ -441,6 +493,18 @@ export default function App() {
     }
     return true;
   });
+
+  useEffect(() => {
+    if (showPromo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPromo]);
 
   const {
     snapshot: viewerSnapshot,
@@ -987,10 +1051,19 @@ export default function App() {
             width: outRes.width,
             height: outRes.height,
             bitrateKbps: state.settings.videoBitrateKbps,
+            rateControl: state.settings.rateControl,
             cqLevel: state.settings.cqLevel,
             outputPath: named.filename,
             crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
-            audioInputDevice: state.settings.selectedNativeAudioDevice || undefined,
+            audioInputDevice:
+              state.settings.recordSystemAudio !== false
+                ? state.settings.selectedNativeAudioDevice || undefined
+                : undefined,
+            micAudioInputDevice:
+              state.settings.recordMicAudio
+                ? state.settings.selectedNativeMicDevice || undefined
+                : undefined,
+            multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled),
           });
           const nativeRes = await desktopApi.startGpuCapture({
             filename: named.filename,
@@ -1247,6 +1320,28 @@ export default function App() {
           nativeFilePath: stopRes.filePath,
         };
         setRecordings((prev) => [item, ...prev]);
+        const debrief = buildSessionDebriefReport({
+          recordingId: item.id,
+          title: item.title,
+          gameName: item.gameName,
+          durationSec: duration,
+          sizeBytes: item.sizeBytes,
+          resolution: item.resolution,
+          targetFps: state.settings.fps,
+          averageFps: studioLiveFps || state.settings.fps,
+          droppedFrames: 0,
+          encodedFrames: duration * state.settings.fps,
+          writeRateMBps: 0,
+          captureEngineLabel: item.codecLabel,
+          savedPathHint: stopRes.filePath,
+          chapters,
+          lowOverheadPreview: state.settings.lowOverheadPreviewWhileRecording !== false,
+          captureMode: state.settings.recordingCaptureMode || 'native-gpu-ffmpeg',
+        });
+        setLastSessionReport(debrief);
+        if (duration >= 2) {
+          setSessionSummaryOpen(true);
+        }
         flashStatus(`Saved Native GPU recording to SSD: ${stopRes.filePath}`);
       } else {
         flashStatus('Native GPU recording stopped');
@@ -1255,6 +1350,7 @@ export default function App() {
     }
 
     if (!engine) return;
+    const preStopMetrics = engine.getRecordingMetrics();
     const result = await engine.stopRecording();
     setIsRecording(false);
     setIsPaused(false);
@@ -1352,6 +1448,33 @@ export default function App() {
         savedVertical = true;
       }
       setRecordings((prev) => [...newItems, ...prev]);
+      const debrief = buildSessionDebriefReport({
+        recordingId: item.id,
+        title: item.title,
+        gameName: item.gameName,
+        durationSec: duration,
+        sizeBytes,
+        resolution: item.resolution,
+        targetFps: state.settings.fps,
+        averageFps:
+          preStopMetrics.encodedFps > 0
+            ? preStopMetrics.encodedFps
+            : studioLiveFps || state.settings.fps,
+        droppedFrames: preStopMetrics.droppedFrames,
+        encodedFrames: preStopMetrics.encodedFrames,
+        writeRateMBps: preStopMetrics.writeRateMBps,
+        captureEngineLabel: preStopMetrics.isDirectPassthrough
+          ? 'Zero-Copy GPU'
+          : result.encoderLabel || fmt.codecLabel,
+        savedPathHint: result.savedPathHint || 'Browser Storage',
+        chapters,
+        lowOverheadPreview: state.settings.lowOverheadPreviewWhileRecording !== false,
+        captureMode: state.settings.recordingCaptureMode || 'direct-game',
+      });
+      setLastSessionReport(debrief);
+      if (duration >= 2) {
+        setSessionSummaryOpen(true);
+      }
       flashStatus(
         savedVertical
           ? `Saved 16:9 master + 9:16 Dual Vertical Short!`
@@ -1371,7 +1494,10 @@ export default function App() {
     state.settings.activeGameName,
     state.settings.format,
     state.settings.fps,
+    state.settings.lowOverheadPreviewWhileRecording,
+    state.settings.recordingCaptureMode,
     state.settings.resolution,
+    studioLiveFps,
   ]);
   stopRecordingRef.current = handleStopRecording;
 
@@ -1529,11 +1655,86 @@ export default function App() {
     const canvas = programCanvasRef.current;
     const engine = mediaEngineRef.current;
     if (!engine) return;
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+
     if (replayBufferActive) {
+      if (nativeReplayActiveRef.current && desktopApi?.stopNativeReplayBuffer) {
+        nativeReplayActiveRef.current = false;
+        void desktopApi.stopNativeReplayBuffer().catch(() => {});
+      }
       engine.stopReplayBuffer();
       setReplayBufferActive(false);
       flashStatus('Replay Buffer stopped');
-    } else if (canvas) {
+      return;
+    }
+
+    // Prefer Native Low-RAM Rolling Replay Ring Buffer on Desktop when FFmpeg GPU engine is available
+    if (
+      desktopApi?.isNativeDesktop &&
+      desktopApi.startNativeReplayBuffer &&
+      desktopApi.checkRtmpEngine &&
+      (state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+        state.settings.nativeGpuDirectCapture)
+    ) {
+      void (async () => {
+        try {
+          const caps = await desktopApi.checkRtmpEngine!();
+          if (caps?.available) {
+            const outRes = resolveOutputResolution(state.settings);
+            const basePlan = buildNativeGpuCapturePlan({
+              platform: desktopApi.platform,
+              availableEncoders: caps.encoders || [],
+              preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
+              supportsDdagrab: Boolean(caps.supportsDdagrab),
+              fps: state.settings.fps,
+              width: outRes.width,
+              height: outRes.height,
+              bitrateKbps: state.settings.videoBitrateKbps,
+              rateControl: state.settings.rateControl,
+              cqLevel: state.settings.cqLevel,
+              outputPath: 'ring.mp4',
+              crashSafeFragmented: false,
+              audioInputDevice:
+                state.settings.recordSystemAudio !== false
+                  ? state.settings.selectedNativeAudioDevice || undefined
+                  : undefined,
+            });
+            const ringPlan = buildNativeReplayBufferArgs({
+              baseCaptureArgs: basePlan.ffmpegArgs,
+              segmentPatternPath: 'seg_%03d.ts',
+              targetSeconds: state.settings.replayBufferSeconds,
+              segmentSeconds: 5,
+            });
+            if (ringPlan.ok) {
+              const startedNative = await desktopApi.startNativeReplayBuffer!({
+                ffmpegArgs: ringPlan.args,
+                segmentSeconds: ringPlan.segmentSeconds,
+              });
+              if (startedNative?.ok) {
+                nativeReplayActiveRef.current = true;
+                setReplayBufferActive(true);
+                flashStatus(
+                  `Low-RAM Native Replay Buffer active (rolling ${state.settings.replayBufferSeconds}s on GPU)`
+                );
+                return;
+              }
+            }
+          }
+        } catch {
+          // fall through to browser replay buffer
+        }
+        if (canvas) {
+          const started = engine.startReplayBuffer(canvas, state.settings);
+          if (started) {
+            setReplayBufferActive(true);
+            flashStatus(`Replay Buffer active (rolling ${state.settings.replayBufferSeconds}s)`);
+          }
+        }
+      })();
+      return;
+    }
+
+    if (canvas) {
       const started = engine.startReplayBuffer(canvas, state.settings);
       if (started) {
         setReplayBufferActive(true);
@@ -1547,14 +1748,65 @@ export default function App() {
   const handleSaveReplay = useCallback(() => {
     const engine = mediaEngineRef.current;
     if (!engine || !replayBufferActive) return;
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    const now = new Date();
+    const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+
+    // Native low-RAM rolling replay fast-save (instant lossless segment concat -> SSD)
+    if (nativeReplayActiveRef.current && desktopApi?.saveNativeReplayBuffer) {
+      const named = buildRecordingFilename(`${gameName}_Replay`, now, 'mp4');
+      const targetDir =
+        engine.getNativeDiskDirectoryPath() || state.settings.recordingFolderPath || undefined;
+      void desktopApi
+        .saveNativeReplayBuffer({
+          filename: named.filename,
+          directoryPath: targetDir,
+          targetSeconds: state.settings.replayBufferSeconds,
+        })
+        .then((res) => {
+          if (res?.ok && res.filePath && res.filename) {
+            const playbackUrl = `http://127.0.0.1:${window.location.port || 3000}/__kexo_local_file?path=${encodeURIComponent(res.filePath)}`;
+            const item: RecordingItem = {
+              id: `rep-${Date.now().toString(36)}`,
+              title: named.displayTitle,
+              filename: res.filename,
+              gameName,
+              createdAt: now.toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              }),
+              durationSec: res.durationSec || state.settings.replayBufferSeconds,
+              sizeBytes: res.sizeBytes || 0,
+              resolution: state.settings.resolution,
+              fps: state.settings.fps,
+              codecLabel: 'Native GPU Replay',
+              mimeType: 'video/mp4',
+              kind: 'replay',
+              url: playbackUrl,
+              nativeFilePath: res.filePath,
+              storageMode: 'direct-disk',
+              savedPathHint: res.filePath,
+              chapters: [],
+            };
+            setRecordings((prev) => [item, ...prev]);
+            flashStatus(`Saved ${item.durationSec}s Native GPU Replay straight to SSD`);
+          } else {
+            flashStatus(res?.error || 'Replay buffer is still warming up... try again in a few seconds.');
+          }
+        })
+        .catch(() => {
+          flashStatus('Unable to save native replay clip.');
+        });
+      return;
+    }
+
     const clip = engine.saveReplayClip();
     if (!clip || clip.blob.size === 0) {
       flashStatus('Buffering replay frames... try again in a second.');
       return;
     }
-    const now = new Date();
     const fmt = getFormatSpec(state.settings.format);
-    const gameName = state.settings.activeGameName.trim() || 'Gameplay';
     const ext = clip.mimeType.includes('mp4') ? 'mp4' : 'webm';
     const named = buildRecordingFilename(`${gameName}_Replay`, now, ext);
 
@@ -1593,6 +1845,8 @@ export default function App() {
     state.settings.activeGameName,
     state.settings.format,
     state.settings.fps,
+    state.settings.recordingFolderPath,
+    state.settings.replayBufferSeconds,
     state.settings.resolution,
   ]);
 
@@ -3854,37 +4108,41 @@ export default function App() {
   // Dedicated Mobile Phone / Tablet Stream Deck mode when opened with ?remote=1
   if (remoteRoute.isRemote) {
     return (
-      <MobileRemoteDeckView
-        sessionId={remoteRoute.sessionId}
-        targetUid={remoteRoute.uid}
-        authUser={authUser}
-        onExitRemote={() => {
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', '/');
-          }
-          setRemoteRoute({ isRemote: false, sessionId: remoteSessionId, uid: null });
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#070709]" />}>
+        <MobileRemoteDeckView
+          sessionId={remoteRoute.sessionId}
+          targetUid={remoteRoute.uid}
+          authUser={authUser}
+          onExitRemote={() => {
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', '/');
+            }
+            setRemoteRoute({ isRemote: false, sessionId: remoteSessionId, uid: null });
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (guestRoute.isGuest) {
     return (
-      <GuestJoinView
-        roomId={guestRoute.roomId}
-        onExitGuest={() => {
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', '/');
-          }
-          setGuestRoute({ isGuest: false, roomId: guestRoomId });
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#070709]" />}>
+        <GuestJoinView
+          roomId={guestRoute.roomId}
+          onExitGuest={() => {
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', '/');
+            }
+            setGuestRoute({ isGuest: false, roomId: guestRoomId });
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (showPromo) {
     return (
-      <>
+      <Suspense fallback={<div className="min-h-screen bg-[#070709]" />}>
         <PromoLandingPage
           onLaunchStudio={() => {
             if (typeof window !== 'undefined') {
@@ -3894,18 +4152,20 @@ export default function App() {
           }}
           onOpenInstallerModal={() => setInstallerOpen(true)}
         />
-        <DesktopInstallerModal
-          open={installerOpen}
-          onClose={() => setInstallerOpen(false)}
-          initialGithubRepo={state.settings.githubReleaseRepo}
-          defaultVerticalMonitor={
-            typeof window !== 'undefined'
-              ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'
-              : true
-          }
-          onNotice={flashStatus}
-        />
-      </>
+        {installerOpen && (
+          <DesktopInstallerModal
+            open={installerOpen}
+            onClose={() => setInstallerOpen(false)}
+            initialGithubRepo={state.settings.githubReleaseRepo}
+            defaultVerticalMonitor={
+              typeof window !== 'undefined'
+                ? window.innerHeight > window.innerWidth || state.settings.studioLayout === 'vertical'
+                : true
+            }
+            onNotice={flashStatus}
+          />
+        )}
+      </Suspense>
     );
   }
 
@@ -3932,6 +4192,9 @@ export default function App() {
         }}
         onOpenRemoteDeck={() => setRemoteDeckOpen(true)}
         onOpenGuestRoom={() => setGuestRoomOpen(true)}
+        onOpenAutoConfig={() => setAutoConfigOpen(true)}
+        onOpenRecordingSetup={() => setRecordingSetupOpen(true)}
+        onOpenGameProfiles={() => setGameProfilesOpen(true)}
         isRecording={isRecording}
         isPaused={isPaused}
         isLive={isLive}
@@ -4241,10 +4504,28 @@ export default function App() {
             guestRoomOpen ||
             capturePickerOpen ||
             recordingSetupOpen ||
-            gameProfilesOpen
+            gameProfilesOpen ||
+            autoConfigOpen ||
+            sessionSummaryOpen ||
+            commandPaletteOpen
           }
           onOpenRecordingSetup={() => setRecordingSetupOpen(true)}
           onOpenGameProfiles={() => setGameProfilesOpen(true)}
+          onOpenAutoConfig={() => setAutoConfigOpen(true)}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onChangeVocalPreset={(preset) => {
+            const resolved = resolveVocalChainConfig(preset);
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                vocalChain: resolved,
+              },
+            }));
+            flashStatus(`Vocal Chain DSP set to ${preset.toUpperCase()}`);
+          }}
+          hasLastSessionReport={Boolean(lastSessionReport)}
+          onOpenLastSessionReport={() => setSessionSummaryOpen(true)}
           diskTargetInfo={diskTargetInfo}
           diskTelemetry={diskTelemetry}
           diskSpaceHealth={diskSpaceHealth}
@@ -4375,6 +4656,13 @@ export default function App() {
         />
       </div>
 
+      <Suspense
+        fallback={
+          <div className="flex-1 flex items-center justify-center bg-[#070709] text-xs text-[#71717A]">
+            Loading workspace…
+          </div>
+        }
+      >
       {activeTab === 'live' && (
         <LiveStreamView
           config={streamConfig}
@@ -4492,6 +4780,7 @@ export default function App() {
           initialSubTab={presetsSubTab}
           focusCustomBuilderToken={focusCustomBuilderToken}
           onGoToStudio={() => setActiveTab('studio')}
+          onOpenAutoConfig={() => setAutoConfigOpen(true)}
         />
       )}
 
@@ -4630,6 +4919,7 @@ export default function App() {
               settings: { ...prev.settings, ...patch },
             }))
           }
+          onOpenAutoConfig={() => setAutoConfigOpen(true)}
           onResetStudio={() => {
             setState(INITIAL_STUDIO_STATE);
             window.localStorage.removeItem(STORAGE_KEY);
@@ -4638,6 +4928,7 @@ export default function App() {
         />
       )}
 
+      {remoteDeckOpen && (
       <RemoteDeckModal
         open={remoteDeckOpen}
         sessionId={remoteSessionId}
@@ -4666,7 +4957,9 @@ export default function App() {
         }}
         onClose={() => setRemoteDeckOpen(false)}
       />
+      )}
 
+      {guestRoomOpen && (
       <GuestRoomModal
         open={guestRoomOpen}
         roomId={guestRoomId}
@@ -4698,7 +4991,9 @@ export default function App() {
           setGuestRoute({ isGuest: true, roomId: guestRoomId });
         }}
       />
+      )}
 
+      {recordingSetupOpen && (
       <RecordingSetupModal
         isOpen={recordingSetupOpen}
         onClose={() => setRecordingSetupOpen(false)}
@@ -4785,8 +5080,79 @@ export default function App() {
             });
           }
         }}
+        onOpenAutoConfig={() => setAutoConfigOpen(true)}
       />
+      )}
 
+      {autoConfigOpen && (
+      <AutoConfigWizardModal
+        isOpen={autoConfigOpen}
+        onClose={() => setAutoConfigOpen(false)}
+        diskFolderPath={
+          mediaEngineRef.current?.getNativeDiskDirectoryPath() ||
+          state.settings.recordingFolderPath ||
+          null
+        }
+        onApplyRecommendation={(settingsPatch, streamPatch, summaryLabel) => {
+          setState((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, ...settingsPatch },
+          }));
+          setStreamConfig((prev) => ({
+            ...prev,
+            ...streamPatch,
+          }));
+          flashStatus(`Auto-Config applied: ${summaryLabel}`);
+        }}
+      />
+      )}
+
+      {sessionSummaryOpen && lastSessionReport && (
+      <SessionSummaryModal
+        report={lastSessionReport}
+        onClose={() => setSessionSummaryOpen(false)}
+        onOpenRecordings={() => setActiveTab('recordings')}
+        onApplySuggestion={(actionId: SessionDebriefAction['id']) => {
+          if (actionId === 'switch-direct-game') {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                recordingCaptureMode: 'direct-game',
+                nativeGpuDirectCapture: false,
+              },
+            }));
+            flashStatus('Switched to Direct Game Capture for locked FPS');
+          } else if (actionId === 'enable-low-overhead') {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                lowOverheadPreviewWhileRecording: true,
+              },
+            }));
+            flashStatus('Enabled Low-Overhead Preview during recording');
+          } else if (actionId === 'lower-bitrate') {
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                videoBitrateKbps: Math.max(
+                  8000,
+                  Math.round((prev.settings.videoBitrateKbps || 24000) * 0.8)
+                ),
+              },
+            }));
+            flashStatus('Reduced recording bitrate by 20% for smoother capture');
+          } else if (actionId === 'open-autoconfig') {
+            setSessionSummaryOpen(false);
+            setAutoConfigOpen(true);
+          }
+        }}
+      />
+      )}
+
+      {gameProfilesOpen && (
       <GameProfilesModal
         isOpen={gameProfilesOpen}
         onClose={() => setGameProfilesOpen(false)}
@@ -4843,7 +5209,9 @@ export default function App() {
           );
         }}
       />
+      )}
 
+      {capturePickerOpen && (
       <CaptureSourcePickerModal
         isOpen={capturePickerOpen}
         sources={captureSources}
@@ -4863,7 +5231,9 @@ export default function App() {
           }
         }}
       />
+      )}
 
+      {installerOpen && (
       <DesktopInstallerModal
         open={installerOpen}
         onClose={() => setInstallerOpen(false)}
@@ -4875,7 +5245,9 @@ export default function App() {
         }
         onNotice={flashStatus}
       />
+      )}
 
+      {updaterOpen && (
       <AutoUpdaterModal
         open={updaterOpen}
         onClose={() => setUpdaterOpen(false)}
@@ -4909,6 +5281,191 @@ export default function App() {
           setInstallerOpen(true);
         }}
       />
+      )}
+
+      {commandPaletteOpen && (
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        actions={
+          [
+            {
+              id: 'smart-presets',
+              label: 'Smart Hardware Presets',
+              description: 'Pick from 4 GPU & CPU tuned 1-click recording profiles',
+              group: 'Record & Quality',
+              keywords: ['preset', 'nvenc', 'av1', 'fps', 'optimal', 'quality'],
+              onSelect: () => {
+                setPresetsSubTab('presets');
+                setActiveTab('presets');
+              },
+            },
+            {
+              id: 'custom-encoder',
+              label: 'Custom Encoder Builder',
+              description: 'Set exact resolution, FPS, bitrate, codec, and CQP',
+              group: 'Record & Quality',
+              keywords: ['custom', 'bitrate', 'codec', '4k', '1440p', '120fps'],
+              onSelect: () => {
+                setPresetsSubTab('presets');
+                setFocusCustomBuilderToken((t) => t + 1);
+                setActiveTab('presets');
+              },
+            },
+            {
+              id: 'auto-config',
+              label: 'Auto-Config PC Wizard',
+              description: 'Benchmark your GPU, CPU & SSD speed to lock in optimal FPS',
+              group: 'Record & Quality',
+              keywords: ['wizard', 'benchmark', 'optimize', 'scan'],
+              onSelect: () => setAutoConfigOpen(true),
+            },
+            {
+              id: 'recording-setup',
+              label: 'Recording Setup & Pre-Flight',
+              description: 'Choose capture source, game audio & direct SSD folder',
+              group: 'Record & Quality',
+              keywords: ['source', 'ssd', 'audio', 'preflight', 'folder'],
+              onSelect: () => setRecordingSetupOpen(true),
+            },
+            {
+              id: 'game-profiles',
+              label: 'Per-Game Auto-Profiles',
+              description: 'Automatically switch FPS, resolution & scene when a game launches',
+              group: 'Record & Quality',
+              keywords: ['game', 'profile', 'valorant', 'warzone', 'auto'],
+              onSelect: () => setGameProfilesOpen(true),
+            },
+            {
+              id: 'recordings-library',
+              label: 'Recordings Library',
+              description: 'Review clips, trim highlights, create thumbnails & Discord exports',
+              group: 'Record & Quality',
+              keywords: ['clips', 'videos', 'trim', 'export', 'discord'],
+              onSelect: () => setActiveTab('recordings'),
+            },
+            {
+              id: 'studio-stage',
+              label: 'Return to Live Studio',
+              description: 'Open scenes, live compositor canvas, and audio mixer',
+              group: 'Studio Workspace',
+              keywords: ['canvas', 'scenes', 'mixer', 'home'],
+              onSelect: () => setActiveTab('studio'),
+            },
+            {
+              id: 'toggle-record',
+              label: isRecording ? 'Stop Recording' : 'Start Recording',
+              description: 'Toggle active gameplay capture',
+              group: 'Studio Workspace',
+              shortcut: state.settings.hotkeys.startRecord,
+              keywords: ['rec', 'capture', 'start', 'stop'],
+              onSelect: handleToggleRecord,
+            },
+            {
+              id: 'capture-game',
+              label: displayLive ? 'Stop Game Capture' : 'Capture Game Window',
+              description: 'Pick a running game or monitor to capture',
+              group: 'Studio Workspace',
+              keywords: ['screen', 'window', 'display', 'monitor'],
+              onSelect: handleToggleDisplayCapture,
+            },
+            {
+              id: 'go-live',
+              label: 'Go Live & Stream Destinations',
+              description: 'Configure YouTube, Twitch, Kick, and multi-RTMP streaming',
+              group: 'Broadcast & Social',
+              keywords: ['stream', 'twitch', 'youtube', 'rtmp', 'live'],
+              onSelect: () => setActiveTab('live'),
+            },
+            {
+              id: 'phone-remote',
+              label: 'Phone QR Remote Deck',
+              description: 'Pair your phone over Wi-Fi as a wireless stream deck',
+              group: 'Broadcast & Social',
+              keywords: ['mobile', 'qr', 'streamdeck', 'remote'],
+              onSelect: () => setRemoteDeckOpen(true),
+            },
+            {
+              id: 'guest-cam',
+              label: 'Co-Stream Guest Cam',
+              description: 'Invite a teammate via 1-click WebRTC link',
+              group: 'Broadcast & Social',
+              keywords: ['duo', 'webrtc', 'collab', 'guest'],
+              onSelect: () => setGuestRoomOpen(true),
+            },
+            {
+              id: 'squad-friends',
+              label: 'Squad & Friends',
+              description: 'Online presence, squad invites, and shared clips',
+              group: 'Broadcast & Social',
+              keywords: ['friends', 'squad', 'social'],
+              onSelect: () => setActiveTab('friends'),
+            },
+            {
+              id: 'plugins-obs',
+              label: 'Plugins & OBS Bridge',
+              description: 'Import OBS scene collections or connect OBS WebSocket',
+              group: 'Broadcast & Social',
+              keywords: ['obs', 'plugins', 'import'],
+              onSelect: () => setActiveTab('plugins'),
+            },
+            {
+              id: 'settings-video',
+              label: 'Recording & Quality Settings',
+              description: 'Simple & Advanced video, capture mode, and encoder settings',
+              group: 'Settings & App',
+              keywords: ['settings', 'video', 'encoder', 'simple', 'advanced'],
+              onSelect: () => {
+                setSettingsCategory('video');
+                setActiveTab('settings');
+              },
+            },
+            {
+              id: 'settings-audio',
+              label: 'Audio & Voice Settings',
+              description: 'Game audio, microphone DSP vocal chain & ducking',
+              group: 'Settings & App',
+              keywords: ['audio', 'mic', 'sound', 'dsp', 'voice'],
+              onSelect: () => {
+                setSettingsCategory('audio');
+                setActiveTab('settings');
+              },
+            },
+            {
+              id: 'settings-storage',
+              label: 'Storage & SSD Folder Settings',
+              description: 'Direct-to-SSD recording drive and smart disk quota cleanup',
+              group: 'Settings & App',
+              keywords: ['disk', 'ssd', 'folder', 'storage', 'quota'],
+              onSelect: () => {
+                setSettingsCategory('storage');
+                setActiveTab('settings');
+              },
+            },
+            {
+              id: 'settings-hotkeys',
+              label: 'In-Game HUD & Hotkeys',
+              description: 'Customize transparent game overlay and global shortcuts',
+              group: 'Settings & App',
+              keywords: ['hud', 'overlay', 'hotkeys', 'shortcuts'],
+              onSelect: () => {
+                setSettingsCategory('hud-hotkeys');
+                setActiveTab('settings');
+              },
+            },
+            {
+              id: 'desktop-installer',
+              label: 'Download Desktop App',
+              description: 'Native Windows, macOS & Linux installers',
+              group: 'Settings & App',
+              keywords: ['download', 'installer', 'windows', 'macos', 'linux'],
+              onSelect: () => setInstallerOpen(true),
+            },
+          ] satisfies ExecutableCommandAction[]
+        }
+      />
+      )}
+      </Suspense>
 
       <OfflineIndicator />
     </div>

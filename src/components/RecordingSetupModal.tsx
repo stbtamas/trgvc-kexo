@@ -46,6 +46,7 @@ interface RecordingSetupModalProps {
   onToggleSystemAudio: (enabled: boolean) => void;
   onToggleMicAudio: (enabled: boolean, deviceId?: string) => void;
   onSelectMicDevice: (deviceId: string) => void;
+  onOpenAutoConfig?: () => void;
 }
 
 export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
@@ -65,6 +66,7 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
   onToggleSystemAudio,
   onToggleMicAudio,
   onSelectMicDevice,
+  onOpenAutoConfig,
 }) => {
   const [micDevices, setMicDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [dshowDevices, setDshowDevices] = useState<string[]>([]);
@@ -264,14 +266,31 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close recording setup"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenAutoConfig && (
+              <button
+                type="button"
+                disabled={isRecording}
+                data-testid="open-autoconfig-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenAutoConfig();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 transition-colors hover:bg-sky-500/25 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Auto-Config PC
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close recording setup"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

@@ -150,8 +150,9 @@ export function PromoLandingPage({
             </h1>
 
             <p className="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-              Direct-to-SSD GPU recording, an invisible click-through in-game HUD, live
-              multi-streaming, and 1-click clip finishing in one native desktop app.
+              Zero-overhead CQP GPU recording, 0% GPU Auto-Pause Preview, Multi-Track Game &amp; Mic
+              audio, instant lossless clip trimming, and a freely resizable 2027 Studio workspace in
+              one native desktop app.
             </p>
 
             <div className="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -212,25 +213,25 @@ export function PromoLandingPage({
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
                 8K · 120 FPS
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">NVENC, AMF, QSV &amp; AV1 capture</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">NVENC, AMF, QSV &amp; AV1 CQP</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
-                100+ GB
+                0% Preview GPU
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Direct-to-SSD &amp; auto-cleanup</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Auto-pause preview while gaming</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
-                Invisible HUD
+                ~1s Lossless Cut
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Click-through, in-game only</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Stream-copy trim &amp; multi-track MP4</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
-                1-Click Engine
+                Resizable Studio
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Built-in FFmpeg &amp; cloud sync</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">4 Smart Presets, Ctrl+K &amp; split docks</p>
             </div>
           </div>
         </section>
@@ -249,16 +250,16 @@ export function PromoLandingPage({
               <div>
                 <p className="font-mono text-xs text-[#71717A]">01</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Direct-to-SSD GPU Capture &amp; 1-Click FFmpeg Engine
+                  Zero-Overhead CQP GPU Capture &amp; Auto-Pause Preview
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Install the verified static FFmpeg GPU engine in one click and stream crisp
-                  60–120 FPS NVENC, AMF, QSV, or AV1 footage straight to your SSD with flat memory
-                  usage, crash recovery, and Smart SSD Quota auto-cleanup.
+                  Hardware CQP/ICQ encoding (NVENC, AMF, QSV, VideoToolbox, AV1) cuts SSD file sizes
+                  by 30–50% while boosting fast-action clarity, and Auto-Pause Preview sleeps
+                  background rendering so your game keeps 100% GPU FPS.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Dual-Canvas 16:9 + 9:16 · Zero-RAM disk queue · Protected starred clips
+                4 Hardware Smart Presets · Low-RAM Disk Replay Ring · Smart SSD Quota
               </p>
             </article>
 
@@ -266,16 +267,16 @@ export function PromoLandingPage({
               <div>
                 <p className="font-mono text-xs text-[#71717A]">02</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Invisible In-Game HUD &amp; Hardware Telemetry
+                  Resizable 2027 Workspace &amp; Invisible HUD
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Appears only when you are in-game or recording — transparent, click-through, and
-                  excluded from capture — with live CPU, GPU, VRAM, and frame-time sparkline
-                  monitoring.
+                  Resize smoothly down to side-monitor or split-screen widths with draggable
+                  collapsible docks, clean menus, Ctrl+K Quick Jump, Simple/Advanced settings, and
+                  a capture-excluded click-through in-game HUD.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                WDA capture-excluded · Frame-time graph · Global hotkeys
+                Ctrl+K Command Palette · Code-Split Fast Boot · WDA HUD
               </p>
             </article>
 
@@ -283,15 +284,15 @@ export function PromoLandingPage({
               <div>
                 <p className="font-mono text-xs text-[#71717A]">03</p>
                 <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                  Auto-Clipper &amp; Multi-Action Macros
+                  Instant Lossless Trimming &amp; Auto-Clipper
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Tag kills, clutches, and victories mid-match for automatic combo clipping, and
-                  fire chained scenes, replays, alerts, and SFX from a single shortcut.
+                  Trim clips in ~1 second using native FFmpeg stream-copy with 0% quality loss,
+                  auto-merge tagged kills and clutches, and trigger Multi-Action Macros in one key.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Ctrl+Alt+1–4 · Batch FFmpeg trim
+                FFmpeg -c copy · Ctrl+Alt+1–4 · Batch Auto-Clipper
               </p>
             </article>
 
@@ -299,15 +300,15 @@ export function PromoLandingPage({
               <div>
                 <p className="font-mono text-xs text-[#71717A]">04</p>
                 <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                  Live Input Overlay &amp; Multi-Stream RTMP
+                  Multi-Track Game + Mic Audio &amp; DSP
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Render real-time WASD, mouse, and Xbox/PS5 controller inputs on canvas while
-                  streaming to YouTube, Twitch, Kick, and TikTok Live with WebRTC guest cam.
+                  Record Game Audio (Track 1) and Microphone (Track 2) onto separate streams inside
+                  one MP4 for Premiere or DaVinci Resolve, with RNNoise, ducking, and VOD exclusion.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                KBM + Gamepad · Multi-RTMP · Phone QR Deck
+                Track 1 Game · Track 2 Mic · RNNoise + Ducking
               </p>
             </article>
 
@@ -315,15 +316,15 @@ export function PromoLandingPage({
               <div>
                 <p className="font-mono text-xs text-[#71717A]">05</p>
                 <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                  Thumbnails, Discord &lt;10 MB &amp; Audio DSP
+                  Multi-Stream, Thumbnails &amp; Discord &lt;10 MB
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Export 16:9 YouTube or 9:16 TikTok thumbnails, compress clips under 10 MB for
-                  Discord, cut dead air, and run voice gating with VOD audio exclusion.
+                  Broadcast to YouTube, Twitch, Kick, and TikTok Live with Phone QR Deck and WebRTC
+                  guest cam, then build 16:9 / 9:16 thumbnails or compress clips under 10 MB.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Thumbnail Studio · RNNoise + Ducking · Cloud Sync
+                Multi-RTMP · Thumbnail Studio · Cloud Sync
               </p>
             </article>
           </div>

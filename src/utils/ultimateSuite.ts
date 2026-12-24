@@ -76,16 +76,20 @@ export function buildNativeGpuCapturePlan(opts: {
   width: number;
   height: number;
   bitrateKbps: number;
+  rateControl?: 'cqp' | 'vbr' | 'cbr' | 'CQP' | 'VBR' | 'CBR';
   cqLevel: number;
   outputPath: string;
   crashSafeFragmented: boolean;
   audioInputDevice?: string;
+  micAudioInputDevice?: string;
+  multiTrackAudio?: boolean;
 }): NativeGpuCapturePlan {
   const safeFps = Math.max(30, Math.min(240, Math.round(opts.fps || 60)));
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.width || 2560) & ~1));
   const safeH = Math.max(360, Math.min(4320, Math.round(opts.height || 1440) & ~1));
   const safeBitrate = Math.max(6000, Math.min(120000, Math.round(opts.bitrateKbps || 28000)));
-  const safeCq = Math.max(14, Math.min(28, Math.round(opts.cqLevel || 18)));
+  const safeCq = Math.max(14, Math.min(30, Math.round(opts.cqLevel || 18)));
+  const useCqp = String(opts.rateControl || '').toLowerCase() === 'cqp';
   const gop = safeFps * 2;
 
   const { encoder, bitDepth } = selectBestGpuCaptureEncoder(
@@ -111,12 +115,25 @@ export function buildNativeGpuCapturePlan(opts: {
         : 'nv12';
 
   const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-y'];
-  const hasWinAudio = Boolean(opts.audioInputDevice && isWin);
+  const cleanGameAudio = (opts.audioInputDevice || '').trim();
+  const cleanMicAudio = (opts.micAudioInputDevice || '').trim();
+  const hasWinAudio = Boolean(cleanGameAudio && isWin);
+  const hasSeparateWinMic = Boolean(
+    opts.multiTrackAudio &&
+      cleanMicAudio &&
+      isWin &&
+      cleanMicAudio.toLowerCase() !== cleanGameAudio.toLowerCase()
+  );
 
   // Input streams MUST precede filter_complex and output mappings in FFmpeg
   if (hasWinAudio) {
-    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${opts.audioInputDevice}`);
+    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${cleanGameAudio}`);
   }
+  if (hasSeparateWinMic) {
+    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${cleanMicAudio}`);
+  }
+
+  const videoInputIndex = (hasWinAudio ? 1 : 0) + (hasSeparateWinMic ? 1 : 0);
 
   if (captureBackend === 'ddagrab') {
     const ddaFmt = bitDepth === 10 ? 'x2bgr10' : 'bgra';
@@ -137,6 +154,9 @@ export function buildNativeGpuCapturePlan(opts: {
     if (hasWinAudio) {
       args.push('-map', '0:a:0');
     }
+    if (hasSeparateWinMic) {
+      args.push('-map', `${hasWinAudio ? 1 : 0}:a:0`);
+    }
   } else if (captureBackend === 'gdigrab') {
     args.push(
       '-f',
@@ -150,8 +170,10 @@ export function buildNativeGpuCapturePlan(opts: {
       '-vf',
       `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
     );
-    if (hasWinAudio) {
-      args.push('-map', '1:v:0', '-map', '0:a:0');
+    if (hasWinAudio || hasSeparateWinMic) {
+      args.push('-map', `${videoInputIndex}:v:0`);
+      if (hasWinAudio) args.push('-map', '0:a:0');
+      if (hasSeparateWinMic) args.push('-map', `${hasWinAudio ? 1 : 0}:a:0`);
     }
   } else if (captureBackend === 'avfoundation') {
     args.push(
@@ -179,63 +201,143 @@ export function buildNativeGpuCapturePlan(opts: {
     );
   }
 
-  if (hasWinAudio || captureBackend === 'avfoundation') {
+  if (hasWinAudio || hasSeparateWinMic || captureBackend === 'avfoundation') {
     args.push('-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2');
+    if (hasWinAudio && hasSeparateWinMic) {
+      args.push(
+        '-metadata:s:a:0',
+        'title=Game Audio',
+        '-metadata:s:a:1',
+        'title=Microphone'
+      );
+    } else if (hasWinAudio) {
+      args.push('-metadata:s:a:0', 'title=Game Audio');
+    } else if (hasSeparateWinMic) {
+      args.push('-metadata:s:a:0', 'title=Microphone');
+    }
   }
 
   args.push('-c:v', encoder);
 
   if (encoder.endsWith('_nvenc')) {
+    if (useCqp) {
+      // True GPU Constant Quality (NVENC VBR-CQ with unconstrained target bitrate)
+      args.push(
+        '-preset',
+        'p4',
+        '-tune',
+        'll',
+        '-zerolatency',
+        '1',
+        '-bf',
+        '0',
+        '-rc',
+        'vbr',
+        '-cq',
+        String(safeCq),
+        '-b:v',
+        '0',
+        '-maxrate',
+        `${Math.round(safeBitrate * 1.8)}k`,
+        '-bufsize',
+        `${Math.round(safeBitrate * 2.4)}k`
+      );
+    } else {
+      args.push(
+        '-preset',
+        'p4',
+        '-tune',
+        'll',
+        '-zerolatency',
+        '1',
+        '-bf',
+        '0',
+        '-rc',
+        'vbr',
+        '-cq',
+        String(safeCq),
+        '-b:v',
+        `${safeBitrate}k`,
+        '-maxrate',
+        `${Math.round(safeBitrate * 1.4)}k`,
+        '-bufsize',
+        `${safeBitrate * 2}k`
+      );
+    }
+  } else if (encoder.endsWith('_amf')) {
+    if (useCqp) {
+      args.push(
+        '-usage',
+        'lowlatency',
+        '-quality',
+        'speed',
+        '-rc',
+        'cqp',
+        '-qp_i',
+        String(safeCq),
+        '-qp_p',
+        String(safeCq)
+      );
+    } else {
+      args.push(
+        '-usage',
+        'lowlatency',
+        '-quality',
+        'speed',
+        '-rc',
+        'vbr_latency',
+        '-b:v',
+        `${safeBitrate}k`,
+        '-maxrate',
+        `${Math.round(safeBitrate * 1.4)}k`
+      );
+    }
+  } else if (encoder.endsWith('_qsv')) {
+    if (useCqp) {
+      args.push(
+        '-preset',
+        'veryfast',
+        '-low_power',
+        '1',
+        '-global_quality',
+        String(safeCq),
+        '-look_ahead',
+        '0'
+      );
+    } else {
+      args.push(
+        '-preset',
+        'veryfast',
+        '-low_power',
+        '1',
+        '-global_quality',
+        String(safeCq),
+        '-b:v',
+        `${safeBitrate}k`,
+        '-maxrate',
+        `${Math.round(safeBitrate * 1.4)}k`
+      );
+    }
+  } else if (encoder.endsWith('_videotoolbox')) {
+    if (useCqp) {
+      const vtQuality = Math.max(40, Math.min(85, Math.round(100 - safeCq * 1.75)));
+      args.push('-q:v', String(vtQuality), '-realtime', 'true');
+    } else {
+      args.push('-b:v', `${safeBitrate}k`, '-realtime', 'true');
+    }
+  } else {
     args.push(
       '-preset',
-      'p4',
+      'ultrafast',
       '-tune',
-      'll',
-      '-zerolatency',
-      '1',
-      '-bf',
-      '0',
-      '-rc',
-      'vbr',
-      '-cq',
+      'zerolatency',
+      '-crf',
       String(safeCq),
-      '-b:v',
-      `${safeBitrate}k`,
       '-maxrate',
-      `${Math.round(safeBitrate * 1.4)}k`,
+      `${safeBitrate}k`,
       '-bufsize',
       `${safeBitrate * 2}k`
     );
-  } else if (encoder.endsWith('_amf')) {
-    args.push(
-      '-usage',
-      'lowlatency',
-      '-quality',
-      'speed',
-      '-rc',
-      'vbr_latency',
-      '-b:v',
-      `${safeBitrate}k`,
-      '-maxrate',
-      `${Math.round(safeBitrate * 1.4)}k`
-    );
-  } else if (encoder.endsWith('_qsv')) {
-    args.push(
-      '-preset',
-      'veryfast',
-      '-low_power',
-      '1',
-      '-global_quality',
-      String(safeCq),
-      '-b:v',
-      `${safeBitrate}k`,
-      '-maxrate',
-      `${Math.round(safeBitrate * 1.4)}k`
-    );
-  } else if (encoder.endsWith('_videotoolbox')) {
-    args.push('-b:v', `${safeBitrate}k`, '-realtime', 'true');
-  } else {
-    args.push('-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', String(safeCq), '-maxrate', `${safeBitrate}k`, '-bufsize', `${safeBitrate * 2}k`);
   }
 
   args.push('-g', String(gop), '-keyint_min', String(gop), '-vsync', 'cfr', '-r', String(safeFps));

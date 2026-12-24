@@ -89,6 +89,7 @@ import {
   resolveFfmpegInstallSpec,
 } from '../utils/nextGenSuite';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SettingsSimplePanel } from './SettingsSimplePanel';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsViewProps {
@@ -118,6 +119,7 @@ interface SettingsViewProps {
   onPickDiskFile: () => void;
   onClearDiskTarget: () => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
+  onOpenAutoConfig?: () => void;
   onResetStudio: () => void;
 }
 
@@ -148,11 +150,23 @@ export function SettingsView({
   onPickDiskFile,
   onClearDiskTarget,
   onUpdateSettings,
+  onOpenAutoConfig,
   onResetStudio,
 }: SettingsViewProps) {
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(
-    initialCategory || 'account-sync'
+    initialCategory || 'video'
   );
+  const [settingsMode, setSettingsMode] = useState<'simple' | 'advanced'>(() => {
+    if (typeof window === 'undefined') return 'simple';
+    const saved = window.localStorage.getItem('kexo_settings_mode_v1');
+    return saved === 'advanced' ? 'advanced' : 'simple';
+  });
+  const handleSettingsModeChange = (mode: 'simple' | 'advanced') => {
+    setSettingsMode(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('kexo_settings_mode_v1', mode);
+    }
+  };
   const [capturingKey, setCapturingKey] = useState<keyof StudioSettings['hotkeys'] | null>(null);
   const [gpuCaps, setGpuCaps] = useState<{
     available: boolean;
@@ -436,23 +450,79 @@ export function SettingsView({
 
           {/* Active Category Content */}
           <div className="w-full min-w-0 space-y-6">
-            <div className="flex items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
               <div>
                 <h2 className="font-display text-lg font-bold text-[#FAFAFA] tracking-tight">
                   {activeCategoryMeta.label}
                 </h2>
-                <p className="mt-0.5 text-xs text-[#A1A1AA]">{activeCategoryMeta.description}</p>
+                <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                  {settingsMode === 'simple'
+                    ? 'Everyday essentials — switch to Advanced anytime for every encoder and studio control.'
+                    : activeCategoryMeta.description}
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={onResetStudio}
-                className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.09] bg-[#141418] text-xs font-medium text-[#D4D4D8] whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Reset</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <div
+                  role="group"
+                  aria-label="Settings detail mode"
+                  className="inline-flex items-center p-1 rounded-xl bg-[#111114] border border-white/[0.08]"
+                >
+                  <button
+                    type="button"
+                    data-testid="settings-mode-simple"
+                    aria-pressed={settingsMode === 'simple'}
+                    onClick={() => handleSettingsModeChange('simple')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      settingsMode === 'simple'
+                        ? 'bg-[#FAFAFA] text-[#09090B]'
+                        : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    Simple
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-mode-advanced"
+                    aria-pressed={settingsMode === 'advanced'}
+                    onClick={() => handleSettingsModeChange('advanced')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      settingsMode === 'advanced'
+                        ? 'bg-[#FAFAFA] text-[#09090B]'
+                        : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                    }`}
+                  >
+                    Advanced
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={onResetStudio}
+                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.09] bg-[#141418] text-xs font-medium text-[#D4D4D8] whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
 
+            {settingsMode === 'simple' ? (
+              <SettingsSimplePanel
+                activeCategory={activeCategory}
+                settings={settings}
+                diskTargetInfo={diskTargetInfo}
+                authUserEmail={authUserEmail}
+                authUserName={authUserName}
+                autoCloudSync={autoCloudSync}
+                onUpdateSettings={onUpdateSettings}
+                onPickDiskDirectory={onPickDiskDirectory}
+                onOpenAutoConfig={onOpenAutoConfig}
+                onSwitchToAdvanced={() => handleSettingsModeChange('advanced')}
+                onToggleAutoCloudSync={onToggleAutoCloudSync}
+                onSignInGoogle={onSignInGoogle}
+                onSignOutGoogle={onSignOutGoogle}
+              />
+            ) : (
+              <>
             {activeCategory === 'account-sync' && (
               <>
                 <section
@@ -2665,6 +2735,8 @@ export function SettingsView({
           selectedPlatform={selectedPlatform}
           onNotice={onNotice}
         />
+              </>
+            )}
               </>
             )}
           </div>

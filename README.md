@@ -5,8 +5,8 @@
     <strong>TRGVC Broadcast Suite · Native 8K 120 FPS GPU Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.13.0-E11D48?style=flat-square" alt="Version v2.13.0" />
-    <img src="https://img.shields.io/badge/Capture-8K_120_FPS_NVENC_%7C_AMF_%7C_QSV_%7C_AV1-10B981?style=flat-square" alt="8K 120 FPS Hardware GPU Capture" />
+    <img src="https://img.shields.io/badge/Version-v2.14.0-E11D48?style=flat-square" alt="Version v2.14.0" />
+    <img src="https://img.shields.io/badge/Capture-8K_120_FPS_CQP_NVENC_%7C_AMF_%7C_QSV_%7C_AV1-10B981?style=flat-square" alt="8K 120 FPS CQP Hardware GPU Capture" />
     <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
     <img src="https://img.shields.io/badge/Docs-Full_User_Guide-A78BFA?style=flat-square" alt="Full User Documentation" />
   </p>
@@ -27,31 +27,26 @@ For full setup instructions, GPU presets, keyboard shortcuts, and troubleshootin
 
 ---
 
-## What's Inside v2.13.0
+## What's Inside v2.14.0
 
-### Direct-to-SSD GPU Capture & 1-Click FFmpeg Engine
-- **1-Click Built-In FFmpeg GPU Engine (Desktop)** — Downloads and verifies static FFmpeg directly into `userData/bin/` over allowlisted HTTPS with zero manual PATH setup.
-- **True 720p–8K @ 60–120 FPS Hardware Capture** — Dedicated `NVENC`, `AMD AMF`, `Intel QSV`, `VideoToolbox`, `VA-API`, `AV1`, `HEVC`, and `H.264` encoding with `CQP / CBR / VBR` control and 24 resolution × quality presets plus a Custom Preset Builder.
-- **100GB+ Direct-to-Disk Sequential Streaming & Crash Recovery** — Streams chunks straight to your NVMe/SSD with flat memory usage, low-disk auto-pause protection, and OPFS recovery.
-- **Smart SSD Quota & Auto-Cleanup Manager** — Set a maximum SSD recording budget, star important clips to protect them permanently, and auto-prune oldest unstarred raw sessions.
-- **Dual-Canvas (16:9 + 9:16)** — Capture a ready-to-post vertical Short/TikTok video simultaneously alongside your widescreen master.
+### 2027 Obsidian Workspace, Menus & Hardware Smart Presets
+- **Freely Resizable & Responsive Studio** — Resize the desktop window down to `420×540` with persisted window bounds, draggable & collapsible split-pane docks, compact/mobile tabbed controls, and calm 4-menu navigation.
+- **`Ctrl+K` / `⌘K` Quick Jump Command Palette** — Instantly search and trigger any action, preset, modal, or settings screen from the keyboard.
+- **4 Hardware-Specific Smart Presets + Simple / Advanced Settings** — Auto-tunes **Optimal**, **Competitive Max FPS**, **Crisp YouTube Master**, and **Compact Disk Saver** to your exact GPU & CPU, while keeping a full **Custom** encoder builder and **Advanced Mode** one click away.
 
-### Invisible In-Game HUD, Live Input Overlay & Hardware Telemetry
-- **Invisible Click-Through In-Game HUD** — Frameless, transparent, click-through, capture-excluded (`WDA_EXCLUDEFROMCAPTURE` / `setContentProtection`), automatically visible only while in-game or recording, and cleanly dismissed on app exit.
-- **Live Hardware Telemetry & Frame-Time Graph** — Real Desktop CPU/RAM + `nvidia-smi` GPU load, temperature, and VRAM telemetry paired with a live `avgFrameMs` / `p99FrameMs` sparkline graph in your private HUD and optional on-canvas benchmark card.
-- **Live Controller & Keyboard/Mouse Input Overlay** — Zero-rerender 60 FPS canvas overlay rendering live `WASD / Shift / Space / Mouse LMB & RMB` plus auto-detected **Xbox / PS5 Gamepad** sticks, triggers, and face buttons.
+### Zero-Overhead Performance Suite & Direct-to-SSD GPU Capture
+- **Auto-Pause Live Preview While Gaming (0% Background GPU)** — Automatically sleeps canvas drawing and audio meters while hidden, minimized, or recording via Native GPU / Direct Game passthrough, with 1-click **Wake Live Preview**.
+- **GPU Constant Quality Mode (CQP / ICQ)** — Native hardware CQP (`NVENC`, `AMF`, `QSV`, `VideoToolbox`) saves **30–50% SSD space** on calm scenes while boosting bitrate during high-action gameplay.
+- **True Multi-Track Native Audio** — Records **Game Audio (Track 1)** and **Microphone (Track 2)** onto separate labeled streams inside a single MP4 for effortless editing in Premiere Pro and DaVinci Resolve.
+- **Instant Lossless Clip Trimming (`~1s`, No Re-Encoding)** — Native FFmpeg `-c copy` stream-copy trimming preserves 100% quality and all audio tracks with automatic re-encode fallback.
+- **Low-RAM Native Rolling Replay Buffer** — Disk-backed rotating FFmpeg segment ring (`-f segment -segment_wrap`) + lossless `-f concat -c copy` export straight to SSD.
+- **Code-Split Fast Startup** — Lazy-loaded secondary views and modals plus split vendor chunks (`vendor-react`, `vendor-firebase`, `vendor-icons`) for faster boot and lower idle RAM.
+- **1-Click Built-In FFmpeg GPU Engine & Smart SSD Quota** — Downloads and verifies static FFmpeg into `userData/bin/` over allowlisted HTTPS, streams 100 GB+ directly to NVMe/SSD, and protects starred clips while auto-cleaning old unstarred sessions.
 
-### Auto-Clipper, Multi-Action Macros & Post-Production Vault
-- **Auto-Clipper for Kills, Clutches & Match Events** — Stamp `Kill`, `Clutch`, `Victory`, `Death`, or `Hype` mid-match; rapid combos auto-merge into clip windows in **Recordings** for 1-click native FFmpeg batch trimming.
-- **Multi-Action Macro Sequencer** — Chain scene transitions, mic mute/unmute, replay buffer saves, highlight tags, soundboard SFX, and animated alerts on `Ctrl+Alt+1..4` or custom macros.
-- **1-Click YouTube (16:9) & TikTok (9:16) Thumbnail Studio** — Scrub to any frame, toggle `1280×720` or `1080×1920`, apply pro style presets, download PNG, or save directly to your Recordings gallery.
-- **1-Click Discord `<10 MB` Compressor, Waveform Trimmer & Auto-Cut Dead Air** — Fit clips under 10 MB for Discord automatically, strip silent pauses, stitch montages, and generate timestamped `0:00` YouTube chapters.
-
-### Broadcast Audio DSP, Multi-Stream RTMP & Phone QR Deck
-- **Broadcast Audio DSP & VOD Exclusion** — Per-channel Noise Gate, RNNoise Suppression, Voice Compressor, Brickwall Limiter, Auto Voice Ducking, isolated mic stem export, and VOD music track exclusion.
-- **Multi-Platform Native RTMP & WebRTC Co-Stream Guest Cam** — Stream to **YouTube**, **Twitch**, **Kick**, **TikTok Live**, **X**, or custom **WHIP/RTMP** endpoints while inviting squad mates onto your canvas via a zero-signup QR/link.
-- **Zero-Login Phone QR Remote Stream Deck** — Control scenes, recording, macros, timers, and soundboard pads from any phone on the same Wi-Fi via the embedded local HTTP + SSE relay.
-- **Automatic Cloud Settings Sync & OBS Migration** — Sync settings, shortcuts, presets, audio channels, and macros via Firebase Firestore, and import/export OBS Studio `.json` scene collections or connect to OBS WebSocket v5.
+### Invisible In-Game HUD, Auto-Clipper, Live Broadcast & Post-Production
+- **Invisible Click-Through In-Game HUD & Live Telemetry** — Transparent, click-through, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) overlay visible only while in-game or recording, paired with real CPU/RAM/GPU telemetry and live KBM + Xbox/PS5 Input Overlay.
+- **Auto-Clipper & Multi-Action Macros** — Stamp `Kill`, `Clutch`, `Victory`, `Death`, or `Hype` mid-match and chain scenes, replays, alerts, and SFX on `Ctrl+Alt+1..4`.
+- **Thumbnails, Discord `<10 MB` & Multi-Stream** — 16:9 / 9:16 Thumbnail Studio, 1-click Discord `<10 MB` compressor, Multi-RTMP streaming, WebRTC Co-Stream Guest Cam, Zero-Login Phone QR Remote Deck, Cloud Sync, and OBS Studio migration.
 
 ---
 
@@ -89,7 +84,7 @@ npm --prefix desktop install && npm --prefix desktop run build:linux
 # TypeScript type-check
 npm run lint
 
-# Run all unit test suites (129+ tests)
+# Run all unit test suites (165+ tests)
 npx tsx --test src/utils/*.test.ts
 
 # Production build & start
@@ -103,7 +98,7 @@ NODE_ENV=production npm start
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Kexo Studio v2.13.0 Promo Page |
+| `GET /` | Kexo Studio v2.14.0 Promo Page |
 | `GET /docs.html` | Interactive Kexo Studio Documentation Hub |
 | `GET /setup.exe` | Single-file 64-bit Windows PE32+ Web Launcher + Companion |
 | `GET /api/download/setup-info` | Exact byte size, PE32+ checksum, and live SHA-256 hash |
@@ -117,17 +112,17 @@ NODE_ENV=production npm start
 
 ```text
 .
-├── index.html                           # Promo landing page (SEO, OpenGraph, Schema.org v2.13.0)
+├── index.html                           # Promo landing page (SEO, OpenGraph, Schema.org v2.14.0)
 ├── DOCS.md                              # Complete user & creator documentation
 ├── README.md                            # Project overview & developer quick start
-├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.13.0)
+├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.14.0)
 ├── public/
 │   ├── docs.html                        # Standalone interactive documentation web page
 │   ├── promo-hero.jpg                   # Promo hero studio showcase photography
 │   └── promo-desk.jpg                   # Creator desktop rig photography
 ├── server.ts                            # Express server (Vite dev, /setup.exe, SSE Phone Deck, telemetry)
 ├── desktop/                             # Standalone Electron desktop app (Windows, macOS, Linux)
-│   ├── package.json                     # v2.13.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
+│   ├── package.json                     # v2.14.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
 │   ├── electron-builder.yml             # Fast normal compression & unsigned UDZO DMG config
 │   ├── main.cjs                         # Native HUD, FFmpeg auto-installer, GPU capture, telemetry & IPC
 │   ├── preload.cjs                      # Secure contextBridge (window.kexoDesktop)
@@ -164,5 +159,5 @@ NODE_ENV=production npm start
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.13.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.14.0
 </div>

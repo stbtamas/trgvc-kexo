@@ -6,13 +6,25 @@
     --font-display: "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-body: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --kexo-bg: #070709;
+    --kexo-panel: #0E0E12;
+    --kexo-surface: #14141A;
+    --kexo-border: rgba(255, 255, 255, 0.075);
+    --kexo-border-strong: rgba(255, 255, 255, 0.14);
+  }
+
+  html, body, #root {
+    height: 100%;
+    overflow-x: hidden;
   }
 
   body {
     font-family: var(--font-body);
-    background-color: #09090B;
+    background-color: var(--kexo-bg);
     color: #FAFAFA;
     letter-spacing: 0.005em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4 {
@@ -26,16 +38,73 @@
   }
 }
 
-/* Tactile modern surface elevation with subtle top specular hairline */
+/* 2027 Precision Obsidian Glass Panels — single-elevation depth with crisp top specular hairline */
 .kexo-panel {
-  background-color: #111114;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  background-color: var(--kexo-panel);
+  border: 1px solid var(--kexo-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 .kexo-surface {
-  background-color: #16161B;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--kexo-surface);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+}
+
+.kexo-menu-popover {
+  background-color: rgba(15, 15, 20, 0.96);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  animation: kexoMenuIn 130ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes kexoMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kexo-menu-popover {
+    animation: none;
+  }
+}
+
+/* Tactile Draggable Split-Pane Resize Handle */
+.kexo-resize-handle {
+  position: relative;
+  width: 8px;
+  cursor: col-resize;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}
+
+.kexo-resize-handle::after {
+  content: "";
+  width: 2px;
+  height: 36px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  transition: height 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+}
+
+.kexo-resize-handle:hover::after,
+.kexo-resize-handle:focus-visible::after,
+.kexo-resize-handle[data-dragging="true"]::after {
+  height: 76px;
+  background: rgba(255, 255, 255, 0.38);
 }
 
 /* Slim modern scrollbars */
@@ -62,7 +131,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.26);
 }
 
 /* Precision studio range sliders */
@@ -89,7 +158,7 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #FAFAFA;
-  border: 2px solid #09090B;
+  border: 2px solid #070709;
   margin-top: -5.5px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);

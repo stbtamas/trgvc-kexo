@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   Film,
+  Gamepad2,
   HardDrive,
   Home,
   Keyboard,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Sliders,
   Smartphone,
+  Sparkles,
   Square,
   UserCheck,
   Users,
@@ -43,6 +45,9 @@ interface TopBarProps {
   onOpenSettingsCategory: (category: SettingsCategoryId) => void;
   onOpenRemoteDeck: () => void;
   onOpenGuestRoom: () => void;
+  onOpenAutoConfig?: () => void;
+  onOpenRecordingSetup?: () => void;
+  onOpenGameProfiles?: () => void;
   isRecording: boolean;
   isPaused: boolean;
   isLive: boolean;
@@ -73,6 +78,9 @@ export function TopBar({
   onOpenSettingsCategory,
   onOpenRemoteDeck,
   onOpenGuestRoom,
+  onOpenAutoConfig,
+  onOpenRecordingSetup,
+  onOpenGameProfiles,
   isRecording,
   isPaused,
   isLive,
@@ -129,27 +137,28 @@ export function TopBar({
   };
 
   return (
-    <header className="relative z-40 h-14 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-xl px-3 lg:px-5 flex items-center justify-between gap-4 lg:gap-8 shrink-0">
-      {/* Zone 1: Brand Emblem + Wordmark */}
+    <header className="relative z-40 h-13 sm:h-14 border-b border-white/[0.07] bg-[#070709]/92 backdrop-blur-2xl px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-8 shrink-0">
+      {/* Zone 1: Single-line Brand Emblem + Wordmark */}
       <button
         type="button"
         onClick={() => (onGoHome ? onGoHome() : onSelectTab('studio'))}
         data-testid="kexo-brand-logo"
+        aria-label="Kexo Studio"
         title={onGoHome ? 'Return to Kexo Studio overview' : 'Kexo Studio'}
-        className="inline-flex items-center gap-2 text-[17px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
+        className="inline-flex items-center gap-2 text-[16px] sm:text-[17px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
         style={{ fontFamily: 'var(--font-display)' }}
       >
         <KexoLogoMark className="w-6 h-6 shrink-0" />
-        <span>Kexo</span>
+        <span className="hidden sm:inline">Kexo</span>
       </button>
 
-      {/* Zone 2: Clean 4-Menu Navigation Bar with Organized Submenus */}
+      {/* Zone 2: Organized 4-Menu Primary Navigation */}
       <nav
         ref={navRef}
         aria-label="Primary"
-        className="flex items-center gap-4 md:gap-6 lg:gap-7"
+        className="flex items-center gap-2 sm:gap-6 lg:gap-7 min-w-0"
       >
-        {/* 1. Studio (Direct Tab) */}
+        {/* 1. Studio */}
         <button
           type="button"
           onClick={() => {
@@ -158,8 +167,8 @@ export function TopBar({
           }}
           aria-current={activeTab === 'studio' ? 'page' : undefined}
           data-testid="topbar-nav-studio"
-          className={`relative h-14 px-0.5 inline-flex items-center text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
-            activeGroup === 'studio' ? 'text-[#FAFAFA]' : 'text-[#71717A] hover:text-[#D4D4D8]'
+          className={`relative h-13 sm:h-14 px-0.5 inline-flex items-center text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
+            activeGroup === 'studio' ? 'text-[#FAFAFA]' : 'text-[#8E8E98] hover:text-[#E4E4E7]'
           }`}
         >
           <span>Studio</span>
@@ -171,7 +180,7 @@ export function TopBar({
           )}
         </button>
 
-        {/* 2. Record Submenu */}
+        {/* 2. Record Menu */}
         <div className="relative">
           <button
             type="button"
@@ -179,15 +188,15 @@ export function TopBar({
             aria-expanded={openMenu === 'record'}
             aria-haspopup="menu"
             data-testid="topbar-menu-record-btn"
-            className={`relative h-14 px-0.5 inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
+            className={`relative h-13 sm:h-14 px-0.5 inline-flex items-center gap-0.5 sm:gap-1 text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
               activeGroup === 'record' || openMenu === 'record'
                 ? 'text-[#FAFAFA]'
-                : 'text-[#71717A] hover:text-[#D4D4D8]'
+                : 'text-[#8E8E98] hover:text-[#E4E4E7]'
             }`}
           >
             <span>Record</span>
             <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+              className={`w-3 h-3 sm:w-3.5 sm:h-3.5 transition-transform duration-150 ${
                 openMenu === 'record' ? 'rotate-180' : ''
               }`}
               aria-hidden="true"
@@ -204,10 +213,10 @@ export function TopBar({
             <div
               role="menu"
               data-testid="topbar-menu-record"
-              className="fixed left-3 right-3 top-[60px] sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-1.5 sm:w-72 rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 z-50"
+              className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-1.5 sm:w-80 rounded-2xl kexo-menu-popover p-2 z-50 max-h-[calc(100vh-76px)] overflow-y-auto"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
-                Quality &amp; Presets
+                Smart Presets &amp; Setup
               </div>
               <div className="space-y-0.5">
                 <button
@@ -215,15 +224,15 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-record-presets"
                   onClick={() => runAndClose(() => onOpenPresetsSubTab('presets', false))}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
-                  <Sliders className="w-4 h-4 mt-0.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                  <Sparkles className="w-4 h-4 mt-0.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Resolution Presets
+                      Smart Hardware Presets
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Performance, Balanced &amp; Best Quality tiers
+                      4 one-click profiles tuned to your GPU &amp; CPU
                     </span>
                   </span>
                 </button>
@@ -233,15 +242,15 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-record-custom"
                   onClick={() => runAndClose(() => onOpenPresetsSubTab('presets', true))}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
-                  <Video className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
+                  <Sliders className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Custom Encoder Builder
+                      Custom Encoder
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Custom W×H, FPS, bitrate &amp; codec profiles
+                      Manual resolution, FPS, bitrate &amp; codec control
                     </span>
                   </span>
                 </button>
@@ -250,18 +259,98 @@ export function TopBar({
                   type="button"
                   role="menuitem"
                   data-testid="submenu-record-optimizer"
-                  onClick={() => runAndClose(() => onOpenPresetsSubTab('optimizer', false))}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  onClick={() =>
+                    runAndClose(() => {
+                      if (onOpenAutoConfig) onOpenAutoConfig();
+                      else onOpenPresetsSubTab('optimizer', false);
+                    })
+                  }
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
                   <Cpu className="w-4 h-4 mt-0.5 text-[#34D399] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Hardware Auto-Optimizer
+                      Auto-Config PC Wizard
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      1-click GPU/CPU tuning for your rig
+                      Scan GPU, CPU &amp; SSD speed for optimal FPS
                     </span>
                   </span>
+                </button>
+
+                {onOpenRecordingSetup && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="submenu-record-setup"
+                    onClick={() => runAndClose(onOpenRecordingSetup)}
+                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  >
+                    <Video className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium leading-tight">
+                        Recording Setup &amp; Pre-Flight
+                      </span>
+                      <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
+                        Capture source, game audio &amp; SSD check
+                      </span>
+                    </span>
+                  </button>
+                )}
+
+                {onOpenGameProfiles && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="submenu-record-game-profiles"
+                    onClick={() => runAndClose(onOpenGameProfiles)}
+                    className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  >
+                    <Gamepad2 className="w-4 h-4 mt-0.5 text-[#818CF8] shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium leading-tight">
+                        Per-Game Auto-Profiles
+                      </span>
+                      <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
+                        Auto-switch FPS &amp; bitrate per game launch
+                      </span>
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="my-2 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
+                Library &amp; Automation
+              </div>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="submenu-record-library"
+                  onClick={() => runAndClose(() => onSelectTab('recordings'))}
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                    activeTab === 'recordings'
+                      ? 'bg-white/[0.1] text-[#FAFAFA]'
+                      : 'text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
+                  }`}
+                >
+                  <span className="flex items-start gap-2.5 min-w-0">
+                    <Film className="w-4 h-4 mt-0.5 text-[#FB7185] shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium leading-tight">
+                        Recordings Library
+                      </span>
+                      <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
+                        Clip trimmer, thumbnails &amp; Discord export
+                      </span>
+                    </span>
+                  </span>
+                  {recordingsCount > 0 && (
+                    <span className="font-mono text-[10px] text-[#A1A1AA] tabular-nums shrink-0">
+                      {recordingsCount}
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -269,55 +358,24 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-record-macros"
                   onClick={() => runAndClose(() => onOpenPresetsSubTab('macros', false))}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
                   <Wand2 className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Automation Macros
+                      Automation Triggers
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Auto-switch scenes &amp; HUD on record
+                      Auto-switch scenes &amp; HUD on game or record
                     </span>
                   </span>
                 </button>
               </div>
-
-              <div className="my-2 border-t border-white/[0.07]" />
-              <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">Library</div>
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="submenu-record-library"
-                onClick={() => runAndClose(() => onSelectTab('recordings'))}
-                className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
-                  activeTab === 'recordings'
-                    ? 'bg-white/[0.1] text-[#FAFAFA]'
-                    : 'text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
-                }`}
-              >
-                <span className="flex items-start gap-2.5 min-w-0">
-                  <Film className="w-4 h-4 mt-0.5 text-[#FB7185] shrink-0" aria-hidden="true" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium leading-tight">
-                      Recordings Library
-                    </span>
-                    <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Clip trimmer, thumbnails &amp; exports
-                    </span>
-                  </span>
-                </span>
-                {recordingsCount > 0 && (
-                  <span className="font-mono text-[10px] text-[#A1A1AA] tabular-nums shrink-0">
-                    {recordingsCount}
-                  </span>
-                )}
-              </button>
             </div>
           )}
         </div>
 
-        {/* 3. Broadcast Submenu */}
+        {/* 3. Broadcast Menu */}
         <div className="relative">
           <button
             type="button"
@@ -325,15 +383,15 @@ export function TopBar({
             aria-expanded={openMenu === 'broadcast'}
             aria-haspopup="menu"
             data-testid="topbar-menu-broadcast-btn"
-            className={`relative h-14 px-0.5 inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
+            className={`relative h-13 sm:h-14 px-0.5 inline-flex items-center gap-0.5 sm:gap-1 text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
               activeGroup === 'broadcast' || openMenu === 'broadcast'
                 ? 'text-[#FAFAFA]'
-                : 'text-[#71717A] hover:text-[#D4D4D8]'
+                : 'text-[#8E8E98] hover:text-[#E4E4E7]'
             }`}
           >
             <span>{isLive ? 'Live' : 'Broadcast'}</span>
             <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+              className={`w-3 h-3 sm:w-3.5 sm:h-3.5 transition-transform duration-150 ${
                 openMenu === 'broadcast' ? 'rotate-180' : ''
               }`}
               aria-hidden="true"
@@ -350,7 +408,7 @@ export function TopBar({
             <div
               role="menu"
               data-testid="topbar-menu-broadcast"
-              className="fixed left-3 right-3 top-[60px] sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-1.5 sm:w-72 rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 z-50"
+              className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-1.5 sm:w-76 rounded-2xl kexo-menu-popover p-2 z-50 max-h-[calc(100vh-76px)] overflow-y-auto"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
                 Streaming &amp; Devices
@@ -361,10 +419,10 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-broadcast-live"
                   onClick={() => runAndClose(() => onSelectTab('live'))}
-                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
                     activeTab === 'live'
                       ? 'bg-white/[0.1] text-[#FAFAFA]'
-                      : 'text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
+                      : 'text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
                   }`}
                 >
                   <span className="flex items-start gap-2.5 min-w-0">
@@ -390,7 +448,7 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-broadcast-remote"
                   onClick={() => runAndClose(onOpenRemoteDeck)}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
                   <Smartphone className="w-4 h-4 mt-0.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
@@ -408,7 +466,7 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-broadcast-guest"
                   onClick={() => runAndClose(onOpenGuestRoom)}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                 >
                   <Users className="w-4 h-4 mt-0.5 text-[#34D399] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
@@ -424,7 +482,7 @@ export function TopBar({
 
               <div className="my-2 border-t border-white/[0.07]" />
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
-                Social &amp; Extensions
+                Community &amp; Extensions
               </div>
               <div className="space-y-0.5">
                 <button
@@ -432,10 +490,10 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-broadcast-friends"
                   onClick={() => runAndClose(() => onSelectTab('friends'))}
-                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
                     activeTab === 'friends'
                       ? 'bg-white/[0.1] text-[#FAFAFA]'
-                      : 'text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
+                      : 'text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
                   }`}
                 >
                   <span className="flex items-start gap-2.5 min-w-0">
@@ -461,10 +519,10 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-broadcast-plugins"
                   onClick={() => runAndClose(() => onSelectTab('plugins'))}
-                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
                     activeTab === 'plugins'
                       ? 'bg-white/[0.1] text-[#FAFAFA]'
-                      : 'text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
+                      : 'text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA]'
                   }`}
                 >
                   <span className="flex items-start gap-2.5 min-w-0">
@@ -489,7 +547,7 @@ export function TopBar({
           )}
         </div>
 
-        {/* 4. Settings & Account Submenu */}
+        {/* 4. Settings Menu */}
         <div className="relative">
           <button
             type="button"
@@ -497,15 +555,15 @@ export function TopBar({
             aria-expanded={openMenu === 'settings'}
             aria-haspopup="menu"
             data-testid="topbar-menu-settings-btn"
-            className={`relative h-14 px-0.5 inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
+            className={`relative h-13 sm:h-14 px-0.5 inline-flex items-center gap-0.5 sm:gap-1 text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:text-white ${
               activeGroup === 'settings' || openMenu === 'settings'
                 ? 'text-[#FAFAFA]'
-                : 'text-[#71717A] hover:text-[#D4D4D8]'
+                : 'text-[#8E8E98] hover:text-[#E4E4E7]'
             }`}
           >
             <span>Settings</span>
             <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+              className={`w-3 h-3 sm:w-3.5 sm:h-3.5 transition-transform duration-150 ${
                 openMenu === 'settings' ? 'rotate-180' : ''
               }`}
               aria-hidden="true"
@@ -522,10 +580,10 @@ export function TopBar({
             <div
               role="menu"
               data-testid="topbar-menu-settings"
-              className="fixed left-3 right-3 top-[60px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-80 rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 z-50 max-h-[calc(100vh-76px)] overflow-y-auto"
+              className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-80 rounded-2xl kexo-menu-popover p-2 z-50 max-h-[calc(100vh-76px)] overflow-y-auto"
             >
-              {/* Account & Cloud Sync Quick Card */}
-              <div className="p-2.5 rounded-lg bg-[#0B0B0F] border border-white/[0.07] mb-2 space-y-2">
+              {/* Cloud Sync Compact Row */}
+              <div className="p-2.5 rounded-xl bg-[#0A0A0E] border border-white/[0.07] mb-2 space-y-2">
                 {authUserEmail ? (
                   <>
                     <div className="flex items-center justify-between gap-2">
@@ -544,19 +602,19 @@ export function TopBar({
                         {cloudSyncBusy ? 'Syncing…' : 'Cloud On'}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
                       <span className="text-[10px] text-[#71717A] truncate">
-                        {lastCloudSyncLabel || 'Auto-syncs across reinstalls'}
+                        {lastCloudSyncLabel || 'Auto-syncs across installs'}
                       </span>
                       <button
                         type="button"
                         disabled={cloudSyncBusy}
                         data-testid="topbar-quick-cloud-save-btn"
                         onClick={() => runAndClose(() => onSaveCloudBackup?.())}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAFAFA] hover:bg-white text-[11px] font-semibold text-[#09090B] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAFAFA] hover:bg-white text-[11px] font-semibold text-[#09090B] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                       >
                         <CloudUpload className="w-3 h-3" aria-hidden="true" />
-                        <span>Save Settings</span>
+                        <span>Save</span>
                       </button>
                     </div>
                   </>
@@ -567,7 +625,7 @@ export function TopBar({
                         Cloud Settings Sync
                       </div>
                       <div className="text-[11px] text-[#71717A] truncate">
-                        Auto-restore settings after reinstall
+                        Keep presets synced across PCs
                       </div>
                     </div>
                     <button
@@ -584,29 +642,18 @@ export function TopBar({
               </div>
 
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
-                Configuration
+                Preferences (Simple &amp; Advanced)
               </div>
               <div className="space-y-0.5">
                 <button
                   type="button"
                   role="menuitem"
-                  data-testid="submenu-settings-account-sync"
-                  onClick={() => runAndClose(() => onOpenSettingsCategory('account-sync'))}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
-                >
-                  <Cloud className="w-4 h-4 text-[#38BDF8] shrink-0" aria-hidden="true" />
-                  <span className="font-medium">Account &amp; Cloud Sync</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
                   data-testid="submenu-settings-video"
                   onClick={() => runAndClose(() => onOpenSettingsCategory('video'))}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
-                  <Video className="w-4 h-4 text-[#A1A1AA] shrink-0" aria-hidden="true" />
-                  <span className="font-medium">Video &amp; Encoder</span>
+                  <Video className="w-4 h-4 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                  <span className="font-medium">Recording &amp; Quality</span>
                 </button>
 
                 <button
@@ -614,10 +661,21 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-settings-audio"
                   onClick={() => runAndClose(() => onOpenSettingsCategory('audio'))}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
                   <Volume2 className="w-4 h-4 text-[#A1A1AA] shrink-0" aria-hidden="true" />
-                  <span className="font-medium">Audio &amp; Canvas</span>
+                  <span className="font-medium">Audio &amp; Voice</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="submenu-settings-storage"
+                  onClick={() => runAndClose(() => onOpenSettingsCategory('storage'))}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                >
+                  <HardDrive className="w-4 h-4 text-[#34D399] shrink-0" aria-hidden="true" />
+                  <span className="font-medium">Storage &amp; SSD Folder</span>
                 </button>
 
                 <button
@@ -625,7 +683,7 @@ export function TopBar({
                   role="menuitem"
                   data-testid="submenu-settings-hud-hotkeys"
                   onClick={() => runAndClose(() => onOpenSettingsCategory('hud-hotkeys'))}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
                   <Keyboard className="w-4 h-4 text-[#A1A1AA] shrink-0" aria-hidden="true" />
                   <span className="font-medium">In-Game HUD &amp; Hotkeys</span>
@@ -634,12 +692,12 @@ export function TopBar({
                 <button
                   type="button"
                   role="menuitem"
-                  data-testid="submenu-settings-storage"
-                  onClick={() => runAndClose(() => onOpenSettingsCategory('storage'))}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  data-testid="submenu-settings-account-sync"
+                  onClick={() => runAndClose(() => onOpenSettingsCategory('account-sync'))}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
-                  <HardDrive className="w-4 h-4 text-[#34D399] shrink-0" aria-hidden="true" />
-                  <span className="font-medium">Storage &amp; 100GB+ Marathon</span>
+                  <Cloud className="w-4 h-4 text-[#A1A1AA] shrink-0" aria-hidden="true" />
+                  <span className="font-medium">Account &amp; Cloud Sync</span>
                 </button>
               </div>
 
@@ -653,7 +711,7 @@ export function TopBar({
                   role="menuitem"
                   data-testid="open-installer-btn"
                   onClick={() => runAndClose(onOpenInstaller)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Download className="w-4 h-4 text-[#34D399] shrink-0" aria-hidden="true" />
@@ -667,7 +725,7 @@ export function TopBar({
                   role="menuitem"
                   data-testid="open-updater-btn"
                   onClick={() => runAndClose(onOpenUpdater)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-[#D4D4D8] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <RefreshCw
@@ -695,7 +753,7 @@ export function TopBar({
                     role="menuitem"
                     data-testid="menu-go-home-btn"
                     onClick={() => runAndClose(onGoHome)}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-[#A1A1AA] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-[#A1A1AA] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors text-left"
                   >
                     <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span className="font-medium">Kexo Overview Page</span>
@@ -728,9 +786,9 @@ export function TopBar({
           type="button"
           onClick={onToggleRecord}
           data-testid="primary-record-btn"
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B] ${
+          className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#070709] ${
             isRecording
-              ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white shadow-[0_0_20px_rgba(225,29,72,0.35)] focus-visible:ring-[#E11D48]'
+              ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white shadow-[0_0_24px_rgba(225,29,72,0.35)] focus-visible:ring-[#E11D48]'
               : 'bg-[#FAFAFA] hover:bg-white text-[#09090B] shadow-sm focus-visible:ring-white'
           }`}
         >
@@ -745,7 +803,7 @@ export function TopBar({
           ) : (
             <>
               <Circle className="w-3 h-3 fill-[#E11D48] text-[#E11D48] shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">Record</span>
+              <span className="sm:hidden">Rec</span>
               <span className="hidden sm:inline">Start Recording</span>
             </>
           )}

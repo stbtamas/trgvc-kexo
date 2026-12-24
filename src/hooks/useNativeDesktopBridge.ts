@@ -231,6 +231,24 @@ export interface NativeDesktopBridgeApi {
     startSec: number;
     endSec: number;
     label: string;
+    lossless?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    filename?: string;
+    sizeBytes?: number;
+    durationSec?: number;
+    lossless?: boolean;
+    error?: string;
+  }>;
+  startNativeReplayBuffer?: (opts: {
+    ffmpegArgs: string[];
+    segmentSeconds?: number;
+  }) => Promise<{ ok: boolean; segmentSeconds?: number; error?: string }>;
+  saveNativeReplayBuffer?: (opts: {
+    filename: string;
+    directoryPath?: string;
+    targetSeconds: number;
   }) => Promise<{
     ok: boolean;
     filePath?: string;
@@ -239,6 +257,7 @@ export interface NativeDesktopBridgeApi {
     durationSec?: number;
     error?: string;
   }>;
+  stopNativeReplayBuffer?: () => Promise<{ ok: boolean }>;
 }
 
 declare global {

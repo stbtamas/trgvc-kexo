@@ -80,6 +80,17 @@ export function ClipTrimmerModal({
   const [burnCaptions, setBurnCaptions] = useState(true);
   const [captionScript, setCaptionScript] = useState('');
   const [discord10MbMode, setDiscord10MbMode] = useState(defaultDiscordMode);
+  const [instantLosslessCopy, setInstantLosslessCopy] = useState(false);
+
+  const canUseInstantLossless = Boolean(
+    recording?.nativeFilePath &&
+      typeof window !== 'undefined' &&
+      window.kexoDesktop?.trimAutoClip &&
+      aspect === 'landscape-16-9' &&
+      !discord10MbMode &&
+      !autoCutSilence &&
+      !burnCaptions
+  );
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -105,6 +116,7 @@ export function ClipTrimmerModal({
     setErrorMsg(null);
     setAutoCutSilence(false);
     setDiscord10MbMode(defaultDiscordMode);
+    setInstantLosslessCopy(Boolean(recording.nativeFilePath && !defaultDiscordMode));
     if (defaultDiscordMode) {
       setAspect('landscape-16-9');
     }
@@ -427,6 +439,72 @@ export function ClipTrimmerModal({
   const handleExportClip = async () => {
     const vid = videoRef.current;
     if (!vid || exporting) return;
+
+    // Fast path: Instant Native FFmpeg Lossless Stream-Copy (~1 sec, 0% quality loss, preserves multi-track audio)
+    if (
+      instantLosslessCopy &&
+      canUseInstantLossless &&
+      recording?.nativeFilePath &&
+      window.kexoDesktop?.trimAutoClip
+    ) {
+      setErrorMsg(null);
+      setExportedClip(null);
+      setExporting(true);
+      setExportProgress(25);
+      try {
+        const res = await window.kexoDesktop.trimAutoClip({
+          inputPath: recording.nativeFilePath,
+          startSec: trim.startSec,
+          endSec: trim.endSec,
+          label: initialRange?.label || 'LosslessCut',
+          lossless: true,
+        });
+        if (res.ok && res.filePath && res.filename) {
+          setExportProgress(100);
+          const playbackUrl = `http://127.0.0.1:${window.location.port || 3000}/__kexo_local_file?path=${encodeURIComponent(res.filePath)}`;
+          const newItem: RecordingItem = {
+            id: `clip-${Date.now()}`,
+            title: `${recording.title} (${res.lossless ? 'Lossless Cut' : 'Clip'})`,
+            filename: res.filename,
+            kind: 'recording',
+            gameName: recording.gameName,
+            createdAt: new Date().toISOString(),
+            durationSec: res.durationSec || Math.max(1, Math.round(trim.endSec - trim.startSec)),
+            sizeBytes: res.sizeBytes || 0,
+            resolution: recording.resolution,
+            fps: recording.fps,
+            codecLabel: res.lossless ? 'MP4 · Lossless Stream-Copy' : 'MP4 · Highlight',
+            mimeType: 'video/mp4',
+            url: playbackUrl,
+            nativeFilePath: res.filePath,
+            storageMode: 'direct-disk',
+            savedPathHint: res.filePath,
+            chapters: [],
+            isClip: true,
+            clipAspect: '16:9',
+          };
+          onSaveExportedClip(newItem);
+          setExportedClip({
+            url: playbackUrl,
+            filename: res.filename,
+            sizeBytes: res.sizeBytes || 0,
+          });
+          onNotice?.(
+            res.lossless
+              ? `Instant Lossless Cut saved in <1s: ${res.filename}`
+              : `Highlight clip saved: ${res.filename}`
+          );
+          setExporting(false);
+          return;
+        }
+        throw new Error(res.error || 'Lossless cut failed');
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Lossless stream-copy failed.');
+        setExporting(false);
+        return;
+      }
+    }
+
     if (typeof MediaRecorder === 'undefined') {
       setErrorMsg('Clip export requires MediaRecorder support in this browser.');
       return;
@@ -1020,6 +1098,50 @@ export function ClipTrimmerModal({
                 )}
               </div>
 
+              {/* Instant Lossless Stream-Copy Mode (16:9 native files without re-encoding) */}
+              {recording.nativeFilePath && (
+                <div className="pt-2.5 border-t border-white/[0.06] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#E4E4E7]">
+                      Instant Lossless Cut (No Re-Encode)
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={instantLosslessCopy && canUseInstantLossless}
+                      disabled={exporting}
+                      data-testid="toggle-instant-lossless-cut"
+                      onClick={() => {
+                        const next = !(instantLosslessCopy && canUseInstantLossless);
+                        setInstantLosslessCopy(next);
+                        if (next) {
+                          setAspect('landscape-16-9');
+                          setBurnCaptions(false);
+                          setAutoCutSilence(false);
+                          setDiscord10MbMode(false);
+                        }
+                      }}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        instantLosslessCopy && canUseInstantLossless
+                          ? 'bg-emerald-500'
+                          : 'bg-[#27272A]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          instantLosslessCopy && canUseInstantLossless
+                            ? 'translate-x-4'
+                            : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[#A1A1AA]">
+                    Stream-copies original 2K/4K video &amp; all audio tracks in ~1 second with 0% quality loss.
+                  </p>
+                </div>
+              )}
+
               <div className="text-[10px] font-mono text-[#71717A] flex items-center justify-between pt-1 border-t border-white/[0.06]">
                 <span>Est. Output</span>
                 <span className={discord10MbMode ? 'text-[#34D399]' : ''}>~{formatBytes(estBytes)}</span>
@@ -1061,7 +1183,11 @@ export function ClipTrimmerModal({
                 <div className="flex items-center justify-between text-xs text-[#FAFAFA]">
                   <span className="inline-flex items-center gap-1.5">
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FB7185]" />
-                    <span>Rendering {aspect === 'vertical-9-16' ? '9:16 Short' : '16:9 Clip'}...</span>
+                    <span>
+                      {instantLosslessCopy && canUseInstantLossless
+                        ? 'Stream-Copying Lossless Cut...'
+                        : `Rendering ${aspect === 'vertical-9-16' ? '9:16 Short' : '16:9 Clip'}...`}
+                    </span>
                   </span>
                   <span className="font-mono tabular-nums">{exportProgress}%</span>
                 </div>
@@ -1098,11 +1224,13 @@ export function ClipTrimmerModal({
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>
-                  {discord10MbMode
-                    ? 'Export Discord <10 MB Clip'
-                    : aspect === 'vertical-9-16'
-                      ? 'Export 9:16 Vertical Short'
-                      : 'Export 16:9 Highlight Clip'}
+                  {instantLosslessCopy && canUseInstantLossless
+                    ? 'Instant Lossless Cut (~1s)'
+                    : discord10MbMode
+                      ? 'Export Discord <10 MB Clip'
+                      : aspect === 'vertical-9-16'
+                        ? 'Export 9:16 Vertical Short'
+                        : 'Export 16:9 Highlight Clip'}
                 </span>
               </button>
             )}

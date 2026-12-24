@@ -13,6 +13,7 @@ import {
   Columns2,
   Eye,
   EyeOff,
+  Film,
   Gamepad2,
   Globe,
   HardDrive,
@@ -24,6 +25,10 @@ import {
   MonitorOff,
   Music2,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   PictureInPicture2,
   Play,
@@ -32,6 +37,7 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   Scan,
+  Search,
   Shield,
   ShieldAlert,
   Sliders,
@@ -77,6 +83,7 @@ import {
   StudioState,
   TransitionKind,
   TrgvcMotionVariant,
+  VocalChainPresetId,
 } from '../types/studio';
 import { shouldTriggerAudioSpikeHighlight } from '../utils/broadcastFx';
 import {
@@ -95,6 +102,15 @@ import { LiveViewerSnapshot, ViewerPlatform } from '../utils/liveViewers';
 import { StreamDestinationConfig } from '../utils/livestreamEngine';
 import { StudioStageMenuId, toggleMenuSelection } from '../utils/menuConfig';
 import { snapTransform } from '../utils/studioLogic';
+import {
+  clampPaneWidth,
+  DEFAULT_STUDIO_PANE_SIZES,
+  PANE_LIMITS,
+  resolveResponsiveStudioTier,
+  sanitizeStudioPaneSizes,
+  StudioPaneSizes,
+} from '../utils/workspaceLayout';
+import { resolvePreviewPowerState } from '../utils/performanceOpt';
 import { sceneHasMotionLayer, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
 import type { UnifiedChatMessage } from '../utils/ultimateSuite';
 import { AddSourceModal } from './AddSourceModal';
@@ -266,6 +282,11 @@ interface StudioViewProps {
   onUpdateHardwareTelemetry: (patch: Partial<HardwareTelemetryConfig>) => void;
   onOpenRecordingSetup?: () => void;
   onOpenGameProfiles?: () => void;
+  onOpenAutoConfig?: () => void;
+  onOpenCommandPalette?: () => void;
+  onChangeVocalPreset?: (preset: VocalChainPresetId) => void;
+  hasLastSessionReport?: boolean;
+  onOpenLastSessionReport?: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -414,6 +435,11 @@ export function StudioView({
   onUpdateHardwareTelemetry,
   onOpenRecordingSetup,
   onOpenGameProfiles,
+  onOpenAutoConfig,
+  onOpenCommandPalette,
+  onChangeVocalPreset,
+  hasLastSessionReport = false,
+  onOpenLastSessionReport,
 }: StudioViewProps) {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
@@ -423,13 +449,109 @@ export function StudioView({
   const [editingGame, setEditingGame] = useState(false);
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
   const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
+  const [manualPreviewWake, setManualPreviewWake] = useState(false);
+  const [documentHidden, setDocumentHidden] = useState(() =>
+    typeof document !== 'undefined' ? document.hidden : false
+  );
   const [widescreenRightTab, setWidescreenRightTab] = useState<'controls' | 'fx' | 'chat'>('controls');
+  const [compactDockTab, setCompactDockTab] = useState<'scenes' | 'mixer' | 'fx' | 'chat'>('scenes');
   const [fxSubTab, setFxSubTab] = useState<'sfx' | 'widgets' | 'macros'>('sfx');
   const stageMenuBarRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   }));
+  const [paneSizes, setPaneSizes] = useState<StudioPaneSizes>(() => {
+    if (typeof window === 'undefined') return { ...DEFAULT_STUDIO_PANE_SIZES };
+    try {
+      const raw = window.localStorage.getItem('kexo_studio_panes_v1');
+      return raw ? sanitizeStudioPaneSizes(JSON.parse(raw)) : { ...DEFAULT_STUDIO_PANE_SIZES };
+    } catch {
+      return { ...DEFAULT_STUDIO_PANE_SIZES };
+    }
+  });
+  const [draggingPane, setDraggingPane] = useState<'left' | 'right' | null>(null);
+  const paneResizeDragRef = useRef<{
+    side: 'left' | 'right';
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('kexo_studio_panes_v1', JSON.stringify(paneSizes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [paneSizes]);
+
+  const responsiveTier = resolveResponsiveStudioTier(viewport.w);
+
+  const handlePanePointerDown = (side: 'left' | 'right', e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingPane(side);
+    paneResizeDragRef.current = {
+      side,
+      startX: e.clientX,
+      startWidth: side === 'left' ? paneSizes.leftWidth : paneSizes.rightWidth,
+    };
+  };
+
+  const handlePanePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = paneResizeDragRef.current;
+    if (!drag) return;
+    const delta = e.clientX - drag.startX;
+    const rawNext = drag.side === 'left' ? drag.startWidth + delta : drag.startWidth - delta;
+    setPaneSizes((prev) => {
+      const otherVisible =
+        drag.side === 'left'
+          ? prev.rightCollapsed
+            ? 0
+            : prev.rightWidth
+          : prev.leftCollapsed
+            ? 0
+            : prev.leftWidth;
+      const clamped = clampPaneWidth(drag.side, rawNext, viewport.w, otherVisible);
+      return drag.side === 'left'
+        ? { ...prev, leftWidth: clamped, leftCollapsed: false }
+        : { ...prev, rightWidth: clamped, rightCollapsed: false };
+    });
+  };
+
+  const handlePanePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (paneResizeDragRef.current) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      paneResizeDragRef.current = null;
+      setDraggingPane(null);
+    }
+  };
+
+  const handlePaneKeyDown = (side: 'left' | 'right', e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const step = e.shiftKey ? 32 : 16;
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    const delta = side === 'left' ? dir * step : -dir * step;
+    setPaneSizes((prev) => {
+      const cur = side === 'left' ? prev.leftWidth : prev.rightWidth;
+      const otherVisible =
+        side === 'left'
+          ? prev.rightCollapsed
+            ? 0
+            : prev.rightWidth
+          : prev.leftCollapsed
+            ? 0
+            : prev.leftWidth;
+      const clamped = clampPaneWidth(side, cur + delta, viewport.w, otherVisible);
+      return side === 'left'
+        ? { ...prev, leftWidth: clamped }
+        : { ...prev, rightWidth: clamped };
+    });
+  };
 
   useEffect(() => {
     if (!openStageMenu) return;
@@ -453,16 +575,46 @@ export function StudioView({
     const onResize = () => {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
     };
+    const onVisibility = () => {
+      setDocumentHidden(document.hidden);
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setManualPreviewWake(false);
+    }
+  }, [isRecording]);
+
+  const isNativeOrDirectActive =
+    isRecording &&
+    (mediaEngine.isUsingDirectPassthrough() ||
+      state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+      Boolean(state.settings.nativeGpuDirectCapture));
+
+  const previewPower = resolvePreviewPowerState({
+    documentHidden,
+    isVisibleTab: isVisible,
+    isRecording,
+    isLive,
+    isNativeOrDirectPassthrough: isNativeOrDirectActive,
+    autoPausePreviewWhileGaming:
+      !manualPreviewWake && state.settings.autoPausePreviewWhileGaming !== false,
+    lowOverheadPreview,
+  });
 
   const resolvedLayout = resolveStudioLayoutMode(
     state.settings.studioLayout || 'auto',
     viewport.w,
     viewport.h
   );
-  const isVerticalWorkspace = resolvedLayout === 'vertical';
+  const isVerticalWorkspace = resolvedLayout === 'vertical' && responsiveTier !== 'mobile';
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const countdownStartRef = useRef<number>(performance.now());
@@ -579,6 +731,19 @@ export function StudioView({
         isRecordingRef.current &&
         (cur.settings.recordingCaptureMode === 'native-gpu-ffmpeg' || Boolean(cur.settings.nativeGpuDirectCapture));
       const isWindowHidden = typeof document !== 'undefined' && document.hidden;
+      const framePower = resolvePreviewPowerState({
+        documentHidden: isWindowHidden,
+        isVisibleTab: isVisible,
+        isRecording: isRecordingRef.current,
+        isLive: isLiveRef.current,
+        isNativeOrDirectPassthrough: directPassthroughActive || nativeGpuModeActive,
+        autoPausePreviewWhileGaming:
+          !manualPreviewWake && cur.settings.autoPausePreviewWhileGaming !== false,
+        lowOverheadPreview: lowOverheadPreviewRef.current,
+      });
+      if (!framePower.shouldDrawCanvas) {
+        return;
+      }
       const targetInterval =
         directPassthroughActive || nativeGpuModeActive
           ? computePreviewThrottleIntervalMs({
@@ -1151,10 +1316,30 @@ export function StudioView({
     </section>
   );
 
-  // Reusable Stage Header with Vertical / Widescreen Layout Switcher
+  // Reusable Stage Header with Dock Collapse Toggles, Quick Search, & Clean 2027 Popover Menus
   const stageHeader = (
     <div className="px-2 md:px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A1A1AA] shrink-0">
       <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {!isVerticalWorkspace && responsiveTier === 'desktop' && (
+          <button
+            type="button"
+            data-testid="toggle-left-dock-btn"
+            aria-label={paneSizes.leftCollapsed ? 'Show Scenes & Sources dock' : 'Hide Scenes & Sources dock'}
+            aria-pressed={!paneSizes.leftCollapsed}
+            title={paneSizes.leftCollapsed ? 'Show Scenes & Sources dock' : 'Hide Scenes & Sources dock'}
+            onClick={() =>
+              setPaneSizes((prev) => ({ ...prev, leftCollapsed: !prev.leftCollapsed }))
+            }
+            className="p-1.5 rounded-lg bg-[#111116] hover:bg-[#191920] border border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors shrink-0"
+          >
+            {paneSizes.leftCollapsed ? (
+              <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
         <Gamepad2 className="w-3.5 h-3.5 text-[#FAFAFA] shrink-0" aria-hidden="true" />
         {editingGame ? (
           <div className="flex items-center gap-1.5">
@@ -1182,7 +1367,7 @@ export function StudioView({
             type="button"
             onClick={() => setEditingGame(true)}
             title="Click to change or override detected game name"
-            className="font-semibold text-[#FAFAFA] hover:text-white/80 transition-colors truncate max-w-[180px]"
+            className="font-semibold text-[#FAFAFA] hover:text-white/80 transition-colors truncate max-w-[160px] sm:max-w-[200px]"
           >
             {state.settings.activeGameName || 'Select Game'}
           </button>
@@ -1208,6 +1393,21 @@ export function StudioView({
           </span>
         )}
 
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            data-testid="open-command-palette-btn"
+            aria-label="Quick menu search"
+            title="Quick jump to any menu or tool (Ctrl+K)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#111116] text-[#A1A1AA] border border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#191920] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">Menu</span>
+            <kbd className="hidden sm:inline font-mono text-[10px] text-[#71717A] ml-0.5">⌘K</kbd>
+          </button>
+        )}
+
         {/* Menu 1: Capture (Sources, 100GB+ Storage, Automation & Safety) */}
         <div className="relative">
           <button
@@ -1221,7 +1421,7 @@ export function StudioView({
                 ? 'bg-[#E11D48]/15 text-[#FDA4AF] border-[#E11D48]/40'
                 : openStageMenu === 'capture'
                   ? 'bg-white/[0.12] text-[#FAFAFA] border-white/[0.18]'
-                  : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
+                  : 'bg-[#111116] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#191920]'
             }`}
           >
             <span>Capture</span>
@@ -1237,7 +1437,7 @@ export function StudioView({
             <div
               role="menu"
               data-testid="studio-menu-capture-panel"
-              className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
+              className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-76 max-w-[calc(100vw-24px)] rounded-2xl kexo-menu-popover p-2 space-y-0.5 z-40"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
                 Inputs &amp; Storage
@@ -1258,6 +1458,44 @@ export function StudioView({
                     <span>Recording Setup (Sources &amp; Audio)</span>
                   </span>
                   <span className="font-mono text-[10px] text-[#34D399]">Configure</span>
+                </button>
+              )}
+
+              {onOpenAutoConfig && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="studio-menu-autoconfig-btn"
+                  onClick={() => {
+                    onOpenAutoConfig();
+                    setOpenStageMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Sparkles className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                    <span>Hardware Auto-Config Wizard</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[#38BDF8]">Scan PC</span>
+                </button>
+              )}
+
+              {hasLastSessionReport && onOpenLastSessionReport && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="studio-menu-session-report-btn"
+                  onClick={() => {
+                    onOpenLastSessionReport();
+                    setOpenStageMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Film className="w-3.5 h-3.5 text-[#A78BFA]" aria-hidden="true" />
+                    <span>Last Session Debrief</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[#A78BFA]">View</span>
                 </button>
               )}
 
@@ -1458,7 +1696,7 @@ export function StudioView({
             <div
               role="menu"
               data-testid="studio-menu-broadcast-panel"
-              className="absolute left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
+              className="absolute left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 mt-1.5 w-76 max-w-[calc(100vw-24px)] rounded-2xl kexo-menu-popover p-2 space-y-0.5 z-40"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
                 Co-Stream &amp; Remote
@@ -1602,7 +1840,7 @@ export function StudioView({
             <div
               role="menu"
               data-testid="studio-menu-view-panel"
-              className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#111116] border border-white/[0.1] shadow-2xl p-2 space-y-0.5 z-40"
+              className="absolute right-0 mt-1.5 w-76 max-w-[calc(100vw-24px)] rounded-2xl kexo-menu-popover p-2 space-y-0.5 z-40"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
                 Workspace Layout
@@ -1699,6 +1937,40 @@ export function StudioView({
               <button
                 type="button"
                 role="menuitem"
+                data-testid="auto-pause-preview-btn"
+                onClick={() => {
+                  setManualPreviewWake((prev) => {
+                    const nextWake = !prev;
+                    onStatusNotice(
+                      nextWake
+                        ? 'Live preview kept awake during recording'
+                        : 'Zero-GPU Auto-Pause enabled — preview sleeps during gameplay recording'
+                    );
+                    return nextWake;
+                  });
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                  <Shield className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                  <span>Auto-Pause Preview in Games</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    !manualPreviewWake && state.settings.autoPausePreviewWhileGaming !== false
+                      ? 'text-[#34D399]'
+                      : 'text-[#71717A]'
+                  }`}
+                >
+                  {!manualPreviewWake && state.settings.autoPausePreviewWhileGaming !== false
+                    ? '0% GPU'
+                    : 'Awake'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
                 onClick={onTogglePrivateHud}
                 data-testid="toggle-private-hud-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
@@ -1734,9 +2006,56 @@ export function StudioView({
                   {isFloatingHudOpen ? 'Open' : 'Launch'}
                 </span>
               </button>
+
+              {responsiveTier === 'desktop' && !isVerticalWorkspace && (
+                <>
+                  <div className="my-1 h-px bg-white/[0.06]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="reset-dock-sizes-btn"
+                    onClick={() => {
+                      setPaneSizes({ ...DEFAULT_STUDIO_PANE_SIZES });
+                      setOpenStageMenu(null);
+                      onStatusNotice('Workspace dock sizes reset to default');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                      <Columns2 className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+                      <span>Reset Dock Widths</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[#71717A]">Default</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
+
+        {/* Toggle Right Dock (Desktop Landscape only) */}
+        {responsiveTier === 'desktop' && !isVerticalWorkspace && (
+          <button
+            type="button"
+            data-testid="toggle-right-dock-btn"
+            onClick={() =>
+              setPaneSizes((prev) => ({ ...prev, rightCollapsed: !prev.rightCollapsed }))
+            }
+            aria-label={paneSizes.rightCollapsed ? 'Show right panel' : 'Hide right panel'}
+            title={paneSizes.rightCollapsed ? 'Show Audio & FX panel' : 'Hide Audio & FX panel'}
+            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors shrink-0 ${
+              paneSizes.rightCollapsed
+                ? 'bg-[#6366F1]/15 border-[#6366F1]/40 text-[#C7D2FE]'
+                : 'bg-white/[0.03] border-white/[0.08] text-[#A1A1AA] hover:text-white hover:bg-white/[0.07]'
+            }`}
+          >
+            {paneSizes.rightCollapsed ? (
+              <PanelRightOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <PanelRightClose className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1747,7 +2066,9 @@ export function StudioView({
       className={`flex items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.025)_0%,transparent_70%)] ${
         isVerticalWorkspace
           ? 'w-full px-1 py-1 shrink-0'
-          : 'flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3'
+          : responsiveTier !== 'desktop'
+            ? 'w-full px-2.5 py-2 shrink-0'
+            : 'flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3'
       }`}
     >
       {state.studioMode ? (
@@ -1871,7 +2192,9 @@ export function StudioView({
                 : 'aspect-[9/16] h-full max-h-[65vh] w-auto'
               : isVerticalWorkspace
                 ? 'aspect-video w-full max-w-[min(100%,calc(36vh*16/9))]'
-                : 'w-full max-w-[960px] aspect-video'
+                : responsiveTier !== 'desktop'
+                  ? 'aspect-video w-full max-w-[min(100%,calc(40vh*16/9))]'
+                  : 'w-full max-w-[960px] aspect-video'
           }`}
         >
           <canvas
@@ -1912,6 +2235,27 @@ export function StudioView({
             )}
             showFrameTimeGraph={Boolean(state.settings.hardwareTelemetry?.showFrameTimeGraph)}
           />
+          {previewPower.mode === 'paused-native-gpu' && (
+            <div
+              data-testid="preview-paused-overlay"
+              className="absolute inset-0 z-20 bg-[#070709]/82 backdrop-blur-md flex flex-col items-center justify-center gap-2.5 px-4 text-center"
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#34D399]">
+                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Preview Sleeping · Max Game FPS</span>
+              </span>
+              <p className="text-[11px] text-[#A1A1AA] max-w-xs">
+                Recording continues at full {resSpec.shortLabel} {state.settings.fps} FPS directly on your GPU while Kexo uses near-0% preview resources.
+              </p>
+              <button
+                type="button"
+                onClick={() => setManualPreviewWake(true)}
+                className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-[11px] font-medium text-[#FAFAFA] transition-colors"
+              >
+                Wake Live Preview
+              </button>
+            </div>
+          )}
           {preRollRemainingSec > 0 && (
             <div
               aria-live="assertive"
@@ -1955,8 +2299,10 @@ export function StudioView({
                 mediaEngine={mediaEngine}
                 isVisible={isVisible}
                 micLive={micLive}
+                vocalPreset={state.settings.vocalChain?.preset || 'broadcast'}
                 onToggleMicLive={onToggleMicCapture}
                 onUpdateChannel={onUpdateAudioChannel}
+                onChangeVocalPreset={onChangeVocalPreset}
               />
             </div>
           </aside>
@@ -2084,396 +2430,536 @@ export function StudioView({
     );
   }
 
-  // WIDESCREEN DESKTOP WORKSPACE (3-Column Floating Obsidian Studio + Right-Dock Chat Tab)
+  // Reusable Compact / Desktop Action Bar below the live canvas
+  const studioActionBar = (
+    <div className="px-2.5 sm:px-3 pb-2.5 pt-1 flex justify-center shrink-0">
+      <div className="w-full max-w-[960px] rounded-2xl bg-[#0E0E12]/94 backdrop-blur-xl border border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)] px-2.5 sm:px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Essential Capture Feeds */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleDisplayCapture}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              displayLive
+                ? 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30 hover:bg-[#10B981]/25'
+                : 'bg-[#181820] text-[#FAFAFA] border border-white/[0.08] hover:bg-[#22222C]'
+            }`}
+          >
+            {displayLive ? (
+              <MonitorOff className="w-3.5 h-3.5" />
+            ) : (
+              <Monitor className="w-3.5 h-3.5" />
+            )}
+            <span>{displayLive ? 'Stop Capture' : 'Capture Game'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCameraCapture}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              cameraLive
+                ? 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30 hover:bg-[#10B981]/25'
+                : 'bg-[#181820] text-[#E4E4E7] border border-white/[0.08] hover:bg-[#22222C]'
+            }`}
+          >
+            {cameraLive ? (
+              <CameraOff className="w-3.5 h-3.5" />
+            ) : (
+              <Camera className="w-3.5 h-3.5" />
+            )}
+            <span>{cameraLive ? 'Stop Cam' : 'Camera'}</span>
+          </button>
+
+          {onOpenRecordingSetup && (
+            <button
+              type="button"
+              data-testid="open-recording-setup-btn"
+              onClick={onOpenRecordingSetup}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] text-[#E4E4E7] border border-white/[0.08] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sliders className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>Setup</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right: Recording Controls (Pause, Stop, Chapter, Replay Buffer, Screenshot) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isRecording && (
+            <>
+              <button
+                type="button"
+                onClick={onTogglePause}
+                title={`Shortcut: ${state.settings.hotkeys.pauseResume}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] border border-white/[0.1] text-[#FAFAFA] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+              >
+                {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                <span>{isPaused ? 'Resume' : 'Pause'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onStopRecording}
+                title={`Shortcut: ${state.settings.hotkeys.stopRecord}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#E11D48]/20 border border-[#E11D48]/40 text-[#FDA4AF] hover:bg-[#E11D48]/30 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
+            </>
+          )}
+
+          {isRecording && chapterPluginActive && (
+            <button
+              type="button"
+              onClick={onAddChapterMarker}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] border border-white/[0.08] text-[#E4E4E7] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Bookmark className="w-3.5 h-3.5" />
+              <span>Chapter</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleReplayBuffer}
+            aria-pressed={replayBufferActive}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              replayBufferActive
+                ? 'bg-white/[0.12] text-[#FAFAFA] border border-white/25 hover:bg-white/[0.18]'
+                : 'bg-[#181820] text-[#D4D4D8] border border-white/[0.08] hover:bg-[#22222C]'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>
+              {replayBufferActive
+                ? `Replay (${state.settings.replayBufferSeconds}s)`
+                : 'Replay'}
+            </span>
+          </button>
+
+          {replayBufferActive && (
+            <button
+              type="button"
+              onClick={onSaveReplay}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Save Clip</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onTakeScreenshot}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] border border-white/[0.08] text-[#E4E4E7] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Scan className="w-3.5 h-3.5" />
+            <span>Screenshot</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // Reusable Live Performance Strip
+  const renderStatsBar = () => {
+    const recMetrics = mediaEngine.getRecordingMetrics();
+    const captureModeLabel =
+      state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+      state.settings.nativeGpuDirectCapture
+        ? 'Native FFmpeg GPU'
+        : state.settings.recordingCaptureMode === 'scene-compositor'
+          ? 'Studio Scene'
+          : 'Zero-Copy GPU';
+    const sysAudioOn = state.settings.recordSystemAudio !== false;
+    const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
+    const audioStatusLabel =
+      sysAudioOn && micAudioOn
+        ? 'Game + Mic'
+        : sysAudioOn
+          ? 'Game Audio'
+          : micAudioOn
+            ? 'Mic Only'
+            : 'Audio Muted';
+    return (
+      <StudioStatsBar
+        compact
+        liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
+        targetFps={state.settings.fps}
+        resolutionShort={resSpec.shortLabel}
+        codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
+        captureModeLabel={captureModeLabel}
+        audioStatusLabel={audioStatusLabel}
+        droppedFrames={recMetrics.droppedFrames}
+        dropRatePct={recMetrics.dropRatePct}
+        writeRateMBps={recMetrics.writeRateMBps}
+        mbPerMinute={storageEstimate.mbPerMinute}
+        availableStorageBytes={availableStorageBytes}
+        isLive={isLive}
+        liveDurationSec={liveDurationSec}
+        liveStats={liveStats}
+        targetStreamBitrateKbps={streamConfig.bitrateKbps}
+        viewerSnapshot={viewerSnapshot}
+        isRecording={isRecording}
+        isPaused={isPaused}
+        recordDurationSec={recordDurationSec}
+        recordedBytes={recordedBytes}
+      />
+    );
+  };
+
+  // Reusable Right Dock Content (Inspector + Mixer | FX & Alerts | Chat)
+  const renderRightDockContent = (activeRightTab: 'controls' | 'fx' | 'chat') =>
+    activeRightTab === 'controls' ? (
+      <div className="flex-1 overflow-y-auto">
+        <SourceInspector
+          source={selectedSource}
+          secondaryCameraLive={secondaryCameraLive}
+          onToggleSecondaryCamera={onToggleSecondaryCamera}
+          guestConnected={guestConnected}
+          onOpenGuestRoom={onOpenGuestRoom}
+          onUpdateSource={(patch) => {
+            if (editableScene && selectedSource) {
+              onUpdateSource(editableScene.id, selectedSource.id, patch);
+            }
+          }}
+        />
+        <AudioMixerPanel
+          channels={state.audioChannels}
+          mediaEngine={mediaEngine}
+          isVisible={isVisible && previewPower.shouldAnimateMeters}
+          micLive={micLive}
+          vocalPreset={state.settings.vocalChain?.preset || 'broadcast'}
+          onToggleMicLive={onToggleMicCapture}
+          onUpdateChannel={onUpdateAudioChannel}
+          onChangeVocalPreset={onChangeVocalPreset}
+        />
+      </div>
+    ) : activeRightTab === 'fx' ? (
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="px-3 pt-2 pb-1.5 border-b border-white/[0.06] shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#070709] border border-white/[0.06]">
+            <button
+              type="button"
+              data-testid="fx-subtab-sfx"
+              onClick={() => setFxSubTab('sfx')}
+              className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
+                fxSubTab === 'sfx'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              SFX &amp; Alerts
+            </button>
+            <button
+              type="button"
+              data-testid="fx-subtab-widgets"
+              onClick={() => setFxSubTab('widgets')}
+              className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
+                fxSubTab === 'widgets'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              Widgets &amp; CC
+            </button>
+            <button
+              type="button"
+              data-testid="fx-subtab-macros"
+              onClick={() => setFxSubTab('macros')}
+              className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
+                fxSubTab === 'macros'
+                  ? 'bg-white/[0.12] text-[#FAFAFA]'
+                  : 'text-[#71717A] hover:text-[#D4D4D8]'
+              }`}
+            >
+              Macros &amp; HUD
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 overflow-hidden">
+          {fxSubTab === 'sfx' ? (
+            <SoundAlertsDock
+              pads={state.soundboardPads}
+              onTriggerPad={onTriggerSoundPad}
+              onUpdatePadVolume={onUpdateSoundPadVolume}
+              onAddCustomPad={onAddCustomSoundPad}
+              onDeleteCustomPad={onDeleteCustomSoundPad}
+              onTriggerAlert={onTriggerStreamAlert}
+            />
+          ) : fxSubTab === 'widgets' ? (
+            <WidgetsCaptionsDock
+              captions={state.captions}
+              liveCaptionText={liveCaptionText}
+              speechListening={speechListening}
+              speechSupported={speechSupported}
+              recordedCuesCount={recordedCuesCount}
+              widgets={state.widgets}
+              onUpdateCaptions={onUpdateCaptions}
+              onSendManualCaption={onSendManualCaption}
+              onClearCaption={onClearCaption}
+              onUpdateWidgets={onUpdateWidgets}
+            />
+          ) : (
+            <MacrosAndOverlaysDock
+              scenes={state.scenes}
+              multiMacros={multiMacros}
+              isRecording={isRecording}
+              taggedEventsCount={taggedEventsCount}
+              inputOverlay={state.settings.inputOverlay || DEFAULT_INPUT_OVERLAY_CONFIG}
+              hardwareTelemetry={
+                state.settings.hardwareTelemetry || DEFAULT_HARDWARE_TELEMETRY_CONFIG
+              }
+              hardwareTelemetrySnap={hardwareTelemetrySnap}
+              gamepadLabel={gamepadLabel}
+              onRunMultiMacro={onRunMultiMacro}
+              onAddMultiMacro={onAddMultiMacro}
+              onDeleteMultiMacro={onDeleteMultiMacro}
+              onDropMatchEvent={onDropMatchEvent}
+              onUpdateInputOverlay={onUpdateInputOverlay}
+              onUpdateHardwareTelemetry={onUpdateHardwareTelemetry}
+            />
+          )}
+        </div>
+      </div>
+    ) : (
+      <LiveChatDock
+        user={authUser}
+        authReady={authReady}
+        defaultTab={streamConfig.platformId === 'twitch' ? 'twitch' : 'youtube'}
+        youtubeVideoId={youtubeVideoId}
+        viewerSnapshot={viewerSnapshot}
+        onChangeYouTubeVideoId={onChangeYouTubeVideoId}
+        onTwitchChannelChange={(ch) => onSetViewerTrack('twitch', ch)}
+        pinnedChat={pinnedChat}
+        onPinChat={onPinChat}
+        onStatusNotice={onStatusNotice}
+        showInGameChat={state.settings.privateHud.showInGameChat !== false}
+        onToggleInGameChat={onToggleInGameChatHud}
+        onUnifiedMessagesChange={onUnifiedChatChange}
+      />
+    );
+
+  // COMPACT / HALF-SCREEN / MOBILE RESPONSIVE WORKSPACE (< 1080px)
+  if (responsiveTier !== 'desktop') {
+    return (
+      <div
+        data-studio-layout={responsiveTier}
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#070709] p-2 gap-2"
+      >
+        {/* Top Stage: Header + Hero Canvas + Action Bar + Compact Telemetry */}
+        <main className="rounded-2xl kexo-panel flex flex-col shrink-0">
+          {stageHeader}
+          {canvasViewport}
+          {studioActionBar}
+          {renderStatsBar()}
+        </main>
+
+        {/* Responsive Tabbed Workspace Dock so every tool fits cleanly with zero horizontal scroll */}
+        <section
+          aria-label="Compact studio workspace dock"
+          data-testid="compact-studio-dock"
+          className="flex-1 min-h-[280px] rounded-2xl kexo-panel flex flex-col overflow-hidden"
+        >
+          <div className="p-2 border-b border-white/[0.06] shrink-0">
+            <div
+              role="tablist"
+              aria-label="Workspace panels"
+              className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#070709] border border-white/[0.06]"
+            >
+              {(
+                [
+                  { id: 'scenes', label: 'Scenes' },
+                  { id: 'mixer', label: 'Mixer' },
+                  { id: 'fx', label: 'FX & HUD' },
+                  { id: 'chat', label: 'Chat' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={compactDockTab === t.id}
+                  data-testid={`compact-dock-tab-${t.id}`}
+                  onClick={() => setCompactDockTab(t.id)}
+                  className={`px-2 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    compactDockTab === t.id
+                      ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
+                      : 'text-[#8E8E98] hover:text-[#FAFAFA]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {compactDockTab === 'scenes' ? (
+              <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-2 md:divide-x md:divide-white/[0.06] overflow-y-auto">
+                {scenesPanel}
+                {sourcesPanel}
+              </div>
+            ) : compactDockTab === 'mixer' ? (
+              renderRightDockContent('controls')
+            ) : compactDockTab === 'fx' ? (
+              renderRightDockContent('fx')
+            ) : (
+              renderRightDockContent('chat')
+            )}
+          </div>
+        </section>
+
+        <AddSourceModal
+          open={addSourceOpen}
+          onClose={() => setAddSourceOpen(false)}
+          onAdd={onAddSource}
+        />
+        <ObsImportModal
+          open={obsImportOpen}
+          onClose={() => setObsImportOpen(false)}
+          onCommitImport={onImportObsCollection}
+        />
+      </div>
+    );
+  }
+
+  // WIDESCREEN 2027 DESKTOP WORKSPACE (Draggable Resizable Split Panes + 1-Click Collapsible Docks)
   return (
     <div
       data-studio-layout="widescreen"
-      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-y-auto lg:overflow-hidden bg-[#09090B] lg:p-2.5 lg:gap-2.5"
+      className={`flex-1 flex flex-row min-h-0 overflow-hidden bg-[#070709] p-2.5 ${
+        draggingPane ? 'select-none cursor-col-resize' : ''
+      }`}
     >
-      {/* Left Floating Dock: Scenes & Sources */}
-      <aside className="w-full lg:w-[264px] shrink-0 lg:rounded-2xl kexo-panel border-b lg:border flex flex-col min-h-0 overflow-hidden">
-        {scenesPanel}
-        {sourcesPanel}
-      </aside>
+      {/* Left Resizable Floating Dock: Scenes & Sources */}
+      {!paneSizes.leftCollapsed && (
+        <>
+          <aside
+            data-testid="studio-left-dock"
+            style={{ width: paneSizes.leftWidth }}
+            className="shrink-0 rounded-2xl kexo-panel flex flex-col min-h-0 overflow-hidden"
+          >
+            {scenesPanel}
+            {sourcesPanel}
+          </aside>
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize Scenes and Sources dock"
+            aria-valuemin={PANE_LIMITS.leftMin}
+            aria-valuemax={PANE_LIMITS.leftMax}
+            aria-valuenow={paneSizes.leftWidth}
+            data-testid="resize-left-dock"
+            data-dragging={draggingPane === 'left' ? 'true' : 'false'}
+            title="Drag to resize · Double-click to reset width"
+            onPointerDown={(e) => handlePanePointerDown('left', e)}
+            onPointerMove={handlePanePointerMove}
+            onPointerUp={handlePanePointerUp}
+            onKeyDown={(e) => handlePaneKeyDown('left', e)}
+            onDoubleClick={() =>
+              setPaneSizes((prev) => ({ ...prev, leftWidth: PANE_LIMITS.leftDefault }))
+            }
+            className="kexo-resize-handle focus-visible:outline-none"
+          />
+        </>
+      )}
 
       {/* Center Stage: Minimal Info Strip + Live Compositor + Floating Glass Control Bar */}
-      <main className="flex-1 min-w-0 flex flex-col bg-[#09090B] relative">
+      <main className="flex-1 min-w-0 flex flex-col bg-[#070709] relative">
         {stageHeader}
         {canvasViewport}
-
-        {/* Floating Frosted-Glass Studio Control Dock */}
-        <div className="px-3 pb-2.5 pt-1 flex justify-center">
-          <div className="w-full max-w-[960px] rounded-2xl bg-[#111114]/92 backdrop-blur-xl border border-white/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-3 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
-            {/* Left: Live Capture Feeds */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onToggleDisplayCapture}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  displayLive
-                    ? 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30 hover:bg-[#10B981]/25'
-                    : 'bg-[#18181D] text-[#FAFAFA] border border-white/[0.07] hover:bg-[#222229]'
-                }`}
-              >
-                {displayLive ? (
-                  <MonitorOff className="w-3.5 h-3.5" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5" />
-                )}
-                <span>{displayLive ? 'Stop Capture' : 'Capture Game'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleCameraCapture}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  cameraLive
-                    ? 'bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30 hover:bg-[#10B981]/25'
-                    : 'bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229]'
-                }`}
-              >
-                {cameraLive ? (
-                  <CameraOff className="w-3.5 h-3.5" />
-                ) : (
-                  <Camera className="w-3.5 h-3.5" />
-                )}
-                <span>{cameraLive ? 'Stop Cam' : 'Camera'}</span>
-              </button>
-
-              {onOpenRecordingSetup && (
-                <button
-                  type="button"
-                  data-testid="open-recording-setup-btn"
-                  onClick={onOpenRecordingSetup}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sliders className="w-3.5 h-3.5 text-[#34D399]" />
-                  <span>Recording Setup</span>
-                </button>
-              )}
-
-              {onOpenGameProfiles && (
-                <button
-                  type="button"
-                  data-testid="open-game-profiles-btn"
-                  onClick={onOpenGameProfiles}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] text-[#E4E4E7] border border-white/[0.07] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Gamepad2 className="w-3.5 h-3.5 text-[#818CF8]" />
-                  <span>Game Profiles</span>
-                </button>
-              )}
-            </div>
-
-            {/* Right: Recording Controls (Pause, Stop, Chapter, Replay Buffer, Screenshot) */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {isRecording && (
-                <>
-                  <button
-                    type="button"
-                    onClick={onTogglePause}
-                    title={`Shortcut: ${state.settings.hotkeys.pauseResume}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] border border-white/[0.1] text-[#FAFAFA] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                    <span>{isPaused ? 'Resume' : 'Pause'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onStopRecording}
-                    title={`Shortcut: ${state.settings.hotkeys.stopRecord}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#E11D48]/20 border border-[#E11D48]/40 text-[#FDA4AF] hover:bg-[#E11D48]/30 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Square className="w-3 h-3 fill-current" />
-                    <span>Stop</span>
-                  </button>
-                </>
-              )}
-
-              {isRecording && chapterPluginActive && (
-                <button
-                  type="button"
-                  onClick={onAddChapterMarker}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] border border-white/[0.08] text-[#E4E4E7] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Bookmark className="w-3.5 h-3.5" />
-                  <span>Chapter</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onToggleReplayBuffer}
-                aria-pressed={replayBufferActive}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  replayBufferActive
-                    ? 'bg-white/[0.12] text-[#FAFAFA] border border-white/25 hover:bg-white/[0.18]'
-                    : 'bg-[#18181D] text-[#D4D4D8] border border-white/[0.07] hover:bg-[#222229]'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                <span>
-                  {replayBufferActive
-                    ? `Replay (${state.settings.replayBufferSeconds}s)`
-                    : 'Replay Buffer'}
-                </span>
-              </button>
-
-              {replayBufferActive && (
-                <button
-                  type="button"
-                  onClick={onSaveReplay}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#FAFAFA] hover:bg-white text-[#09090B] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>Save Clip</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onTakeScreenshot}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#18181D] border border-white/[0.07] text-[#E4E4E7] hover:bg-[#222229] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Scan className="w-3.5 h-3.5" />
-                <span>Screenshot</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Compact Real-Time Performance & Stream Telemetry Strip */}
-        {(() => {
-          const recMetrics = mediaEngine.getRecordingMetrics();
-          const captureModeLabel =
-            state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
-            state.settings.nativeGpuDirectCapture
-              ? 'Native FFmpeg GPU'
-              : state.settings.recordingCaptureMode === 'scene-compositor'
-                ? 'Studio Scene'
-                : 'Zero-Copy GPU';
-          const sysAudioOn = state.settings.recordSystemAudio !== false;
-          const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
-          const audioStatusLabel =
-            sysAudioOn && micAudioOn
-              ? 'Game + Mic'
-              : sysAudioOn
-                ? 'Game Audio'
-                : micAudioOn
-                  ? 'Mic Only'
-                  : 'Audio Muted';
-          return (
-            <StudioStatsBar
-              compact
-              liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
-              targetFps={state.settings.fps}
-              resolutionShort={resSpec.shortLabel}
-              codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
-              captureModeLabel={captureModeLabel}
-              audioStatusLabel={audioStatusLabel}
-              droppedFrames={recMetrics.droppedFrames}
-              dropRatePct={recMetrics.dropRatePct}
-              writeRateMBps={recMetrics.writeRateMBps}
-              mbPerMinute={storageEstimate.mbPerMinute}
-              availableStorageBytes={availableStorageBytes}
-              isLive={isLive}
-              liveDurationSec={liveDurationSec}
-              liveStats={liveStats}
-              targetStreamBitrateKbps={streamConfig.bitrateKbps}
-              viewerSnapshot={viewerSnapshot}
-              isRecording={isRecording}
-              isPaused={isPaused}
-              recordDurationSec={recordDurationSec}
-              recordedBytes={recordedBytes}
-            />
-          );
-        })()}
+        {studioActionBar}
+        {renderStatsBar()}
       </main>
 
-      {/* Right Floating Dock: Tabbed Inspector & Mixer | Soundboard & Alerts | Real-Time Live Chat */}
-      <aside className="w-full lg:w-[308px] shrink-0 lg:rounded-2xl kexo-panel border-t lg:border flex flex-col min-h-0 overflow-hidden">
-        <div className="p-2 border-b border-white/[0.06] shrink-0">
+      {/* Right Resizable Floating Dock: Tabbed Inspector & Mixer | FX & Alerts | Live Chat */}
+      {!paneSizes.rightCollapsed && (
+        <>
           <div
-            role="tablist"
-            aria-label="Right studio dock"
-            className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize Mixer and Inspector dock"
+            aria-valuemin={PANE_LIMITS.rightMin}
+            aria-valuemax={PANE_LIMITS.rightMax}
+            aria-valuenow={paneSizes.rightWidth}
+            data-testid="resize-right-dock"
+            data-dragging={draggingPane === 'right' ? 'true' : 'false'}
+            title="Drag to resize · Double-click to reset width"
+            onPointerDown={(e) => handlePanePointerDown('right', e)}
+            onPointerMove={handlePanePointerMove}
+            onPointerUp={handlePanePointerUp}
+            onKeyDown={(e) => handlePaneKeyDown('right', e)}
+            onDoubleClick={() =>
+              setPaneSizes((prev) => ({ ...prev, rightWidth: PANE_LIMITS.rightDefault }))
+            }
+            className="kexo-resize-handle focus-visible:outline-none"
+          />
+          <aside
+            data-testid="studio-right-dock"
+            style={{ width: paneSizes.rightWidth }}
+            className="shrink-0 rounded-2xl kexo-panel flex flex-col min-h-0 overflow-hidden"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={widescreenRightTab === 'controls'}
-              data-testid="right-dock-tab-controls"
-              onClick={() => setWidescreenRightTab('controls')}
-              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                widescreenRightTab === 'controls'
-                  ? 'bg-white/[0.12] text-[#FAFAFA]'
-                  : 'text-[#71717A] hover:text-[#D4D4D8]'
-              }`}
-            >
-              <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>Mixer</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={widescreenRightTab === 'fx'}
-              data-testid="right-dock-tab-fx"
-              onClick={() => setWidescreenRightTab('fx')}
-              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                widescreenRightTab === 'fx'
-                  ? 'bg-white/[0.12] text-[#FAFAFA]'
-                  : 'text-[#71717A] hover:text-[#D4D4D8]'
-              }`}
-            >
-              <Music2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>FX &amp; Alerts</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={widescreenRightTab === 'chat'}
-              data-testid="right-dock-tab-chat"
-              onClick={() => setWidescreenRightTab('chat')}
-              className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                widescreenRightTab === 'chat'
-                  ? 'bg-white/[0.12] text-[#FAFAFA]'
-                  : 'text-[#71717A] hover:text-[#D4D4D8]'
-              }`}
-            >
-              <MessageSquare className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>Chat</span>
-            </button>
-          </div>
-        </div>
-
-        {widescreenRightTab === 'controls' ? (
-          <div className="flex-1 overflow-y-auto">
-            <SourceInspector
-              source={selectedSource}
-              secondaryCameraLive={secondaryCameraLive}
-              onToggleSecondaryCamera={onToggleSecondaryCamera}
-              guestConnected={guestConnected}
-              onOpenGuestRoom={onOpenGuestRoom}
-              onUpdateSource={(patch) => {
-                if (editableScene && selectedSource) {
-                  onUpdateSource(editableScene.id, selectedSource.id, patch);
-                }
-              }}
-            />
-            <AudioMixerPanel
-              channels={state.audioChannels}
-              mediaEngine={mediaEngine}
-              isVisible={isVisible}
-              micLive={micLive}
-              onToggleMicLive={onToggleMicCapture}
-              onUpdateChannel={onUpdateAudioChannel}
-            />
-          </div>
-        ) : widescreenRightTab === 'fx' ? (
-          <div className="flex-1 min-h-0 flex flex-col">
-            <div className="px-3 pt-2 pb-1.5 border-b border-white/[0.06] shrink-0">
-              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#09090B] border border-white/[0.06]">
+            <div className="p-2 border-b border-white/[0.06] shrink-0">
+              <div
+                role="tablist"
+                aria-label="Right studio dock"
+                className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#070709] border border-white/[0.06]"
+              >
                 <button
                   type="button"
-                  data-testid="fx-subtab-sfx"
-                  onClick={() => setFxSubTab('sfx')}
-                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
-                    fxSubTab === 'sfx'
+                  role="tab"
+                  aria-selected={widescreenRightTab === 'controls'}
+                  data-testid="right-dock-tab-controls"
+                  onClick={() => setWidescreenRightTab('controls')}
+                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    widescreenRightTab === 'controls'
                       ? 'bg-white/[0.12] text-[#FAFAFA]'
-                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                      : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                   }`}
                 >
-                  SFX &amp; Alerts
+                  <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Mixer</span>
                 </button>
                 <button
                   type="button"
-                  data-testid="fx-subtab-widgets"
-                  onClick={() => setFxSubTab('widgets')}
-                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
-                    fxSubTab === 'widgets'
+                  role="tab"
+                  aria-selected={widescreenRightTab === 'fx'}
+                  data-testid="right-dock-tab-fx"
+                  onClick={() => setWidescreenRightTab('fx')}
+                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    widescreenRightTab === 'fx'
                       ? 'bg-white/[0.12] text-[#FAFAFA]'
-                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                      : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                   }`}
                 >
-                  Widgets &amp; CC
+                  <Music2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>FX &amp; Alerts</span>
                 </button>
                 <button
                   type="button"
-                  data-testid="fx-subtab-macros"
-                  onClick={() => setFxSubTab('macros')}
-                  className={`px-1.5 py-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap ${
-                    fxSubTab === 'macros'
+                  role="tab"
+                  aria-selected={widescreenRightTab === 'chat'}
+                  data-testid="right-dock-tab-chat"
+                  onClick={() => setWidescreenRightTab('chat')}
+                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    widescreenRightTab === 'chat'
                       ? 'bg-white/[0.12] text-[#FAFAFA]'
-                      : 'text-[#71717A] hover:text-[#D4D4D8]'
+                      : 'text-[#8E8E98] hover:text-[#D4D4D8]'
                   }`}
                 >
-                  Macros &amp; HUD
+                  <MessageSquare className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Chat</span>
                 </button>
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-hidden">
-              {fxSubTab === 'sfx' ? (
-                <SoundAlertsDock
-                  pads={state.soundboardPads}
-                  onTriggerPad={onTriggerSoundPad}
-                  onUpdatePadVolume={onUpdateSoundPadVolume}
-                  onAddCustomPad={onAddCustomSoundPad}
-                  onDeleteCustomPad={onDeleteCustomSoundPad}
-                  onTriggerAlert={onTriggerStreamAlert}
-                />
-              ) : fxSubTab === 'widgets' ? (
-                <WidgetsCaptionsDock
-                  captions={state.captions}
-                  liveCaptionText={liveCaptionText}
-                  speechListening={speechListening}
-                  speechSupported={speechSupported}
-                  recordedCuesCount={recordedCuesCount}
-                  widgets={state.widgets}
-                  onUpdateCaptions={onUpdateCaptions}
-                  onSendManualCaption={onSendManualCaption}
-                  onClearCaption={onClearCaption}
-                  onUpdateWidgets={onUpdateWidgets}
-                />
-              ) : (
-                <MacrosAndOverlaysDock
-                  scenes={state.scenes}
-                  multiMacros={multiMacros}
-                  isRecording={isRecording}
-                  taggedEventsCount={taggedEventsCount}
-                  inputOverlay={state.settings.inputOverlay || DEFAULT_INPUT_OVERLAY_CONFIG}
-                  hardwareTelemetry={
-                    state.settings.hardwareTelemetry || DEFAULT_HARDWARE_TELEMETRY_CONFIG
-                  }
-                  hardwareTelemetrySnap={hardwareTelemetrySnap}
-                  gamepadLabel={gamepadLabel}
-                  onRunMultiMacro={onRunMultiMacro}
-                  onAddMultiMacro={onAddMultiMacro}
-                  onDeleteMultiMacro={onDeleteMultiMacro}
-                  onDropMatchEvent={onDropMatchEvent}
-                  onUpdateInputOverlay={onUpdateInputOverlay}
-                  onUpdateHardwareTelemetry={onUpdateHardwareTelemetry}
-                />
-              )}
-            </div>
-          </div>
-        ) : (
-          <LiveChatDock
-            user={authUser}
-            authReady={authReady}
-            defaultTab={streamConfig.platformId === 'twitch' ? 'twitch' : 'youtube'}
-            youtubeVideoId={youtubeVideoId}
-            viewerSnapshot={viewerSnapshot}
-            onChangeYouTubeVideoId={onChangeYouTubeVideoId}
-            onTwitchChannelChange={(ch) => onSetViewerTrack('twitch', ch)}
-            pinnedChat={pinnedChat}
-            onPinChat={onPinChat}
-            onStatusNotice={onStatusNotice}
-            showInGameChat={state.settings.privateHud.showInGameChat !== false}
-            onToggleInGameChat={onToggleInGameChatHud}
-            onUnifiedMessagesChange={onUnifiedChatChange}
-          />
-        )}
-      </aside>
+
+            {renderRightDockContent(widescreenRightTab)}
+          </aside>
+        </>
+      )}
 
       <AddSourceModal
         open={addSourceOpen}

@@ -238,6 +238,8 @@ export const DEFAULT_AUDIO_CHANNELS: AudioChannel[] = [
     volumeDb: -3.0,
     muted: false,
     monitoring: false,
+    syncOffsetMs: 0,
+    trackRouting: { stream: true, vod: true, record: true },
     filters: {
       noiseSuppression: true,
       compressor: true,
@@ -251,6 +253,8 @@ export const DEFAULT_AUDIO_CHANNELS: AudioChannel[] = [
     volumeDb: -6.5,
     muted: false,
     monitoring: false,
+    syncOffsetMs: 0,
+    trackRouting: { stream: true, vod: true, record: true },
     filters: {
       noiseSuppression: false,
       compressor: false,
@@ -264,6 +268,8 @@ export const DEFAULT_AUDIO_CHANNELS: AudioChannel[] = [
     volumeDb: -10.0,
     muted: false,
     monitoring: false,
+    syncOffsetMs: 0,
+    trackRouting: { stream: true, vod: false, record: false },
     filters: {
       noiseSuppression: false,
       compressor: false,

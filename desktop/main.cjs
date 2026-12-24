@@ -22,7 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.13.0';
+const APP_VERSION = '2.14.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -330,6 +330,9 @@ let activeRtmpProcess = null;
 let activeRtmpBytesPiped = 0;
 let activeGpuCaptureProcess = null;
 let activeGpuCaptureFilePath = null;
+let activeReplayProcess = null;
+let activeReplayDir = null;
+let activeReplaySegmentSec = 5;
 let cachedFfmpegProbe = null;
 
 function resolveFfmpegCandidates() {
@@ -610,6 +613,42 @@ function stopActiveGpuCaptureProcess() {
     }
   }, 1400);
   return { ok: true, filePath: outPath };
+}
+
+function stopActiveReplayProcess(cleanupDir = false) {
+  const proc = activeReplayProcess;
+  activeReplayProcess = null;
+  const ringDir = activeReplayDir;
+  if (cleanupDir) {
+    activeReplayDir = null;
+  }
+  if (proc) {
+    try {
+      if (proc.stdin && !proc.stdin.destroyed) {
+        proc.stdin.write('q\n');
+        proc.stdin.end();
+      }
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        if (!proc.killed) proc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }, 1000);
+  }
+  if (cleanupDir && ringDir && fs.existsSync(ringDir)) {
+    setTimeout(() => {
+      try {
+        fs.rmSync(ringDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup race
+      }
+    }, 1200);
+  }
+  return { ok: true };
 }
 
 function stopActiveRtmpProcess() {
@@ -1716,13 +1755,46 @@ async function createMainWindow() {
   const display = screen.getPrimaryDisplay().workAreaSize;
   const isVertical = display.height > display.width;
 
+  const boundsFile = path.join(app.getPath('userData'), 'kexo-window-bounds.json');
+  let savedBounds = null;
+  try {
+    if (fs.existsSync(boundsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(boundsFile, 'utf8'));
+      if (
+        parsed &&
+        typeof parsed.width === 'number' &&
+        typeof parsed.height === 'number' &&
+        parsed.width >= 420 &&
+        parsed.height >= 540
+      ) {
+        savedBounds = parsed;
+      }
+    }
+  } catch {
+    savedBounds = null;
+  }
+
+  const initialWidth = savedBounds
+    ? Math.min(savedBounds.width, display.width)
+    : isVertical
+      ? Math.min(1080, display.width)
+      : Math.min(1480, display.width);
+  const initialHeight = savedBounds
+    ? Math.min(savedBounds.height, display.height)
+    : isVertical
+      ? Math.min(1860, display.height)
+      : Math.min(940, display.height);
+
   mainWindow = new BrowserWindow({
-    width: isVertical ? Math.min(1080, display.width) : Math.min(1480, display.width),
-    height: isVertical ? Math.min(1860, display.height) : Math.min(940, display.height),
-    minWidth: 960,
-    minHeight: 640,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth: 420,
+    minHeight: 540,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: true,
     title: `Kexo Studio v${APP_VERSION}`,
-    backgroundColor: '#09090B',
+    backgroundColor: '#070709',
     icon: iconPath || undefined,
     show: false,
     autoHideMenuBar: !IS_MAC,
@@ -1734,6 +1806,33 @@ async function createMainWindow() {
       backgroundThrottling: false,
     },
   });
+
+  if (savedBounds && savedBounds.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  let saveBoundsTimer = null;
+  const scheduleSaveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      try {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        const isMaximized = mainWindow.isMaximized();
+        const b = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+        fs.writeFileSync(
+          boundsFile,
+          JSON.stringify({ width: b.width, height: b.height, isMaximized }),
+          'utf8'
+        );
+      } catch {
+        // ignore disk write errors
+      }
+    }, 350);
+  };
+  mainWindow.on('resize', scheduleSaveBounds);
+  mainWindow.on('maximize', scheduleSaveBounds);
+  mainWindow.on('unmaximize', scheduleSaveBounds);
 
   // Allow Firebase/Google Sign-In popup windows natively; open other external links in OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -3109,21 +3208,47 @@ function setupIpcHandlers() {
       const labelSlug = String(opts?.label || 'Highlight')
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .slice(0, 32);
-      const dir = path.dirname(resolvedIn);
+      const dir = path.resolve(path.dirname(resolvedIn));
       const base = path.basename(resolvedIn, path.extname(resolvedIn)).replace(/[^a-zA-Z0-9._-]/g, '_');
       const outputPath = path.resolve(dir, `${base}_${labelSlug}_${Math.round(startSec)}s.mp4`);
+      if (!outputPath.startsWith(dir + path.sep)) {
+        return { ok: false, error: 'Blocked unsafe clip output path.' };
+      }
 
-      const args = [
+      const useLosslessCopy = opts?.lossless !== false;
+      const durationSec = Math.max(0.5, Number((endSec - startSec).toFixed(3)));
+      const losslessArgs = [
         '-hide_banner',
         '-loglevel',
         'error',
         '-y',
         '-ss',
-        startSec.toFixed(2),
-        '-to',
-        endSec.toFixed(2),
+        startSec.toFixed(3),
         '-i',
         resolvedIn,
+        '-t',
+        durationSec.toFixed(3),
+        '-map',
+        '0',
+        '-c',
+        'copy',
+        '-avoid_negative_ts',
+        'make_zero',
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ];
+      const reencodeArgs = [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-ss',
+        startSec.toFixed(3),
+        '-i',
+        resolvedIn,
+        '-t',
+        durationSec.toFixed(3),
         '-c:v',
         'libx264',
         '-preset',
@@ -3141,12 +3266,30 @@ function setupIpcHandlers() {
         outputPath,
       ];
 
-      await new Promise((resolve, reject) => {
-        execFile(probe.ffmpegPath, args, { windowsHide: true, timeout: 180000 }, (err) => {
-          if (err) reject(err);
-          else resolve();
+      const runTrim = (ffArgs) =>
+        new Promise((resolve, reject) => {
+          execFile(probe.ffmpegPath, ffArgs, { windowsHide: true, timeout: 180000 }, (err) => {
+            if (err) reject(err);
+            else resolve();
+          });
         });
-      });
+
+      let usedLossless = false;
+      if (useLosslessCopy) {
+        try {
+          await runTrim(losslessArgs);
+          const statOk = fs.existsSync(outputPath) && fs.statSync(outputPath).size > 2048;
+          if (statOk) {
+            usedLossless = true;
+          } else {
+            await runTrim(reencodeArgs);
+          }
+        } catch {
+          await runTrim(reencodeArgs);
+        }
+      } else {
+        await runTrim(reencodeArgs);
+      }
 
       recordedFilePaths.add(outputPath);
       const sizeBytes = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
@@ -3156,10 +3299,173 @@ function setupIpcHandlers() {
         filename: path.basename(outputPath),
         sizeBytes,
         durationSec: Math.round(endSec - startSec),
+        lossless: usedLossless,
       };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Auto-clip export failed.' };
     }
+  });
+
+  // Native Low-RAM Rolling Replay Buffer (disk-backed ring segments -> instant lossless concat)
+  ipcMain.handle('kexo:native-replay-start', async (_event, opts) => {
+    try {
+      const probe = await probeFfmpegCapabilities();
+      if (!probe.available || !probe.ffmpegPath) {
+        return { ok: false, error: 'FFmpeg not found for native replay buffer.' };
+      }
+      const args = Array.isArray(opts?.ffmpegArgs) ? [...opts.ffmpegArgs] : [];
+      if (args.length < 8 || args[0] !== '-hide_banner') {
+        return { ok: false, error: 'Invalid native replay buffer arguments.' };
+      }
+      if (!args.every((a) => typeof a === 'string' && a.length < 1024 && !/[\r\n\0]/.test(a))) {
+        return { ok: false, error: 'Blocked unsafe replay buffer arguments.' };
+      }
+
+      stopActiveReplayProcess(true);
+      const ringDir = path.join(os.tmpdir(), `kexo-replay-ring-${process.pid}`);
+      fs.rmSync(ringDir, { recursive: true, force: true });
+      fs.mkdirSync(ringDir, { recursive: true });
+      const segPattern = path.join(ringDir, 'seg_%03d.ts');
+      // Always enforce the server-controlled temp segment pattern as final argument
+      args[args.length - 1] = segPattern;
+
+      const proc = spawn(probe.ffmpegPath, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      activeReplayProcess = proc;
+      activeReplayDir = ringDir;
+      activeReplaySegmentSec = Math.max(2, Math.min(10, Math.round(Number(opts?.segmentSeconds) || 5)));
+
+      let exitedEarlyCode = null;
+      let spawnErrMsg = '';
+      proc.on('error', (err) => {
+        spawnErrMsg = err?.message || 'FFmpeg replay spawn failed';
+        if (activeReplayProcess === proc) activeReplayProcess = null;
+      });
+      proc.on('exit', (code) => {
+        exitedEarlyCode = code;
+        if (activeReplayProcess === proc) activeReplayProcess = null;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      if (spawnErrMsg || exitedEarlyCode !== null) {
+        stopActiveReplayProcess(true);
+        return {
+          ok: false,
+          error: spawnErrMsg || `Native replay buffer exited early (code ${exitedEarlyCode}).`,
+        };
+      }
+      return { ok: true, segmentSeconds: activeReplaySegmentSec };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to start native replay buffer.',
+      };
+    }
+  });
+
+  ipcMain.handle('kexo:native-replay-save', async (_event, opts) => {
+    try {
+      const probe = await probeFfmpegCapabilities();
+      if (!probe.available || !probe.ffmpegPath) {
+        return { ok: false, error: 'FFmpeg unavailable.' };
+      }
+      if (!activeReplayDir || !fs.existsSync(activeReplayDir)) {
+        return { ok: false, error: 'Native replay buffer is not active yet.' };
+      }
+      const targetSec = Math.max(10, Math.min(300, Math.round(Number(opts?.targetSeconds) || 60)));
+      const segSec = activeReplaySegmentSec || 5;
+      const entries = fs
+        .readdirSync(activeReplayDir)
+        .filter((f) => /^seg_\d+\.ts$/.test(f))
+        .map((f) => {
+          const full = path.join(activeReplayDir, f);
+          try {
+            const st = fs.statSync(full);
+            return { filePath: full, mtimeMs: st.mtimeMs, sizeBytes: st.size };
+          } catch {
+            return null;
+          }
+        })
+        .filter((item) => item && item.sizeBytes > 1024)
+        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+      if (entries.length === 0) {
+        return { ok: false, error: 'Replay buffer is still warming up (wait ~5 seconds).' };
+      }
+      const neededCount = Math.max(1, Math.ceil(targetSec / segSec));
+      const picked = entries.slice(-neededCount);
+
+      const rawName = String(opts?.filename || `Kexo_Replay_${Date.now()}.mp4`)
+        .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+        .slice(0, 180);
+      const targetDir = path.resolve(resolveRecordingTargetDir(opts?.directoryPath));
+      const outputPath = path.resolve(targetDir, rawName.endsWith('.mp4') ? rawName : `${rawName}.mp4`);
+      if (!outputPath.startsWith(targetDir + path.sep)) {
+        return { ok: false, error: 'Blocked unsafe replay output path.' };
+      }
+
+      const listPath = path.join(activeReplayDir, `concat_${Date.now()}.txt`);
+      const listContent = picked
+        .map((seg) => `file '${seg.filePath.replace(/'/g, "'\\''")}'`)
+        .join('\n');
+      fs.writeFileSync(listPath, listContent, 'utf8');
+
+      const concatArgs = [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        listPath,
+        '-c',
+        'copy',
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ];
+
+      try {
+        await new Promise((resolve, reject) => {
+          execFile(probe.ffmpegPath, concatArgs, { windowsHide: true, timeout: 60000 }, (err) => {
+            if (err) reject(err);
+            else resolve();
+          });
+        });
+      } finally {
+        try {
+          fs.unlinkSync(listPath);
+        } catch {
+          // ignore
+        }
+      }
+
+      recordedFilePaths.add(outputPath);
+      const sizeBytes = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
+      return {
+        ok: true,
+        filePath: outputPath,
+        filename: path.basename(outputPath),
+        sizeBytes,
+        durationSec: picked.length * segSec,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to save native replay clip.',
+      };
+    }
+  });
+
+  ipcMain.handle('kexo:native-replay-stop', async () => {
+    stopActiveReplayProcess(true);
+    return { ok: true };
   });
 }
 
@@ -3246,6 +3552,7 @@ if (!gotLock) {
     isQuitting = true;
     stopActiveRtmpProcess();
     stopActiveGpuCaptureProcess();
+    stopActiveReplayProcess(true);
     destroyHudWindow();
     stopGameDetectionLoop();
     void flushAllDiskStreams('before-quit');
@@ -3255,6 +3562,7 @@ if (!gotLock) {
     isQuitting = true;
     stopActiveRtmpProcess();
     stopActiveGpuCaptureProcess();
+    stopActiveReplayProcess(true);
     destroyHudWindow();
     stopGameDetectionLoop();
     globalShortcut.unregisterAll();

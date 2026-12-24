@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Cpu,
-  Gauge,
   Plus,
   RefreshCw,
   Sliders,
+  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -29,18 +29,14 @@ import {
   resolveOutputResolution,
 } from '../utils/gameDetection';
 import {
-  computeOptimizationProfile,
-  computePerformanceBudget,
   HostHardwareSnapshot,
-  OptimizationGoal,
   probeHostHardware,
 } from '../utils/hardwareOptimizer';
 import {
   buildCustomPresetFromInput,
-  getPresetsForResolution,
   PRESET_RESOLUTION_GROUPS,
 } from '../utils/presetsAndDesktop';
-import { PWAInstallButton } from './PWAInstallButton';
+import { buildHardwareSmartPresets } from '../utils/smartPresets';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PresetsViewProps {
@@ -58,19 +54,16 @@ interface PresetsViewProps {
   onDeleteMacro: (macroId: string) => void;
   initialSubTab?: 'presets' | 'optimizer' | 'macros';
   focusCustomBuilderToken?: number;
+  onOpenAutoConfig?: () => void;
   onGoToStudio: () => void;
 }
 
-type SubView = 'presets' | 'optimizer' | 'macros';
+type SimplifiedSubTab = 'smart' | 'custom' | 'macros';
 
-const OPTIMIZATION_GOALS: OptimizationGoal[] = [
-  'ultra-2k',
-  'esports-max-fps',
-  'balanced-60',
-  'cinematic-4k',
-  'vertical-creator',
-  'battery-ultralight',
-];
+function mapInitialTab(tab?: 'presets' | 'optimizer' | 'macros'): SimplifiedSubTab {
+  if (tab === 'macros') return 'macros';
+  return 'smart';
+}
 
 export function PresetsView({
   settings,
@@ -87,37 +80,61 @@ export function PresetsView({
   onDeleteMacro,
   initialSubTab,
   focusCustomBuilderToken,
+  onOpenAutoConfig,
   onGoToStudio,
 }: PresetsViewProps) {
-  const [subView, setSubView] = useState<SubView>(initialSubTab || 'presets');
+  const [activeTab, setActiveTab] = useState<SimplifiedSubTab>(() =>
+    mapInitialTab(initialSubTab)
+  );
   const [hwSnapshot, setHwSnapshot] = useState<HostHardwareSnapshot>(() => probeHostHardware());
-  const [appliedGoal, setAppliedGoal] = useState<OptimizationGoal | null>(null);
+  const [desktopProbe, setDesktopProbe] = useState<{
+    isNativeDesktop: boolean;
+    ffmpegAvailable: boolean;
+    gpuEncoders: string[];
+  }>({
+    isNativeDesktop: Boolean(typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop),
+    ffmpegAvailable: false,
+    gpuEncoders: [],
+  });
+  const [showAdvancedCustom, setShowAdvancedCustom] = useState(false);
   const customBuilderRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!api?.isNativeDesktop || !api.checkRtmpEngine) return;
+    let cancelled = false;
+    void api
+      .checkRtmpEngine()
+      .then((res) => {
+        if (cancelled) return;
+        setDesktopProbe({
+          isNativeDesktop: true,
+          ffmpegAvailable: Boolean(res?.available),
+          gpuEncoders: Array.isArray(res?.encoders) ? res.encoders : [],
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (initialSubTab) {
-      setSubView(initialSubTab);
+      setActiveTab(mapInitialTab(initialSubTab));
     }
   }, [initialSubTab]);
 
   useEffect(() => {
     if (!focusCustomBuilderToken) return;
-    setSubView('presets');
+    setActiveTab('custom');
     const id = window.setTimeout(() => {
       customBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
     return () => window.clearTimeout(id);
   }, [focusCustomBuilderToken]);
 
-  const initialMatrixRes = useMemo<Exclude<ResolutionId, 'custom'>>(() => {
-    const found = PRESET_RESOLUTION_GROUPS.find((g) => g.id === settings.resolution);
-    return found ? found.id : '2560x1440';
-  }, [settings.resolution]);
-
-  const [selectedMatrixRes, setSelectedMatrixRes] =
-    useState<Exclude<ResolutionId, 'custom'>>(initialMatrixRes);
-
-  // Full Custom Preset Builder state
+  // Custom Preset Builder state
   const [customName, setCustomName] = useState('');
   const [customTagline, setCustomTagline] = useState('');
   const [customRes, setCustomRes] = useState<ResolutionId>(settings.resolution);
@@ -142,21 +159,19 @@ export function PresetsView({
   const [macroAction, setMacroAction] = useState<AutomationMacro['action']>('enable-replay');
   const [macroSceneId, setMacroSceneId] = useState<string>(scenes[0]?.id ?? '');
 
-  const perfBudget = useMemo(
-    () => computePerformanceBudget(settings, hwSnapshot),
-    [settings, hwSnapshot]
-  );
-
-  const recommendations = useMemo(
-    () => OPTIMIZATION_GOALS.map((goal) => computeOptimizationProfile(hwSnapshot, goal)),
-    [hwSnapshot]
+  const smartPresets = useMemo(
+    () =>
+      buildHardwareSmartPresets({
+        hw: hwSnapshot,
+        isNativeDesktop: desktopProbe.isNativeDesktop,
+        ffmpegAvailable: desktopProbe.ffmpegAvailable,
+        gpuEncoders: desktopProbe.gpuEncoders,
+        ssdWriteMBps: null,
+      }),
+    [desktopProbe, hwSnapshot]
   );
 
   const activeResolutionSpec = resolveOutputResolution(settings);
-  const tierPresets = useMemo(
-    () => getPresetsForResolution(selectedMatrixRes),
-    [selectedMatrixRes]
-  );
 
   const customPreviewEst = useMemo(
     () =>
@@ -171,12 +186,6 @@ export function PresetsView({
 
   const handleRescanHardware = () => {
     setHwSnapshot(probeHostHardware());
-  };
-
-  const handleApplyOptimization = (goal: OptimizationGoal) => {
-    const rec = computeOptimizationProfile(hwSnapshot, goal);
-    onUpdateSettings(rec.settingsPatch);
-    setAppliedGoal(goal);
   };
 
   const handleApplyCustomNow = () => {
@@ -201,7 +210,7 @@ export function PresetsView({
     });
     const resSpec = getResolutionSpec(customRes, customWidth, customHeight);
     setCustomAppliedNotice(
-      `Applied ${resSpec.width}×${resSpec.height} @ ${draft.settings.fps}fps (${((draft.settings.videoBitrateKbps ?? customBitrate) / 1000).toFixed(1)} Mbps)`
+      `Applied ${resSpec.width}×${resSpec.height} · ${draft.settings.fps} FPS · ${((draft.settings.videoBitrateKbps ?? customBitrate) / 1000).toFixed(1)} Mbps`
     );
   };
 
@@ -231,7 +240,7 @@ export function PresetsView({
     onApplyPreset(created);
     setCustomName('');
     setCustomTagline('');
-    setCustomAppliedNotice(`Saved & applied "${created.name}"`);
+    setCustomAppliedNotice(`Saved and applied "${created.name}"`);
   };
 
   const handleAddMacroSubmit = (e: React.FormEvent) => {
@@ -263,33 +272,21 @@ export function PresetsView({
     });
   };
 
-  const tierLabel =
-    hwSnapshot.tier === 'flagship'
-      ? 'Flagship Rig'
-      : hwSnapshot.tier === 'performance'
-        ? 'Performance Rig'
-        : hwSnapshot.tier === 'balanced'
-          ? 'Balanced System'
-          : 'Ultra-Light Device';
-
-  const riskColor =
-    perfBudget.riskLevel === 'optimal'
-      ? 'text-[#34D399]'
-      : perfBudget.riskLevel === 'moderate'
-        ? 'text-[#FBBF24]'
-        : 'text-[#FB7185]';
+  const detectedEngineText = desktopProbe.ffmpegAvailable
+    ? `Native GPU Engine (${desktopProbe.gpuEncoders[0] || hwSnapshot.encoderLabel})`
+    : `${hwSnapshot.encoderLabel} · Direct Game Capture`;
 
   return (
     <main className="flex-1 overflow-y-auto bg-[#09090B]">
-      <div className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-7">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.06] pb-6">
+      <div className="max-w-5xl mx-auto px-5 md:px-8 py-8 space-y-6">
+        {/* Clean Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.06] pb-5">
           <div className="min-w-0">
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#FAFAFA]">
-              Resolution Presets &amp; Custom Encoder
+              Recording Presets
             </h1>
             <p className="text-sm text-[#A1A1AA] mt-1">
-              Pick any output resolution with dedicated Performance, Balanced, and Best Quality tiers — or dial in custom dimensions, FPS, and bitrate.
+              Built automatically for your graphics card and CPU. Pick one click — or customize everything yourself.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
@@ -297,9 +294,22 @@ export function PresetsView({
               data-testid="active-output-summary"
               className="px-3 py-1.5 rounded-lg bg-[#111114] border border-white/[0.08] font-mono text-xs text-[#D4D4D8] tabular-nums"
             >
-              Active: <span className="text-[#FAFAFA] font-semibold">{activeResolutionSpec.width}×{activeResolutionSpec.height}</span> · {settings.fps} fps · {(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps
+              <span className="text-[#FAFAFA] font-semibold">
+                {activeResolutionSpec.width}×{activeResolutionSpec.height}
+              </span>{' '}
+              · {settings.fps} FPS · {(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps
             </div>
-            <PWAInstallButton compact />
+            {onOpenAutoConfig && (
+              <button
+                type="button"
+                data-testid="presets-open-autoconfig-btn"
+                onClick={onOpenAutoConfig}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-sky-500/15 border border-sky-500/35 text-sky-300 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Auto-Config PC</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onGoToStudio}
@@ -310,27 +320,28 @@ export function PresetsView({
           </div>
         </div>
 
-        {/* Top Segmented Switcher */}
+        {/* Simple 3-Tab Switcher */}
         <div
           role="tablist"
-          aria-label="Preset and optimizer sections"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111114] border border-white/[0.07] overflow-x-auto no-scrollbar max-w-full"
+          aria-label="Preset sections"
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111114] border border-white/[0.07]"
         >
           {(
             [
-              { id: 'presets', label: 'Resolution Presets & Custom' },
-              { id: 'optimizer', label: 'Hardware Auto-Optimizer' },
-              { id: 'macros', label: 'Automation Macros' },
-            ] as { id: SubView; label: string }[]
+              { id: 'smart', label: 'Recommended for Your PC' },
+              { id: 'custom', label: 'Custom' },
+              { id: 'macros', label: 'Automation' },
+            ] as { id: SimplifiedSubTab; label: string }[]
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               role="tab"
-              aria-selected={subView === tab.id}
-              onClick={() => setSubView(tab.id)}
+              data-testid={`presets-tab-${tab.id}`}
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
               className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                subView === tab.id
+                activeTab === tab.id
                   ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
                   : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
               }`}
@@ -340,161 +351,113 @@ export function PresetsView({
           ))}
         </div>
 
-        {/* SUBVIEW 1: RESOLUTION x QUALITY TIER MATRIX + CUSTOM BUILDER */}
-        {subView === 'presets' && (
-          <div className="space-y-8" data-testid="resolution-presets-matrix">
-            {/* Resolution Selector Bar */}
-            <section className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    1. Choose Target Output Resolution
-                  </h2>
-                  <p className="text-xs text-[#A1A1AA] mt-0.5">
-                    Every resolution includes tuned Performance, Balanced, and Best Quality profiles that set the real canvas and encoder output pixels.
-                  </p>
+        {/* TAB 1: HARDWARE-SPECIFIC SMART PRESETS (SIMPLE, 4 CLEAR CARDS) */}
+        {activeTab === 'smart' && (
+          <div className="space-y-6" data-testid="presets-smart-view">
+            {/* Compact Detected PC Strip */}
+            <section className="rounded-xl border border-white/[0.08] bg-[#111116] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#FAFAFA] truncate">
+                    Detected Hardware · {detectedEngineText}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#A1A1AA]">
+                    <span className="truncate max-w-[260px]" title={hwSnapshot.gpuRenderer}>
+                      {hwSnapshot.gpuRenderer}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{hwSnapshot.cpuThreads} CPU threads</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {hwSnapshot.screenWidth}×{hwSnapshot.screenHeight} display
+                    </span>
+                  </div>
                 </div>
               </div>
-
-              <div
-                role="tablist"
-                aria-label="Output resolutions"
-                className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2"
+              <button
+                type="button"
+                onClick={handleRescanHardware}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
               >
-                {PRESET_RESOLUTION_GROUPS.map((group) => {
-                  const selected = selectedMatrixRes === group.id;
-                  const isCurrentOutput = settings.resolution === group.id;
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      data-testid={`res-group-${group.id}`}
-                      onClick={() => setSelectedMatrixRes(group.id)}
-                      className={`px-3 py-2.5 rounded-xl border text-left transition-all ${
-                        selected
-                          ? 'bg-[#18181F] border-white/35 text-[#FAFAFA]'
-                          : 'bg-[#111114] border-white/[0.07] text-[#A1A1AA] hover:border-white/[0.16] hover:text-[#FAFAFA]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold">{group.shortLabel}</span>
-                        {isCurrentOutput && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" title="Currently active output" />
-                        )}
-                      </div>
-                      <div className="font-mono text-[10px] text-[#71717A] mt-0.5 tabular-nums">
-                        {group.dimensionsLabel}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Rescan PC</span>
+              </button>
             </section>
 
-            {/* 3 Quality Tiers for Selected Resolution */}
-            <section aria-label="Quality tier presets" className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {tierPresets.map((preset) => {
+            {/* 4 Clean Hardware-Specific Preset Cards */}
+            <section
+              aria-label="Hardware-tuned presets"
+              className="grid grid-cols-1 md:grid-cols-2 gap-4"
+            >
+              {smartPresets.map((preset) => {
                 const isActive = settings.activePresetId === preset.id;
-                const res = getResolutionSpec(preset.settings.resolution ?? settings.resolution);
-                const fmt = getFormatSpec(preset.settings.format ?? settings.format);
-                const fps = preset.settings.fps ?? 60;
-                const bitrate = preset.settings.videoBitrateKbps ?? 16000;
-                const storagePreset = preset.settings.storagePreset ?? 'balanced';
-                const rateControl = preset.settings.rateControl ?? 'CQP';
-                const cq = preset.settings.cqLevel ?? 18;
-                const filter = preset.settings.downscaleFilter ?? 'lanczos';
-                const est = estimateStorageMetrics(
-                  bitrate,
-                  fmt.id,
-                  storagePreset,
-                  availableStorageBytes
-                );
-
-                const tierHeading =
-                  preset.qualityTier === 'performance'
-                    ? 'Performance'
-                    : preset.qualityTier === 'balanced'
-                      ? 'Balanced'
-                      : 'Best Quality';
-
-                const tierAccent =
-                  preset.qualityTier === 'performance'
-                    ? 'text-[#38BDF8]'
-                    : preset.qualityTier === 'balanced'
-                      ? 'text-[#34D399]'
-                      : 'text-[#FB7185]';
-
                 return (
                   <article
                     key={preset.id}
-                    data-testid={`preset-card-${preset.id}`}
-                    className={`rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all ${
+                    data-testid={`smart-preset-card-${preset.id}`}
+                    className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-colors ${
                       isActive
-                        ? 'bg-[#16161C] border border-white/35 shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
-                        : 'kexo-panel hover:border-white/[0.16]'
+                        ? 'bg-[#151822] border-emerald-500/50'
+                        : preset.recommended
+                          ? 'bg-[#12141C] border-sky-500/35 hover:border-sky-400/55'
+                          : 'bg-[#111116] border-white/[0.08] hover:border-white/[0.18]'
                     }`}
                   >
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`font-mono text-[11px] font-semibold uppercase tracking-wider ${tierAccent}`}>
-                          {tierHeading}
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span
+                          className={`font-medium ${
+                            preset.recommended
+                              ? 'text-sky-400'
+                              : isActive
+                                ? 'text-emerald-400'
+                                : 'text-[#A1A1AA]'
+                          }`}
+                        >
+                          {preset.badge}
                         </span>
-                        <span className="font-mono text-[11px] text-[#71717A] tabular-nums">
-                          {res.width}×{res.height}
+                        <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+                          {preset.fpsImpactLabel}
                         </span>
                       </div>
 
                       <div>
-                        <h3 className="font-display text-base font-bold text-[#FAFAFA]">
+                        <h2 className="font-display text-base font-bold text-[#FAFAFA]">
                           {preset.name}
-                        </h3>
-                        <p className="text-xs text-[#A1A1AA] mt-1 leading-relaxed">
-                          {preset.tagline}
+                        </h2>
+                        <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">
+                          {preset.summary}
                         </p>
                       </div>
 
-                      <dl className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                        <div className="rounded-lg bg-[#0D0D10] border border-white/[0.06] px-2.5 py-2">
-                          <dt className="text-[10px] text-[#71717A]">Frame Rate</dt>
-                          <dd className="font-mono font-semibold text-[#FAFAFA] tabular-nums mt-0.5">
-                            {fps} fps
-                          </dd>
-                        </div>
-                        <div className="rounded-lg bg-[#0D0D10] border border-white/[0.06] px-2.5 py-2">
-                          <dt className="text-[10px] text-[#71717A]">Target Bitrate</dt>
-                          <dd className="font-mono font-semibold text-[#FAFAFA] tabular-nums mt-0.5">
-                            {(bitrate / 1000).toFixed(1)} Mbps
-                          </dd>
-                        </div>
-                        <div className="rounded-lg bg-[#0D0D10] border border-white/[0.06] px-2.5 py-2">
-                          <dt className="text-[10px] text-[#71717A]">Codec &amp; Rate</dt>
-                          <dd className="font-mono text-[11px] text-[#E4E4E7] mt-0.5 truncate">
-                            {fmt.codecLabel.split('/')[0].trim()} · {rateControl === 'CQP' ? `CQ ${cq}` : rateControl}
-                          </dd>
-                        </div>
-                        <div className="rounded-lg bg-[#0D0D10] border border-white/[0.06] px-2.5 py-2">
-                          <dt className="text-[10px] text-[#71717A]">Scaling</dt>
-                          <dd className="font-mono text-[11px] text-[#E4E4E7] capitalize mt-0.5">
-                            {filter}
-                          </dd>
-                        </div>
-                      </dl>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1 text-xs font-mono tabular-nums text-[#E4E4E7]">
+                        <span className="font-semibold text-white">{preset.resolutionLabel}</span>
+                        <span className="text-[#52525B]" aria-hidden="true">·</span>
+                        <span className="font-semibold text-white">{preset.fps} FPS</span>
+                        <span className="text-[#52525B]" aria-hidden="true">·</span>
+                        <span>{preset.codecShortLabel}</span>
+                        <span className="text-[#52525B]" aria-hidden="true">·</span>
+                        <span className="text-[#A1A1AA]">~{preset.estimatedGbPerHour} GB/hr</span>
+                      </div>
                     </div>
 
-                    <div className="pt-3.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">
-                        ~{est.mbPerMinute} MB/m · {est.gbPerHour} GB/h
+                    <div className="pt-3.5 border-t border-white/[0.06] flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-[#71717A] truncate">
+                        Best for: {preset.bestFor}
                       </span>
                       <button
                         type="button"
-                        data-testid={`apply-preset-${preset.id}`}
-                        onClick={() => onApplyPreset(preset)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        data-testid={`apply-smart-preset-${preset.id}`}
+                        onClick={() => onApplyPreset(preset.recordingPreset)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           isActive
-                            ? 'bg-[#FAFAFA] text-[#09090B]'
-                            : 'bg-[#1C1C23] hover:bg-[#26262F] border border-white/[0.1] text-[#FAFAFA]'
+                            ? 'bg-emerald-500 text-zinc-950'
+                            : preset.recommended
+                              ? 'bg-[#FAFAFA] text-[#09090B] hover:bg-white'
+                              : 'bg-white/[0.08] text-[#FAFAFA] hover:bg-white/[0.14]'
                         }`}
                       >
                         {isActive ? (
@@ -503,7 +466,7 @@ export function PresetsView({
                             <span>Active</span>
                           </>
                         ) : (
-                          <span>Apply</span>
+                          <span>Use Preset</span>
                         )}
                       </button>
                     </div>
@@ -512,30 +475,48 @@ export function PresetsView({
               })}
             </section>
 
-            {/* Full Custom Options & Custom Preset Builder */}
+            {/* Clean escape hatch to Custom */}
+            <div className="rounded-xl border border-white/[0.07] bg-[#101014] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-[#A1A1AA]">
+                Want to manually set your own resolution, custom FPS (up to 240), bitrate, or codec?
+              </div>
+              <button
+                type="button"
+                data-testid="goto-custom-preset-btn"
+                onClick={() => setActiveTab('custom')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Custom Settings</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: CUSTOM PRESET BUILDER & SAVED CUSTOM PRESETS */}
+        {activeTab === 'custom' && (
+          <div className="space-y-6" data-testid="presets-custom-view">
             <section
               ref={customBuilderRef}
               data-testid="custom-preset-builder"
-              className="rounded-2xl kexo-panel p-6 space-y-5"
+              className="rounded-2xl border border-white/[0.08] bg-[#111116] p-6 space-y-5"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
-                <div className="flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-[#FAFAFA]" aria-hidden="true" />
-                  <div>
-                    <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                      2. Custom Resolution, FPS &amp; Bitrate Options
-                    </h2>
-                    <p className="text-xs text-[#A1A1AA] mt-0.5">
-                      Configure exact pixel dimensions (including ultrawide 21:9), custom FPS (24–240), bitrate up to 120 Mbps, codec, and rate control.
-                    </p>
-                  </div>
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                    Custom Recording Settings
+                  </h2>
+                  <p className="text-xs text-[#A1A1AA] mt-0.5">
+                    Dial in exact resolution, frame rate, and quality — or save reusable presets for later.
+                  </p>
                 </div>
-                <span className="font-mono text-xs text-[#34D399] tabular-nums shrink-0">
+                <span className="font-mono text-xs text-emerald-400 tabular-nums shrink-0">
                   Est. ~{customPreviewEst.mbPerMinute} MB/min · {customPreviewEst.gbPerHour} GB/hr
                 </span>
               </div>
 
               <form onSubmit={handleSaveCustomSubmit} className="space-y-5">
+                {/* Core 4 everyday custom controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                   <div>
                     <label htmlFor="custom-res-select" className="block text-xs text-[#A1A1AA] mb-1.5">
@@ -555,7 +536,7 @@ export function PresetsView({
                           setCustomBitrate(spec.recommendedBitrateKbps);
                         }
                       }}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
                     >
                       {PRESET_RESOLUTION_GROUPS.map((g) => (
                         <option key={g.id} value={g.id}>
@@ -581,7 +562,7 @@ export function PresetsView({
                           step={2}
                           value={customWidth}
                           onChange={(e) => setCustomWidth(Number(e.target.value) || 1920)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                         />
                       </div>
                       <div>
@@ -597,7 +578,7 @@ export function PresetsView({
                           step={2}
                           value={customHeight}
                           onChange={(e) => setCustomHeight(Number(e.target.value) || 1080)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                         />
                       </div>
                     </>
@@ -605,7 +586,7 @@ export function PresetsView({
 
                   <div>
                     <label htmlFor="custom-fps-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Custom FPS (24–240)
+                      Frame Rate (FPS)
                     </label>
                     <input
                       id="custom-fps-input"
@@ -615,13 +596,13 @@ export function PresetsView({
                       max={240}
                       value={customFps}
                       onChange={(e) => setCustomFps(Number(e.target.value) || 60)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                     />
                   </div>
 
                   <div>
                     <label htmlFor="custom-bitrate-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Bitrate (kbps · 2,000–120,000)
+                      Video Bitrate (kbps)
                     </label>
                     <input
                       id="custom-bitrate-input"
@@ -632,7 +613,7 @@ export function PresetsView({
                       step={500}
                       value={customBitrate}
                       onChange={(e) => setCustomBitrate(Number(e.target.value) || 16000)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                     />
                   </div>
 
@@ -644,7 +625,7 @@ export function PresetsView({
                       id="custom-format-select"
                       value={customFormat}
                       onChange={(e) => setCustomFormat(e.target.value as RecordingFormatId)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                     >
                       {RECORDING_FORMATS.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -653,96 +634,114 @@ export function PresetsView({
                       ))}
                     </select>
                   </div>
-
-                  <div>
-                    <label htmlFor="custom-rc-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Rate Control
-                    </label>
-                    <select
-                      id="custom-rc-select"
-                      value={customRateControl}
-                      onChange={(e) => setCustomRateControl(e.target.value as RateControlMode)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                    >
-                      <option value="CQP">CQP (Constant Quality)</option>
-                      <option value="CBR">CBR (Constant Bitrate / Stream)</option>
-                      <option value="VBR">VBR (Variable Bitrate)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-cq-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      CQ Level (14 best – 28 light)
-                    </label>
-                    <input
-                      id="custom-cq-input"
-                      type="number"
-                      min={14}
-                      max={28}
-                      disabled={customRateControl !== 'CQP'}
-                      value={customCq}
-                      onChange={(e) => setCustomCq(Number(e.target.value) || 18)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] disabled:opacity-40 focus:outline-none focus:border-white/30"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-downscale-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Downscale Filter
-                    </label>
-                    <select
-                      id="custom-downscale-select"
-                      value={customDownscale}
-                      onChange={(e) => setCustomDownscale(e.target.value as DownscaleFilter)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                    >
-                      <option value="lanczos">Lanczos (36-sample sharp)</option>
-                      <option value="bicubic">Bicubic (Balanced)</option>
-                      <option value="bilinear">Bilinear (Fastest)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-hw-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Hardware Encoder
-                    </label>
-                    <select
-                      id="custom-hw-select"
-                      value={customHwEncoder}
-                      onChange={(e) => setCustomHwEncoder(e.target.value as HardwareEncoderTarget)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                    >
-                      <option value="auto">Auto-Detect GPU</option>
-                      <option value="nvenc">NVIDIA NVENC</option>
-                      <option value="amf">AMD AMF / VCN</option>
-                      <option value="quicksync">Intel QuickSync (QSV)</option>
-                      <option value="videotoolbox">Apple VideoToolbox</option>
-                      <option value="vaapi">Linux VA-API</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-storage-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Storage Profile
-                    </label>
-                    <select
-                      id="custom-storage-select"
-                      value={customStoragePreset}
-                      onChange={(e) => setCustomStoragePreset(e.target.value as StoragePresetId)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                    >
-                      <option value="ultra-efficiency">Ultra Efficiency</option>
-                      <option value="balanced">Balanced</option>
-                      <option value="archive-quality">Archive Max Quality</option>
-                    </select>
-                  </div>
                 </div>
 
-                {/* Save Name + Apply / Save Actions */}
+                {/* Collapsible Advanced Encoder Options */}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    data-testid="toggle-advanced-custom-btn"
+                    onClick={() => setShowAdvancedCustom((v) => !v)}
+                    className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors"
+                  >
+                    {showAdvancedCustom
+                      ? 'Hide advanced encoder options'
+                      : 'Show advanced encoder options (Rate Control, CQP, GPU Encoder, Scaling)'}
+                  </button>
+
+                  {showAdvancedCustom && (
+                    <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-3.5 border-t border-white/[0.06]">
+                      <div>
+                        <label htmlFor="custom-rc-select" className="block text-xs text-[#A1A1AA] mb-1.5">
+                          Rate Control
+                        </label>
+                        <select
+                          id="custom-rc-select"
+                          value={customRateControl}
+                          onChange={(e) => setCustomRateControl(e.target.value as RateControlMode)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                        >
+                          <option value="CQP">CQP (Constant Quality)</option>
+                          <option value="CBR">CBR (Constant Bitrate)</option>
+                          <option value="VBR">VBR (Variable Bitrate)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="custom-cq-input" className="block text-xs text-[#A1A1AA] mb-1.5">
+                          CQ Level (14–28)
+                        </label>
+                        <input
+                          id="custom-cq-input"
+                          type="number"
+                          min={14}
+                          max={28}
+                          disabled={customRateControl !== 'CQP'}
+                          value={customCq}
+                          onChange={(e) => setCustomCq(Number(e.target.value) || 18)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] disabled:opacity-40"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="custom-downscale-select" className="block text-xs text-[#A1A1AA] mb-1.5">
+                          Downscale Filter
+                        </label>
+                        <select
+                          id="custom-downscale-select"
+                          value={customDownscale}
+                          onChange={(e) => setCustomDownscale(e.target.value as DownscaleFilter)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                        >
+                          <option value="lanczos">Lanczos (Sharpest)</option>
+                          <option value="bicubic">Bicubic (Balanced)</option>
+                          <option value="bilinear">Bilinear (Fastest)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="custom-hw-select" className="block text-xs text-[#A1A1AA] mb-1.5">
+                          GPU Encoder
+                        </label>
+                        <select
+                          id="custom-hw-select"
+                          value={customHwEncoder}
+                          onChange={(e) => setCustomHwEncoder(e.target.value as HardwareEncoderTarget)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                        >
+                          <option value="auto">Auto-Detect GPU</option>
+                          <option value="nvenc">NVIDIA NVENC</option>
+                          <option value="amf">AMD AMF</option>
+                          <option value="quicksync">Intel QuickSync</option>
+                          <option value="videotoolbox">Apple VideoToolbox</option>
+                          <option value="vaapi">Linux VA-API</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="custom-storage-select" className="block text-xs text-[#A1A1AA] mb-1.5">
+                          Storage Profile
+                        </label>
+                        <select
+                          id="custom-storage-select"
+                          value={customStoragePreset}
+                          onChange={(e) => setCustomStoragePreset(e.target.value as StoragePresetId)}
+                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                        >
+                          <option value="ultra-efficiency">Small Files</option>
+                          <option value="balanced">Balanced</option>
+                          <option value="archive-quality">Archive Master</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Save & Apply Actions */}
                 <div className="pt-4 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-[1fr_1fr_auto_auto] gap-3 items-end">
                   <div>
                     <label htmlFor="custom-preset-name" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Preset Name (to save)
+                      Preset Name
                     </label>
                     <input
                       id="custom-preset-name"
@@ -753,22 +752,22 @@ export function PresetsView({
                         setCustomName(e.target.value);
                         if (presetError) setPresetError('');
                       }}
-                      placeholder="e.g. Ultrawide 2560×1080 120fps"
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+                      placeholder="e.g. Ultrawide 120 FPS"
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
                     />
                   </div>
 
                   <div>
                     <label htmlFor="custom-preset-note" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Notes (Optional)
+                      Note (Optional)
                     </label>
                     <input
                       id="custom-preset-note"
                       type="text"
                       value={customTagline}
                       onChange={(e) => setCustomTagline(e.target.value)}
-                      placeholder="Short note for this profile..."
-                      className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+                      placeholder="Short reminder..."
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
                     />
                   </div>
 
@@ -776,9 +775,9 @@ export function PresetsView({
                     type="button"
                     data-testid="apply-custom-now-btn"
                     onClick={handleApplyCustomNow}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#1A1A22] hover:bg-[#24242E] border border-white/[0.12] text-xs font-semibold text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 h-[36px]"
+                    className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 h-[36px]"
                   >
-                    <span>Apply Now</span>
+                    Apply Now
                   </button>
 
                   <button
@@ -791,9 +790,9 @@ export function PresetsView({
                   </button>
                 </div>
 
-                {presetError && <p className="text-xs text-[#FB7185]">{presetError}</p>}
+                {presetError && <p className="text-xs text-rose-400">{presetError}</p>}
                 {customAppliedNotice && (
-                  <p className="text-xs text-[#34D399]" role="status">
+                  <p className="text-xs text-emerald-400" role="status">
                     {customAppliedNotice}
                   </p>
                 )}
@@ -820,10 +819,10 @@ export function PresetsView({
                     return (
                       <article
                         key={preset.id}
-                        className={`rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                        className={`rounded-2xl p-4 flex flex-col justify-between gap-3 border ${
                           isActive
-                            ? 'bg-[#16161C] border border-white/35'
-                            : 'kexo-panel hover:border-white/[0.16]'
+                            ? 'bg-[#151822] border-emerald-500/50'
+                            : 'bg-[#111116] border-white/[0.08]'
                         }`}
                       >
                         <div className="space-y-1.5">
@@ -835,14 +834,17 @@ export function PresetsView({
                               type="button"
                               onClick={() => onDeleteCustomPreset(preset.id)}
                               aria-label={`Delete preset ${preset.name}`}
-                              className="p-1 rounded-lg text-[#71717A] hover:text-[#FB7185] hover:bg-white/[0.06] shrink-0"
+                              className="p-1 rounded-lg text-[#71717A] hover:text-rose-400 hover:bg-white/[0.06] shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <p className="text-xs text-[#A1A1AA]">{preset.tagline}</p>
+                          {preset.tagline && (
+                            <p className="text-xs text-[#A1A1AA]">{preset.tagline}</p>
+                          )}
                           <div className="font-mono text-[11px] text-[#D4D4D8] tabular-nums pt-0.5">
-                            {res.width}×{res.height} · {fps} fps · {(bitrate / 1000).toFixed(1)} Mbps · {fmt.codecLabel.split('/')[0].trim()}
+                            {res.width}×{res.height} · {fps} FPS · {(bitrate / 1000).toFixed(1)} Mbps ·{' '}
+                            {fmt.codecLabel.split('/')[0].trim()}
                           </div>
                         </div>
                         <div className="pt-2.5 border-t border-white/[0.06] flex justify-end">
@@ -851,8 +853,8 @@ export function PresetsView({
                             onClick={() => onApplyPreset(preset)}
                             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                               isActive
-                                ? 'bg-[#FAFAFA] text-[#09090B]'
-                                : 'bg-[#1C1C23] hover:bg-[#26262F] border border-white/[0.08] text-[#FAFAFA]'
+                                ? 'bg-emerald-500 text-zinc-950'
+                                : 'bg-white/[0.08] hover:bg-white/[0.14] text-[#FAFAFA]'
                             }`}
                           >
                             {isActive ? (
@@ -861,7 +863,7 @@ export function PresetsView({
                                 <span>Active</span>
                               </>
                             ) : (
-                              <span>Apply</span>
+                              <span>Use Preset</span>
                             )}
                           </button>
                         </div>
@@ -874,303 +876,117 @@ export function PresetsView({
           </div>
         )}
 
-        {/* SUBVIEW 2: HARDWARE & GAMEPLAY OPTIMIZER */}
-        {subView === 'optimizer' && (
-          <div className="space-y-6" data-testid="hardware-optimizer-panel">
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-7 rounded-2xl kexo-panel p-6 space-y-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Cpu className="w-4 h-4 text-[#FAFAFA] shrink-0" aria-hidden="true" />
-                      <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                        Detected System Hardware
-                      </h2>
-                    </div>
-                    <p className="text-xs text-[#A1A1AA] mt-0.5 truncate" title={hwSnapshot.gpuRenderer}>
-                      {hwSnapshot.gpuRenderer}
-                    </p>
-                  </div>
+        {/* TAB 3: AUTOMATION MACROS */}
+        {activeTab === 'macros' && (
+          <div className="space-y-6" data-testid="presets-macros-view">
+            <section className="rounded-2xl border border-white/[0.08] bg-[#111116] p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                    Automatic Triggers
+                  </h2>
+                  <p className="text-xs text-[#A1A1AA] mt-0.5">
+                    Automatically switch scenes, show your game HUD, or drop highlights when you start playing.
+                  </p>
+                </div>
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={handleRescanHardware}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.08] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
+              <form
+                onSubmit={handleAddMacroSubmit}
+                className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2"
+              >
+                <div>
+                  <label htmlFor="macro-trigger" className="block text-xs text-[#A1A1AA] mb-1.5">
+                    When
+                  </label>
+                  <select
+                    id="macro-trigger"
+                    value={macroTrigger}
+                    onChange={(e) => setMacroTrigger(e.target.value as AutomationMacro['trigger'])}
+                    className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Rescan</span>
+                    <option value="on-record-start">Recording Starts</option>
+                    <option value="on-record-stop">Recording Stops</option>
+                    <option value="on-game-detected">Game Launches</option>
+                    <option value="on-mic-mute">Microphone Muted</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="macro-action" className="block text-xs text-[#A1A1AA] mb-1.5">
+                    Do This
+                  </label>
+                  <select
+                    id="macro-action"
+                    value={macroAction}
+                    onChange={(e) => setMacroAction(e.target.value as AutomationMacro['action'])}
+                    className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                  >
+                    <option value="enable-replay">Enable Replay Buffer</option>
+                    <option value="switch-scene">Switch Studio Scene</option>
+                    <option value="show-hud">Show In-Game HUD</option>
+                    <option value="mark-chapter">Add Highlight Marker</option>
+                  </select>
+                </div>
+
+                {macroAction === 'switch-scene' ? (
+                  <div>
+                    <label htmlFor="macro-scene" className="block text-xs text-[#A1A1AA] mb-1.5">
+                      Scene
+                    </label>
+                    <select
+                      id="macro-scene"
+                      value={macroSceneId}
+                      onChange={(e) => setMacroSceneId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                    >
+                      {scenes.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="hidden md:block" />
+                )}
+
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] h-[36px] whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Trigger</span>
                   </button>
                 </div>
+              </form>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                    <div className="text-[11px] text-[#71717A]">Readiness</div>
-                    <div className="mt-1 font-mono text-lg font-semibold text-[#FAFAFA] tabular-nums">
-                      {hwSnapshot.readinessScore}
-                      <span className="text-xs text-[#71717A]">/100</span>
-                    </div>
-                    <div className="text-[11px] text-[#34D399] mt-0.5">{tierLabel}</div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                    <div className="text-[11px] text-[#71717A]">CPU / Memory</div>
-                    <div className="mt-1 font-mono text-base font-semibold text-[#FAFAFA] tabular-nums">
-                      {hwSnapshot.cpuThreads}T · {hwSnapshot.memoryGb} GB
-                    </div>
-                    <div className="text-[11px] text-[#A1A1AA] mt-0.5 tabular-nums">
-                      {hwSnapshot.screenWidth}×{hwSnapshot.screenHeight}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                    <div className="text-[11px] text-[#71717A]">Media Engine</div>
-                    <div className="mt-1 font-mono text-xs font-semibold text-[#FAFAFA] leading-snug">
-                      {hwSnapshot.encoderLabel}
+              <div className="divide-y divide-white/[0.06] pt-2">
+                {macros.map((m) => (
+                  <div key={m.id} className="py-3 flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-[#E4E4E7]">{m.name}</span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <ToggleSwitch
+                        checked={m.enabled}
+                        onChange={() => onToggleMacro(m.id)}
+                        ariaLabel={`Toggle ${m.name}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMacro(m.id)}
+                        aria-label={`Delete trigger ${m.name}`}
+                        className="p-1.5 rounded-lg text-[#71717A] hover:text-rose-400 hover:bg-white/[0.06]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                    <div className="text-[11px] text-[#71717A]">Codec Support</div>
-                    <div className="mt-1 font-mono text-xs text-[#E4E4E7] space-y-0.5">
-                      <div className={hwSnapshot.supportsAv1 ? 'text-[#34D399]' : 'text-[#71717A]'}>
-                        AV1 {hwSnapshot.supportsAv1 ? 'Ready' : 'Fallback'}
-                      </div>
-                      <div className={hwSnapshot.supportsVp9 ? 'text-[#34D399]' : 'text-[#71717A]'}>
-                        VP9 {hwSnapshot.supportsVp9 ? 'Ready' : 'Fallback'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 rounded-2xl kexo-panel p-6 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Gauge className="w-4 h-4 text-[#FAFAFA]" aria-hidden="true" />
-                      <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                        Live Capture Overhead
-                      </h2>
-                    </div>
-                    <span className={`font-mono text-xs font-semibold uppercase ${riskColor}`}>
-                      {perfBudget.riskLevel}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                      <div className="text-[11px] text-[#71717A]">Est. CPU</div>
-                      <div className="mt-1 font-mono text-base font-semibold text-[#FAFAFA] tabular-nums">
-                        {perfBudget.estimatedCpuPct}%
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                      <div className="text-[11px] text-[#71717A]">Est. GPU</div>
-                      <div className="mt-1 font-mono text-base font-semibold text-[#FAFAFA] tabular-nums">
-                        {perfBudget.estimatedGpuPct}%
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#0D0D10] border border-white/[0.06] p-3">
-                      <div className="text-[11px] text-[#71717A]">Frame Time</div>
-                      <div className="mt-1 font-mono text-base font-semibold text-[#FAFAFA] tabular-nums">
-                        {perfBudget.frameBudgetMs} ms
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="text-xs text-[#A1A1AA] leading-relaxed border-t border-white/[0.06] pt-3">
-                  {perfBudget.advice}
-                </p>
-              </div>
-            </section>
-
-            <section className="space-y-3">
-              <div>
-                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                  One-Click Hardware Auto-Optimize
-                </h2>
-                <p className="text-xs text-[#A1A1AA] mt-0.5">
-                  Tailored dynamically to your detected {hwSnapshot.encoderLabel} and {hwSnapshot.cpuThreads}-thread CPU.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {recommendations.map((rec) => {
-                  const isApplied = appliedGoal === rec.goal;
-                  const targetRes = getResolutionSpec(
-                    rec.settingsPatch.resolution ?? settings.resolution
-                  );
-                  const targetFmt = getFormatSpec(rec.settingsPatch.format ?? settings.format);
-                  const targetFps = rec.settingsPatch.fps ?? settings.fps;
-
-                  return (
-                    <article
-                      key={rec.goal}
-                      data-testid={`opt-goal-${rec.goal}`}
-                      className={`rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all ${
-                        isApplied
-                          ? 'bg-[#16161B] border border-white/30 shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
-                          : 'kexo-panel hover:border-white/[0.16]'
-                      }`}
-                    >
-                      <div className="space-y-2.5">
-                        <h3 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                          {rec.title}
-                        </h3>
-                        <p className="text-xs text-[#A1A1AA] leading-relaxed">{rec.summary}</p>
-                        <div className="pt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-[#D4D4D8]">
-                          <span>{targetRes.shortLabel}</span>
-                          <span aria-hidden="true" className="text-[#52525B]">·</span>
-                          <span>{targetFps} fps</span>
-                          <span aria-hidden="true" className="text-[#52525B]">·</span>
-                          <span>{targetFmt.codecLabel}</span>
-                        </div>
-                      </div>
-
-                      <div className="pt-3.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-[#34D399]">
-                          ~{rec.estimatedCpuOverheadPct}% CPU · {rec.estimatedGpuOverheadPct}% GPU
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleApplyOptimization(rec.goal)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            isApplied
-                              ? 'bg-[#FAFAFA] text-[#09090B]'
-                              : 'bg-[#1A1A20] hover:bg-[#24242C] border border-white/[0.08] text-[#FAFAFA]'
-                          }`}
-                        >
-                          {isApplied ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Optimized</span>
-                            </>
-                          ) : (
-                            <span>Auto-Tune</span>
-                          )}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+                ))}
               </div>
             </section>
           </div>
-        )}
-
-        {/* SUBVIEW 3: AUTOMATION MACROS */}
-        {subView === 'macros' && (
-          <section className="rounded-2xl kexo-panel p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-[#FAFAFA]" aria-hidden="true" />
-                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    Advanced Scene Switcher Macros
-                  </h2>
-                </div>
-                <p className="text-xs text-[#A1A1AA] mt-0.5">
-                  Automated triggers that switch scenes, toggle the HUD, or mark chapters automatically during gameplay recording.
-                </p>
-              </div>
-            </div>
-
-            <ul className="divide-y divide-white/[0.06] border border-white/[0.07] rounded-xl bg-[#0D0D10] overflow-hidden">
-              {macros.map((macro) => (
-                <li
-                  key={macro.id}
-                  className="px-4 py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 text-xs min-w-0">
-                    <ToggleSwitch
-                      checked={macro.enabled}
-                      onChange={() => onToggleMacro(macro.id)}
-                      ariaLabel={`Toggle macro ${macro.name}`}
-                    />
-                    <span className={macro.enabled ? 'text-[#FAFAFA]' : 'text-[#52525B] line-through'}>
-                      {macro.name}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onDeleteMacro(macro.id)}
-                    aria-label={`Delete macro ${macro.name}`}
-                    className="p-1.5 rounded-lg text-[#71717A] hover:text-[#FB7185] hover:bg-white/[0.06] shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            <form
-              onSubmit={handleAddMacroSubmit}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto] gap-3 items-end pt-1"
-            >
-              <div>
-                <label htmlFor="macro-trigger" className="block text-xs text-[#A1A1AA] mb-1.5">
-                  When Event Occurs
-                </label>
-                <select
-                  id="macro-trigger"
-                  value={macroTrigger}
-                  onChange={(e) => setMacroTrigger(e.target.value as AutomationMacro['trigger'])}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                >
-                  <option value="on-record-start">Recording Starts</option>
-                  <option value="on-record-stop">Recording Stops</option>
-                  <option value="on-game-detected">Game Window Detected</option>
-                  <option value="on-mic-mute">Microphone Muted</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="macro-action" className="block text-xs text-[#A1A1AA] mb-1.5">
-                  Run Action
-                </label>
-                <select
-                  id="macro-action"
-                  value={macroAction}
-                  onChange={(e) => setMacroAction(e.target.value as AutomationMacro['action'])}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                >
-                  <option value="enable-replay">Activate Replay Buffer</option>
-                  <option value="switch-scene">Switch Scene</option>
-                  <option value="show-hud">Show Private HUD</option>
-                  <option value="mark-chapter">Insert Chapter Marker</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="macro-scene" className="block text-xs text-[#A1A1AA] mb-1.5">
-                  Target Scene
-                </label>
-                <select
-                  id="macro-scene"
-                  disabled={macroAction !== 'switch-scene'}
-                  value={macroSceneId}
-                  onChange={(e) => setMacroSceneId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0D0D10] border border-white/[0.09] text-xs text-[#FAFAFA] disabled:opacity-40 focus:outline-none focus:border-white/30"
-                >
-                  {scenes.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#1A1A20] hover:bg-[#24242C] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 h-[34px]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Macro</span>
-              </button>
-            </form>
-          </section>
         )}
       </div>
     </main>

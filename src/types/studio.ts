@@ -345,6 +345,12 @@ export interface AudioFilters {
   highPassFilter: boolean;
 }
 
+export interface AudioTrackRouting {
+  stream: boolean;
+  vod: boolean;
+  record: boolean;
+}
+
 export interface AudioChannel {
   id: string;
   name: string;
@@ -352,6 +358,8 @@ export interface AudioChannel {
   volumeDb: number; // -60 to +6
   muted: boolean;
   monitoring: boolean;
+  syncOffsetMs?: number; // 0 to 500 ms real DelayNode offset
+  trackRouting?: AudioTrackRouting;
   filters: AudioFilters;
 }
 
@@ -465,7 +473,9 @@ export interface StudioSettings {
   recordMicAudio?: boolean;
   selectedMicDeviceId?: string;
   selectedNativeAudioDevice?: string;
+  selectedNativeMicDevice?: string;
   lowOverheadPreviewWhileRecording?: boolean;
+  autoPausePreviewWhileGaming?: boolean;
   nativeGpuDirectCapture: boolean;
   nativeGpuCaptureCodec: NativeGpuCaptureCodec;
   crashSafeFragmentedMp4: boolean;

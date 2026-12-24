@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.14.0] - 2026-12-24
+
+### Added
+- **Auto-Pause Live Preview While Gaming (0% Background GPU)**: Automatically sleeps the studio canvas draw loop and audio meters whenever Kexo is hidden/minimized or capturing via Native GPU / Direct Game passthrough, with a 1-click **Wake Live Preview** button and toggles in **View** and **Settings → Recording & Quality**.
+- **GPU Constant Quality Mode (CQP / ICQ)**: Hardware CQP encoding (`NVENC -rc vbr -cq N -b:v 0`, `AMF -rc cqp`, `QSV -global_quality`, `VideoToolbox -q:v`) saves 30–50% SSD space during menus and calm scenes while boosting bitrate during fast-moving combat.
+- **True Multi-Track Native Audio**: Records **Game Audio (Track 1)** and **Microphone (Track 2)** onto separate labeled audio streams inside the same MP4 (`Game Audio` / `Microphone`) for independent editing in Premiere Pro and DaVinci Resolve.
+- **Instant Lossless Clip Trimming (`~1s`, No Re-Encoding)**: Native FFmpeg `-c copy` stream-copy trimming in `ClipTrimmerModal` and `Auto-Clipper` slices recordings in ~1 second with 0% quality loss while preserving all audio tracks (with automatic re-encode fallback).
+- **Low-RAM Native Rolling Replay Buffer**: Disk-backed rotating FFmpeg segment ring (`-f segment -segment_time 5 -segment_wrap N`) in an isolated temp directory with instant lossless `-f concat -c copy` export straight to SSD on **Save Replay (`F6`)**.
+- **2027 Obsidian Glass Redesign, Freely Resizable Window & `Ctrl+K` Command Palette**: Reorganized top-bar menus, `Ctrl+K` / `⌘K` Quick Jump palette, freely resizable Electron window (`minWidth: 420, minHeight: 540`) with persisted bounds, draggable & collapsible split-pane Studio docks, responsive compact/mobile tabbed workspace, 4 hardware-tuned **Smart Presets** (+ Custom), and **Simple / Advanced** Settings modes.
+
+### Changed
+- **Code-Split Fast Startup & Modular Vendor Chunks**: Converted secondary views and modals to on-demand `React.lazy` chunks with Rollup `manualChunks` (`vendor-react`, `vendor-firebase`, `vendor-icons`) for faster startup and lower idle RAM.
+- **Documentation & Promo Refresh**: Updated `index.html`, `PromoLandingPage.tsx`, `DOCS.md`, `public/docs.html`, and `README.md` to v2.14.0.
+
+---
+
 ## [2.13.0] - 2026-12-22
 
 ### Added

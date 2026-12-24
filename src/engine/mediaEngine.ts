@@ -39,6 +39,7 @@ import {
   computeProVideoBitrateBps,
 } from '../utils/recordingPipeline';
 import { dbToGain } from '../utils/studioLogic';
+import { clampSyncOffsetMs } from '../utils/sessionReport';
 import { PositionalDiskSink, WebCodecsProRecorder } from './webCodecsRecorder';
 
 const ACTIVE_OPFS_MARKER_KEY = 'kexo_active_opfs_recording_v1';
@@ -96,8 +97,11 @@ export interface LiveCaptureState {
 interface ChannelAudioNodes {
   source?: MediaStreamAudioSourceNode;
   highPass: BiquadFilterNode;
+  delay: DelayNode;
   gain: GainNode;
   compressor: DynamicsCompressorNode;
+  monitorGain: GainNode;
+  vodSendGain?: GainNode;
   analyser: AnalyserNode;
   dataArray: Uint8Array<ArrayBuffer>;
 }
@@ -161,7 +165,9 @@ export class StudioMediaEngine {
   private micOnlyDest: MediaStreamAudioDestinationNode | null = null;
   private gameOnlyDest: MediaStreamAudioDestinationNode | null = null;
   private desktopDuckingGain: GainNode | null = null;
+  private desktopVodSendGain: GainNode | null = null;
   private micNoiseGateGain: GainNode | null = null;
+  private micVodSendGain: GainNode | null = null;
   private micNoiseGateEnabled = true;
   private micNoiseGateThresholdLinear = Math.pow(10, -44 / 20);
   private micNoiseGateOpen = true;
@@ -485,7 +491,10 @@ export class StudioMediaEngine {
       this.desktopDuckingGain = this.audioCtx.createGain();
       this.desktopDuckingGain.gain.value = 1.0;
       this.desktopDuckingGain.connect(limiter);
-      this.desktopDuckingGain.connect(vodLimiter);
+      this.desktopVodSendGain = this.audioCtx.createGain();
+      this.desktopVodSendGain.gain.value = 1.0;
+      this.desktopDuckingGain.connect(this.desktopVodSendGain);
+      this.desktopVodSendGain.connect(vodLimiter);
 
       this.micNoiseGateGain = this.audioCtx.createGain();
       this.micNoiseGateGain.gain.value = 1.0;
@@ -533,7 +542,10 @@ export class StudioMediaEngine {
       vHigh.connect(vDeEss);
       vDeEss.connect(vLim);
       vLim.connect(limiter);
-      vLim.connect(vodLimiter);
+      this.micVodSendGain = this.audioCtx.createGain();
+      this.micVodSendGain.gain.value = 1.0;
+      vLim.connect(this.micVodSendGain);
+      this.micVodSendGain.connect(vodLimiter);
       vLim.connect(this.micOnlyDest);
 
       this.applyVocalChainToNodes();
@@ -692,6 +704,10 @@ export class StudioMediaEngine {
     highPass.frequency.value = channel?.filters.highPassFilter ? 80 : 10;
     highPass.Q.value = 0.707;
 
+    // Millisecond lip-sync / capture-card alignment DelayNode (0–500 ms)
+    const delay = ctx.createDelay(0.5);
+    delay.delayTime.value = clampSyncOffsetMs(channel?.syncOffsetMs ?? 0) / 1000;
+
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = channel?.filters.compressor ? -20 : 0;
     compressor.knee.value = 12;
@@ -702,16 +718,24 @@ export class StudioMediaEngine {
     const gain = ctx.createGain();
     gain.gain.value = channel ? dbToGain(channel.volumeDb, channel.muted) : 0.85;
 
+    const monitorGain = ctx.createGain();
+    monitorGain.gain.value = channel?.monitoring ? 1 : 0;
+
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     const dataArray = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
 
     source.connect(highPass);
-    highPass.connect(compressor);
+    highPass.connect(delay);
+    delay.connect(compressor);
     compressor.connect(gain);
     gain.connect(analyser);
+    gain.connect(monitorGain);
+    monitorGain.connect(ctx.destination);
 
-    // Route Desktop/Game Audio through Ducking + Isolated Game Stem; Mic through Noise Gate + Mic Stem; Media to Master only (DMCA-excluded from VOD!)
+    let vodSendGain: GainNode | undefined;
+
+    // Route Desktop/Game Audio through Ducking + Isolated Game Stem; Mic through Noise Gate + Mic Stem; Media to Master + optional VOD bus
     if (channelId === 'ch-desktop' && this.desktopDuckingGain) {
       gain.connect(this.desktopDuckingGain);
       if (this.gameOnlyDest) {
@@ -721,9 +745,26 @@ export class StudioMediaEngine {
       gain.connect(this.micNoiseGateGain);
     } else {
       gain.connect(this.masterLimiter);
+      if (this.vodSafeLimiter) {
+        vodSendGain = ctx.createGain();
+        const vodAllowed = channel?.trackRouting ? channel.trackRouting.vod : false;
+        vodSendGain.gain.value = vodAllowed ? 1 : 0;
+        gain.connect(vodSendGain);
+        vodSendGain.connect(this.vodSafeLimiter);
+      }
     }
 
-    this.channelNodes.set(channelId, { source, highPass, gain, compressor, analyser, dataArray });
+    this.channelNodes.set(channelId, {
+      source,
+      highPass,
+      delay,
+      gain,
+      compressor,
+      monitorGain,
+      vodSendGain,
+      analyser,
+      dataArray,
+    });
   }
 
   public syncAudioChannels(channels: AudioChannel[]) {
@@ -731,22 +772,50 @@ export class StudioMediaEngine {
       if (ch.id === 'ch-mic') {
         this.micMutedForDucking = ch.muted;
       }
+      if (this.audioCtx) {
+        const now = this.audioCtx.currentTime;
+        const vodAllowed = ch.trackRouting
+          ? ch.trackRouting.vod
+          : ch.kind !== 'media';
+        if (ch.id === 'ch-desktop' && this.desktopVodSendGain) {
+          this.desktopVodSendGain.gain.setTargetAtTime(vodAllowed ? 1 : 0, now, 0.02);
+        } else if (ch.id === 'ch-mic' && this.micVodSendGain) {
+          this.micVodSendGain.gain.setTargetAtTime(vodAllowed ? 1 : 0, now, 0.02);
+        }
+      }
       const nodes = this.channelNodes.get(ch.id);
       if (!nodes || !this.audioCtx) continue;
-      nodes.gain.gain.setTargetAtTime(dbToGain(ch.volumeDb, ch.muted), this.audioCtx.currentTime, 0.02);
+      const now = this.audioCtx.currentTime;
+      const routeAudible =
+        !ch.trackRouting || ch.trackRouting.stream || ch.trackRouting.record || ch.trackRouting.vod;
+      nodes.gain.gain.setTargetAtTime(
+        routeAudible ? dbToGain(ch.volumeDb, ch.muted) : 0,
+        now,
+        0.02
+      );
+      nodes.delay.delayTime.setTargetAtTime(
+        clampSyncOffsetMs(ch.syncOffsetMs ?? 0) / 1000,
+        now,
+        0.015
+      );
+      nodes.monitorGain.gain.setTargetAtTime(ch.monitoring ? 1 : 0, now, 0.02);
+      if (nodes.vodSendGain) {
+        const vodAllowed = ch.trackRouting ? ch.trackRouting.vod : ch.kind !== 'media';
+        nodes.vodSendGain.gain.setTargetAtTime(vodAllowed ? 1 : 0, now, 0.02);
+      }
       nodes.highPass.frequency.setTargetAtTime(
         ch.filters.highPassFilter ? 80 : 10,
-        this.audioCtx.currentTime,
+        now,
         0.02
       );
       nodes.compressor.threshold.setTargetAtTime(
         ch.filters.compressor ? -20 : 0,
-        this.audioCtx.currentTime,
+        now,
         0.02
       );
       nodes.compressor.ratio.setTargetAtTime(
         ch.filters.compressor ? 3.5 : 1,
-        this.audioCtx.currentTime,
+        now,
         0.02
       );
     }
