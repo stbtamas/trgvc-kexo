@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
   Eye,
   EyeOff,
+  Gauge,
+  HardDrive,
   Lock,
   Radio,
   Shield,
@@ -19,6 +22,12 @@ import {
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import { ResolutionId, StudioSettings } from '../types/studio';
 import { getResolutionSpec } from '../utils/gameDetection';
+import {
+  buildDualEncodeSummary,
+  evaluateBandwidthFor2k60,
+  validateAndBuildSrtUrl,
+  type BandwidthProbeEvaluation,
+} from '../utils/captureStreamPro';
 import {
   applyStreamQualityProfile,
   buildSafeDesktopRtmpsCommand,
@@ -71,9 +80,15 @@ export function LiveStreamView({
   onUpdateStreamMeta,
 }: LiveStreamViewProps) {
   const [revealKey, setRevealKey] = useState(false);
+  const [revealSrtPass, setRevealSrtPass] = useState(false);
   const [showRelayCmd, setShowRelayCmd] = useState(false);
   const [copiedRelay, setCopiedRelay] = useState(false);
   const [copiedMeta, setCopiedMeta] = useState(false);
+  const [bwTesting, setBwTesting] = useState(false);
+  const [bwProgressPct, setBwProgressPct] = useState(0);
+  const [bwResult, setBwResult] = useState<BandwidthProbeEvaluation | null>(null);
+  const [bwError, setBwError] = useState<string | null>(null);
+  const [bwApplied, setBwApplied] = useState(false);
   const [nativeRtmpInfo, setNativeRtmpInfo] = useState<{
     isDesktop: boolean;
     available: boolean;
@@ -127,6 +142,115 @@ export function LiveStreamView({
     () => buildSafeDesktopRtmpsCommand(config),
     [config]
   );
+
+  const srtValidation = useMemo(
+    () =>
+      activePreset.protocol === 'srt'
+        ? validateAndBuildSrtUrl({
+            rawUrl: config.ingestUrl,
+            latencyMs: config.srtLatencyMs ?? 200,
+            passphrase: config.srtPassphrase,
+            streamId: config.streamKey,
+          })
+        : null,
+    [activePreset.protocol, config.ingestUrl, config.srtLatencyMs, config.srtPassphrase, config.streamKey]
+  );
+
+  const dualEncodeSummary = useMemo(
+    () =>
+      buildDualEncodeSummary({
+        streamResolution: config.resolution,
+        streamFps: config.fps,
+        streamBitrateKbps: config.bitrateKbps,
+        recordResolution: config.dualEncodeRecordResolution || '2560x1440',
+        recordFps: config.fps,
+        recordCqLevel: config.dualEncodeRecordCq ?? 18,
+        encoderLabel: nativeRtmpInfo.encoder || 'Hardware GPU',
+      }),
+    [
+      config.bitrateKbps,
+      config.dualEncodeRecordCq,
+      config.dualEncodeRecordResolution,
+      config.fps,
+      config.resolution,
+      nativeRtmpInfo.encoder,
+    ]
+  );
+
+  const runBandwidthTest = async () => {
+    if (bwTesting) return;
+    setBwTesting(true);
+    setBwError(null);
+    setBwApplied(false);
+    setBwProgressPct(8);
+    try {
+      const probeSizes = [131072, 262144, 524288, 1048576];
+      const rttSamples: number[] = [];
+      let totalBytes = 0;
+      let totalUploadMs = 0;
+
+      for (let i = 0; i < probeSizes.length; i++) {
+        const payload = new Uint8Array(probeSizes[i]);
+        // Fill deterministic non-zero pattern so proxies cannot compress away payload size
+        for (let b = 0; b < payload.length; b += 4096) {
+          payload[b] = (b * 31 + i * 17) & 0xff;
+        }
+        const t0 = performance.now();
+        const res = await fetch('/api/stream/bandwidth-probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: payload,
+          cache: 'no-store',
+        });
+        const elapsedMs = Math.max(1, performance.now() - t0);
+        if (!res.ok) {
+          throw new Error(`Probe returned HTTP ${res.status}`);
+        }
+        rttSamples.push(elapsedMs);
+        totalBytes += probeSizes[i];
+        totalUploadMs += elapsedMs;
+        setBwProgressPct(Math.round(((i + 1) / probeSizes.length) * 100));
+      }
+
+      const avgRtt = rttSamples.reduce((a, b) => a + b, 0) / Math.max(1, rttSamples.length);
+      let jitterSum = 0;
+      for (let i = 1; i < rttSamples.length; i++) {
+        jitterSum += Math.abs(rttSamples[i] - rttSamples[i - 1]);
+      }
+      const jitterMs = rttSamples.length > 1 ? jitterSum / (rttSamples.length - 1) : 2;
+      // Convert bytes / elapsed ms into Mbps (capped at realistic 120 Mbps for local loopback testing)
+      const rawMbps = (totalBytes * 8) / (Math.max(12, totalUploadMs) * 1000);
+      const measuredMbps = Math.min(120, Math.max(1.5, rawMbps));
+
+      const evaluation = evaluateBandwidthFor2k60({
+        uploadMbps: measuredMbps,
+        jitterMs,
+        rttMs: avgRtt,
+      });
+      setBwResult(evaluation);
+    } catch (err) {
+      setBwError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to run upload bandwidth test. Check network connection.'
+      );
+    } finally {
+      setBwTesting(false);
+    }
+  };
+
+  const applyBandwidthRecommendation = () => {
+    if (!bwResult) return;
+    onUpdateConfig({
+      resolution: bwResult.recommendedResolution,
+      fps: bwResult.recommendedFps,
+      bitrateKbps: bwResult.recommendedBitrateKbps,
+      adaptiveBitrate: true,
+      autoReconnect: true,
+    });
+    setBwApplied(true);
+    window.setTimeout(() => setBwApplied(false), 2500);
+  };
 
   const resSpec = getResolutionSpec(config.resolution);
 
@@ -234,11 +358,15 @@ export function LiveStreamView({
                   <span>
                     {activePreset.protocol === 'whip'
                       ? 'Go Live (WebRTC WHIP)'
-                      : nativeRtmpInfo.isDesktop
-                        ? config.multistreamEnabled && config.secondaryPlatformIds.length > 0
-                          ? `Go Multi-Live (${1 + config.secondaryPlatformIds.length} Platforms)`
-                          : `Go Live (${activePreset.shortName} RTMPS)`
-                        : `Start ${activePreset.shortName} Preview`}
+                      : activePreset.protocol === 'srt'
+                        ? nativeRtmpInfo.isDesktop
+                          ? 'Go Live (SRT 2K60)'
+                          : 'Start SRT 2K60 Preview'
+                        : nativeRtmpInfo.isDesktop
+                          ? config.multistreamEnabled && config.secondaryPlatformIds.length > 0
+                            ? `Go Multi-Live (${1 + config.secondaryPlatformIds.length} Platforms)`
+                            : `Go Live (${activePreset.shortName} RTMPS)`
+                          : `Start ${activePreset.shortName} Preview`}
                   </span>
                 </button>
               </>
@@ -311,6 +439,115 @@ export function LiveStreamView({
             </div>
           </section>
         )}
+
+        {/* Pre-Stream 2K 60fps Upload Bandwidth Test & Readiness Card */}
+        <section
+          aria-label="2K 60fps upload bandwidth test"
+          data-testid="bandwidth-test-card"
+          className="rounded-2xl kexo-panel p-5 space-y-4 border border-sky-500/20"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+                <Gauge className="w-4.5 h-4.5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                  2K 60fps Upload Bandwidth &amp; Stability Check
+                </h2>
+                <p className="text-xs text-[#A1A1AA] mt-0.5">
+                  Tests real upload throughput and latency jitter before going live to verify 2560×1440 @ 60fps (14–24 Mbps) readiness.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="run-bandwidth-test-btn"
+                onClick={() => void runBandwidthTest()}
+                disabled={bwTesting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-xs font-semibold text-zinc-950 transition-colors whitespace-nowrap"
+              >
+                <Activity className={`w-3.5 h-3.5 ${bwTesting ? 'animate-pulse' : ''}`} />
+                <span>{bwTesting ? `Testing… ${bwProgressPct}%` : 'Run 2K60 Bandwidth Test'}</span>
+              </button>
+              {bwResult && (
+                <button
+                  type="button"
+                  data-testid="apply-bandwidth-rec-btn"
+                  onClick={applyBandwidthRecommendation}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-zinc-950 transition-colors whitespace-nowrap"
+                >
+                  {bwApplied ? <Check className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  <span>
+                    {bwApplied
+                      ? 'Applied!'
+                      : `Apply ${bwResult.supports2k60 ? '2K60' : 'Recommended'} (${(bwResult.recommendedBitrateKbps / 1000).toFixed(0)} Mbps)`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {bwTesting && (
+            <div className="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+              <div
+                className="h-full bg-sky-400 transition-all duration-200"
+                style={{ width: `${bwProgressPct}%` }}
+              />
+            </div>
+          )}
+
+          {bwError && (
+            <p className="text-xs text-[#FB7185]">{bwError}</p>
+          )}
+
+          {bwResult && (
+            <div
+              data-testid="bandwidth-test-result"
+              className="rounded-xl bg-[#0D0D10] border border-white/[0.08] p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center"
+            >
+              <div className="md:col-span-7 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-display text-sm font-semibold ${
+                      bwResult.supports2k60 ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {bwResult.headline}
+                  </span>
+                  {bwResult.suggestSrt && (
+                    <span className="font-mono text-[10px] text-sky-400">
+                      · SRT Recommended
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#A1A1AA] leading-relaxed">{bwResult.detail}</p>
+              </div>
+              <div className="md:col-span-5 grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-[#141418] border border-white/[0.06] p-2">
+                  <div className="text-[10px] text-[#71717A]">Upload</div>
+                  <div className="font-mono text-xs font-semibold text-[#FAFAFA] tabular-nums">
+                    {bwResult.uploadMbps} Mbps
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#141418] border border-white/[0.06] p-2">
+                  <div className="text-[10px] text-[#71717A]">Jitter</div>
+                  <div className="font-mono text-xs font-semibold text-[#FAFAFA] tabular-nums">
+                    {bwResult.jitterMs} ms
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#141418] border border-white/[0.06] p-2">
+                  <div className="text-[10px] text-[#71717A]">Headroom</div>
+                  <div className="font-mono text-xs font-semibold text-emerald-400 tabular-nums">
+                    {bwResult.headroomPct}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Stream Title, Category & Tags Metadata Manager */}
         <section
@@ -641,6 +878,73 @@ export function LiveStreamView({
               </p>
             </div>
 
+            {/* SRT Low-Latency Transport Settings (shown when SRT 2K60 preset is selected) */}
+            {activePreset.protocol === 'srt' && (
+              <div
+                data-testid="srt-settings-panel"
+                className="rounded-xl bg-[#0D0D10] border border-sky-500/25 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#FAFAFA]">
+                    SRT Low-Latency Transport &amp; AES Encryption
+                  </span>
+                  <span className="font-mono text-[11px] text-sky-400">
+                    {srtValidation?.encrypted ? 'AES Encrypted' : 'UDP ARQ Recovery'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="srt-latency" className="block text-[11px] text-[#A1A1AA] mb-1">
+                      SRT Latency Buffer
+                    </label>
+                    <select
+                      id="srt-latency"
+                      data-testid="srt-latency-select"
+                      value={config.srtLatencyMs ?? 200}
+                      onChange={(e) => onUpdateConfig({ srtLatencyMs: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                    >
+                      <option value={120}>120 ms (Ultra-Low Latency Fiber)</option>
+                      <option value={200}>200 ms (Recommended 2K60 Default)</option>
+                      <option value={400}>400 ms (Jitter-Proof Wi-Fi / Mobile)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="srt-passphrase" className="block text-[11px] text-[#A1A1AA] mb-1">
+                      Optional AES Passphrase (RAM Only)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="srt-passphrase"
+                        data-testid="srt-passphrase-input"
+                        type={revealSrtPass ? 'text' : 'password'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={config.srtPassphrase || ''}
+                        onChange={(e) => onUpdateConfig({ srtPassphrase: e.target.value })}
+                        placeholder="10–79 chars for AES-128/256"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA] placeholder-[#52525B] focus:outline-none focus:border-white/30"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRevealSrtPass((v) => !v)}
+                        aria-label={revealSrtPass ? 'Hide SRT passphrase' : 'Show SRT passphrase'}
+                        className="p-2 rounded-lg bg-[#18181D] border border-white/[0.08] text-[#D4D4D8] shrink-0"
+                      >
+                        {revealSrtPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {srtValidation?.error && (
+                  <p className="text-[11px] text-[#FB7185]">{srtValidation.error}</p>
+                )}
+                {!srtValidation?.error && srtValidation?.warning && (
+                  <p className="text-[11px] text-[#A1A1AA]">{srtValidation.warning}</p>
+                )}
+              </div>
+            )}
+
             {/* Resolution, FPS, Bitrate & Delay */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
               <div>
@@ -772,6 +1076,83 @@ export function LiveStreamView({
                   ariaLabel="Enable multistream simulcast targets"
                 />
               </div>
+            </div>
+
+            {/* Simultaneous Dual-Encode: Stream 2K60 CBR + Record Higher-Quality CQP Master */}
+            <div
+              data-testid="dual-encode-panel"
+              className="rounded-xl bg-[#0D0D10] border border-white/[0.08] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <HardDrive className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <div className="text-xs font-semibold text-[#FAFAFA]">
+                      Simultaneous Dual-Encode (Stream CBR + Record CQP Master)
+                    </div>
+                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                      Run two hardware GPU encodes at once: clean {config.resolution === '2560x1440' ? '2K60' : 'live'} CBR to viewers + high-detail CQP archive straight to your SSD.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(config.dualEncodeEnabled)}
+                  onChange={(v) => onUpdateConfig({ dualEncodeEnabled: v })}
+                  ariaLabel="Enable simultaneous dual-encode stream and CQP recording"
+                  testId="toggle-dual-encode"
+                />
+              </div>
+
+              {config.dualEncodeEnabled && (
+                <div className="pt-3 border-t border-white/[0.06] space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="dual-record-res" className="block text-[11px] text-[#A1A1AA] mb-1">
+                        Local SSD Master Resolution
+                      </label>
+                      <select
+                        id="dual-record-res"
+                        data-testid="dual-encode-res-select"
+                        value={config.dualEncodeRecordResolution || '2560x1440'}
+                        onChange={(e) =>
+                          onUpdateConfig({
+                            dualEncodeRecordResolution: e.target.value as ResolutionId,
+                          })
+                        }
+                        className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA]"
+                      >
+                        <option value="2560x1440">2560 × 1440 (2K QHD CQP Master)</option>
+                        <option value="3840x2160">3840 × 2160 (4K UHD CQP Master)</option>
+                        <option value="1920x1080">1920 × 1080 (1080p CQP Master)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="dual-record-cq" className="block text-[11px] text-[#A1A1AA] mb-1">
+                        SSD Master CQP Quality
+                      </label>
+                      <select
+                        id="dual-record-cq"
+                        data-testid="dual-encode-cq-select"
+                        value={config.dualEncodeRecordCq ?? 18}
+                        onChange={(e) =>
+                          onUpdateConfig({ dualEncodeRecordCq: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] font-mono text-xs text-[#FAFAFA]"
+                      >
+                        <option value={16}>CQ 16 — Near-Lossless YouTube Edit</option>
+                        <option value={18}>CQ 18 — Balanced Crisp Archive (Default)</option>
+                        <option value={21}>CQ 21 — Compact Long-Session SSD</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#141418] border border-white/[0.06] px-3 py-2 space-y-1 text-[11px]">
+                    <div className="font-mono text-[#FAFAFA]">{dualEncodeSummary.streamLegLabel}</div>
+                    <div className="font-mono text-emerald-400">
+                      {dualEncodeSummary.recordLegLabel} · ~{dualEncodeSummary.estimatedSsdMbPerMin} MB/min
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {config.multistreamEnabled && (

@@ -368,6 +368,110 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                 />
               </div>
             </div>
+
+            {/* Auto-Freeze on Alt+Tab (Zero Private Screen Leaks) */}
+            <div className="pt-3 border-t border-white/[0.06] space-y-2">
+              <div>
+                <div className="text-xs font-medium text-[#FAFAFA]">
+                  Auto-Freeze on Alt+Tab (Zero Screen Leaks)
+                </div>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Automatically protects your stream and recording if you Alt+Tab to Discord, passwords, or your desktop.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'off',
+                      label: 'Off',
+                      note: 'Keep capturing desktop',
+                    },
+                    {
+                      id: 'freeze-frame',
+                      label: 'Freeze Last Game Frame',
+                      note: 'Holds clean gameplay frame',
+                    },
+                    {
+                      id: 'switch-brb',
+                      label: 'Auto-Switch to BRB',
+                      note: 'Swaps to Be Right Back scene',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.altTabPrivacyMode || 'off') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`simple-alttab-privacy-${opt.id}`}
+                      aria-pressed={active}
+                      onClick={() => onUpdateSettings({ altTabPrivacyMode: opt.id })}
+                      className={`rounded-xl border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-emerald-500/50 bg-emerald-500/10'
+                          : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.16]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-white">{opt.label}</div>
+                      <div className="text-[11px] text-[#A1A1AA] mt-0.5">{opt.note}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* HDR-to-SDR Tone-Mapping & True 10-Bit HDR10 Recording */}
+            <div className="pt-3 border-t border-white/[0.06] space-y-2">
+              <div>
+                <div className="text-xs font-medium text-[#FAFAFA]">
+                  HDR Color Pipeline (OLED / Windows HDR)
+                </div>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Fix washed-out grey HDR capture on stream or record native 10-bit HDR10 (PQ BT.2020) directly to SSD.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'off',
+                      label: 'Standard SDR',
+                      note: 'Default BT.709 color',
+                    },
+                    {
+                      id: 'auto-sdr',
+                      label: 'Auto HDR → SDR',
+                      note: 'Fixes washed-out HDR streams',
+                    },
+                    {
+                      id: 'hdr10-passthrough',
+                      label: 'True 10-Bit HDR10',
+                      note: 'Native PQ BT.2020 recording',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.hdrToneMapping || 'off') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`simple-hdr-mode-${opt.id}`}
+                      aria-pressed={active}
+                      onClick={() => onUpdateSettings({ hdrToneMapping: opt.id })}
+                      className={`rounded-xl border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-sky-500/50 bg-sky-500/10'
+                          : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.16]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-white">{opt.label}</div>
+                      <div className="text-[11px] text-[#A1A1AA] mt-0.5">{opt.note}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </section>
         </>
       )}
@@ -420,6 +524,29 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                 onChange={(v) => onUpdateSettings({ splitAudioTracksEnabled: v })}
                 ariaLabel="Record separate game and microphone audio tracks"
                 testId="simple-multitrack-audio"
+              />
+            </div>
+
+            <div className="py-3 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-medium text-[#FAFAFA]">
+                  3-Track Per-App Audio Isolation (Game / Discord / Mic)
+                </div>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Splits Track 1 (Game Audio), Track 2 (Discord &amp; Voice Chat), and Track 3 (Microphone) while excluding browser/music (DMCA-safe).
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={Boolean(settings.threeTrackAudioEnabled)}
+                onChange={(v) =>
+                  onUpdateSettings({
+                    threeTrackAudioEnabled: v,
+                    splitAudioTracksEnabled: v ? true : settings.splitAudioTracksEnabled,
+                    perAppAudioEnabled: v ? true : settings.perAppAudioEnabled,
+                  })
+                }
+                ariaLabel="Enable 3-track per-app audio isolation for game, Discord, and microphone"
+                testId="simple-three-track-audio"
               />
             </div>
 

@@ -1,7 +1,8 @@
 import { AudioChannel, StudioSettings } from '../types/studio';
 import { StreamDestinationConfig, StreamPlatformId, getStreamPlatformPreset } from './livestreamEngine';
+import { validateAndBuildSrtUrl } from './captureStreamPro';
 
-export type HdrToneMappingMode = 'off' | 'auto-sdr' | 'filmic';
+export type HdrToneMappingMode = 'off' | 'auto-sdr' | 'filmic' | 'hdr10-passthrough';
 
 export interface AdaptiveBitrateInput {
   currentBitrateKbps: number;
@@ -105,6 +106,8 @@ export interface NativeRtmpPlanInput {
   encoderName?: 'h264_nvenc' | 'h264_amf' | 'h264_qsv' | 'h264_videotoolbox' | 'libx264';
   width: number;
   height: number;
+  /** Optional local SSD path for Simultaneous Dual-Encode CQP master recording */
+  dualEncodeOutputPath?: string;
 }
 
 export interface NativeRtmpPlanResult {
@@ -113,6 +116,8 @@ export interface NativeRtmpPlanResult {
   targets: Array<{ platformId: StreamPlatformId; label: string; sanitizedEndpoint: string }>;
   ffmpegArgs: string[];
   redactedSummary: string;
+  protocol?: 'rtmps' | 'rtmp' | 'srt';
+  dualEncodeActive?: boolean;
 }
 
 const UNSAFE_RTMP_CHARS = /[\r\n\0\s"'`|;&$<>]/;
@@ -136,7 +141,32 @@ export function buildSanitizedRtmpUrl(ingestUrl: string, streamKey: string): str
 export function buildNativeRtmpFfmpegPlan(input: NativeRtmpPlanInput): NativeRtmpPlanResult {
   const { config } = input;
   const primaryPreset = getStreamPlatformPreset(config.platformId);
-  const primaryFullUrl = buildSanitizedRtmpUrl(config.ingestUrl, config.streamKey);
+  const isSrt = primaryPreset.protocol === 'srt' || config.ingestUrl.trim().toLowerCase().startsWith('srt://');
+
+  let primaryFullUrl: string | null = null;
+  let primarySanitized = config.ingestUrl.trim();
+
+  if (isSrt) {
+    const srtRes = validateAndBuildSrtUrl({
+      rawUrl: config.ingestUrl,
+      latencyMs: config.srtLatencyMs ?? 200,
+      passphrase: config.srtPassphrase || undefined,
+      streamId: config.streamKey.trim() || undefined,
+    });
+    if (!srtRes.valid || !srtRes.fullUrl) {
+      return {
+        valid: false,
+        error: srtRes.error || 'Valid srt://host:port endpoint is required for SRT streaming.',
+        targets: [],
+        ffmpegArgs: [],
+        redactedSummary: '',
+      };
+    }
+    primaryFullUrl = srtRes.fullUrl;
+    primarySanitized = srtRes.redactedUrl || config.ingestUrl.trim();
+  } else {
+    primaryFullUrl = buildSanitizedRtmpUrl(config.ingestUrl, config.streamKey);
+  }
 
   if (!primaryFullUrl) {
     return {
@@ -153,12 +183,14 @@ export function buildNativeRtmpFfmpegPlan(input: NativeRtmpPlanInput): NativeRtm
     label: string;
     sanitizedEndpoint: string;
     fullUrl: string;
+    muxFormat: 'flv' | 'mpegts';
   }> = [
     {
       platformId: config.platformId,
       label: primaryPreset.shortName,
-      sanitizedEndpoint: config.ingestUrl.trim(),
+      sanitizedEndpoint: primarySanitized,
       fullUrl: primaryFullUrl,
+      muxFormat: isSrt ? 'mpegts' : 'flv',
     },
   ];
 
@@ -175,6 +207,7 @@ export function buildNativeRtmpFfmpegPlan(input: NativeRtmpPlanInput): NativeRtm
           label: secPreset.shortName,
           sanitizedEndpoint: secPreset.defaultIngestUrl,
           fullUrl: secUrl,
+          muxFormat: 'flv',
         });
       }
     }
@@ -294,16 +327,62 @@ export function buildNativeRtmpFfmpegPlan(input: NativeRtmpPlanInput): NativeRtm
   ];
 
   if (activeTargets.length === 1) {
-    baseArgs.push('-f', 'flv', activeTargets[0].fullUrl);
+    baseArgs.push('-f', activeTargets[0].muxFormat, activeTargets[0].fullUrl);
   } else {
     // Simultaneous multistreaming via FFmpeg tee muxer (single GPU encode, N destinations!)
     const teeSpec = activeTargets
-      .map((t) => `[f=flv:onfail=ignore]${t.fullUrl}`)
+      .map((t) => `[f=${t.muxFormat}:onfail=ignore]${t.fullUrl}`)
       .join('|');
     baseArgs.push('-flags', '+global_header', '-map', '0:v:0', '-map', '0:a:0?', '-f', 'tee', teeSpec);
   }
 
+  // Optional Simultaneous Dual-Encode: 2nd GPU CQP archive output to local SSD while streaming CBR!
+  const dualEncodePath =
+    config.dualEncodeEnabled && input.dualEncodeOutputPath && !UNSAFE_RTMP_CHARS.test(input.dualEncodeOutputPath)
+      ? input.dualEncodeOutputPath.trim()
+      : '';
+  let dualEncodeActive = false;
+  if (dualEncodePath) {
+    dualEncodeActive = true;
+    const recRes = config.dualEncodeRecordResolution || '2560x1440';
+    const [rwRaw, rhRaw] = recRes.split('x').map(Number);
+    const rw = Number.isFinite(rwRaw) && rwRaw >= 640 ? Math.round(rwRaw / 2) * 2 : width;
+    const rh = Number.isFinite(rhRaw) && rhRaw >= 360 ? Math.round(rhRaw / 2) * 2 : height;
+    const recCq = Math.max(14, Math.min(28, Math.round(config.dualEncodeRecordCq ?? 18)));
+    baseArgs.push(
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-vf',
+      `scale=${rw}:${rh}:flags=fast_bilinear`,
+      '-r',
+      String(fps),
+      '-c:v',
+      encoder,
+      ...(encoder === 'h264_nvenc'
+        ? ['-preset', 'p4', '-rc', 'vbr', '-cq', String(recCq), '-b:v', '0']
+        : encoder === 'h264_amf'
+          ? ['-rc', 'cqp', '-qp_i', String(recCq), '-qp_p', String(recCq)]
+          : encoder === 'h264_qsv'
+            ? ['-global_quality', String(recCq)]
+            : ['-crf', String(recCq)]),
+      '-c:a',
+      'aac',
+      '-b:a',
+      '256k',
+      '-movflags',
+      'frag_keyframe+empty_moov+default_base_moof',
+      '-f',
+      'mp4',
+      dualEncodePath
+    );
+  }
+
   const targetNames = activeTargets.map((t) => t.label).join(' + ');
+  const dualSuffix = dualEncodeActive
+    ? ` + Dual-Encode ${config.dualEncodeRecordResolution || '2560x1440'} CQP ${config.dualEncodeRecordCq ?? 18}`
+    : '';
   return {
     valid: true,
     targets: activeTargets.map(({ platformId, label, sanitizedEndpoint }) => ({
@@ -312,7 +391,9 @@ export function buildNativeRtmpFfmpegPlan(input: NativeRtmpPlanInput): NativeRtm
       sanitizedEndpoint,
     })),
     ffmpegArgs: baseArgs,
-    redactedSummary: `${targetNames} · ${width}x${height} @ ${fps}fps · ${bitrateK} kbps (${encoder})`,
+    redactedSummary: `${targetNames} · ${width}x${height} @ ${fps}fps · ${bitrateK} kbps (${encoder})${dualSuffix}`,
+    protocol: isSrt ? 'srt' : config.ingestUrl.toLowerCase().startsWith('rtmps://') ? 'rtmps' : 'rtmp',
+    dualEncodeActive,
   };
 }
 

@@ -216,6 +216,10 @@ import {
   UnifiedChatMessage,
 } from './utils/ultimateSuite';
 import {
+  evaluateAltTabPrivacyTransition,
+  type AltTabPrivacyMode,
+} from './utils/captureStreamPro';
+import {
   createMatchEventMarker,
   DEFAULT_DISK_QUOTA_CONFIG,
   DEFAULT_HARDWARE_TELEMETRY_CONFIG,
@@ -380,6 +384,9 @@ export default function App() {
   const [cameraLive, setCameraLive] = useState(false);
   const [micLive, setMicLive] = useState(false);
   const [privacyShieldActive, setPrivacyShieldActive] = useState(false);
+  const [altTabFrozen, setAltTabFrozen] = useState(false);
+  const [altTabBannerLabel, setAltTabBannerLabel] = useState<string | null>(null);
+  const altTabSavedSceneRef = useRef<string | null>(null);
   const [preRollRemainingSec, setPreRollRemainingSec] = useState(0);
 
   // Livestream state (streamKey held STRICTLY in memory — NEVER persisted to storage)
@@ -1059,11 +1066,17 @@ export default function App() {
               state.settings.recordSystemAudio !== false
                 ? state.settings.selectedNativeAudioDevice || undefined
                 : undefined,
+            commsAudioInputDevice:
+              state.settings.threeTrackAudioEnabled
+                ? state.settings.selectedNativeCommsAudioDevice || undefined
+                : undefined,
             micAudioInputDevice:
               state.settings.recordMicAudio
                 ? state.settings.selectedNativeMicDevice || undefined
                 : undefined,
             multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled),
+            threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
+            hdrMode: state.settings.hdrToneMapping || 'off',
           });
           const nativeRes = await desktopApi.startGpuCapture({
             filename: named.filename,
@@ -1698,6 +1711,7 @@ export default function App() {
                 state.settings.recordSystemAudio !== false
                   ? state.settings.selectedNativeAudioDevice || undefined
                   : undefined,
+              hdrMode: state.settings.hdrToneMapping || 'off',
             });
             const ringPlan = buildNativeReplayBufferArgs({
               baseCaptureArgs: basePlan.ffmpegArgs,
@@ -3425,6 +3439,69 @@ export default function App() {
     ]
   );
 
+  // Auto-Freeze on Alt+Tab (Zero Private Screen Leaks) during live stream or recording
+  useEffect(() => {
+    const mode: AltTabPrivacyMode = state.settings.altTabPrivacyMode || 'off';
+    if (mode === 'off' || (!isRecording && !isLive)) {
+      if (altTabFrozen) setAltTabFrozen(false);
+      if (altTabBannerLabel) setAltTabBannerLabel(null);
+      if (altTabSavedSceneRef.current) {
+        const restoreId = altTabSavedSceneRef.current;
+        altTabSavedSceneRef.current = null;
+        setState((prev) =>
+          prev.scenes.some((s) => s.id === restoreId) ? { ...prev, activeSceneId: restoreId } : prev
+        );
+      }
+      return;
+    }
+
+    const handleVisibilityOrBlur = (gameFocused: boolean) => {
+      const brbScene =
+        state.scenes.find((s) => /brb|right back|pause/i.test(s.name))?.id || null;
+      const decision = evaluateAltTabPrivacyTransition({
+        mode,
+        previousGameActive: !altTabFrozen,
+        currentGameActive: gameFocused,
+        isRecording,
+        isLive,
+        activeSceneId: state.activeSceneId,
+        brbSceneId: brbScene,
+        savedSceneBeforeAltTab: altTabSavedSceneRef.current,
+      });
+      setAltTabFrozen(decision.shouldFreezeCanvas);
+      setAltTabBannerLabel(decision.bannerLabel);
+      altTabSavedSceneRef.current = decision.nextSavedSceneId;
+      if (decision.targetSceneId && decision.targetSceneId !== state.activeSceneId) {
+        setState((prev) =>
+          prev.scenes.some((s) => s.id === decision.targetSceneId)
+            ? { ...prev, activeSceneId: decision.targetSceneId! }
+            : prev
+        );
+      }
+    };
+
+    const onVisibility = () => handleVisibilityOrBlur(!document.hidden);
+    const onBlur = () => handleVisibilityOrBlur(false);
+    const onFocus = () => handleVisibilityOrBlur(true);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [
+    altTabBannerLabel,
+    altTabFrozen,
+    isLive,
+    isRecording,
+    state.activeSceneId,
+    state.scenes,
+    state.settings.altTabPrivacyMode,
+  ]);
+
   const handleCompanionGameDetected = useCallback(
     (gameName: string) => {
       const resolvedProfile =
@@ -4488,6 +4565,8 @@ export default function App() {
           }}
           onUnifiedChatChange={setUnifiedChatMessages}
           privacyShieldActive={privacyShieldActive}
+          altTabFrozen={altTabFrozen}
+          altTabBannerLabel={altTabBannerLabel}
           onTogglePrivacyShield={handleTogglePrivacyShield}
           preRollRemainingSec={preRollRemainingSec}
           isLive={isLive}

@@ -473,13 +473,16 @@ export interface StudioSettings {
   recordMicAudio?: boolean;
   selectedMicDeviceId?: string;
   selectedNativeAudioDevice?: string;
+  selectedNativeCommsAudioDevice?: string;
   selectedNativeMicDevice?: string;
+  threeTrackAudioEnabled?: boolean;
+  altTabPrivacyMode?: 'off' | 'freeze-frame' | 'switch-brb';
   lowOverheadPreviewWhileRecording?: boolean;
   autoPausePreviewWhileGaming?: boolean;
   nativeGpuDirectCapture: boolean;
   nativeGpuCaptureCodec: NativeGpuCaptureCodec;
   crashSafeFragmentedMp4: boolean;
-  hdrToneMapping: 'off' | 'auto-sdr' | 'filmic';
+  hdrToneMapping: 'off' | 'auto-sdr' | 'filmic' | 'hdr10-passthrough';
   micNoiseGateEnabled: boolean;
   micNoiseGateThresholdDb: number;
   vocalChain: VocalChainConfig;

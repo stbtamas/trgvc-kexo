@@ -202,22 +202,38 @@ export class KexoWhipBroadcaster {
       };
     }
 
+    let dualEncodeOutputPath: string | undefined;
+    if (config.dualEncodeEnabled && nativeApi.getRecordingFolder) {
+      try {
+        const folderRes = await nativeApi.getRecordingFolder();
+        const dir = folderRes?.path?.trim();
+        if (dir) {
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          const sep = dir.includes('\\') ? '\\' : '/';
+          dualEncodeOutputPath = `${dir.replace(/[\\/]+$/, '')}${sep}Kexo_DualEncode_${stamp}.mp4`;
+        }
+      } catch {
+        // Proceed with stream-only if folder lookup fails
+      }
+    }
+
     const plan = buildNativeRtmpFfmpegPlan({
       config,
       secondaryKeys: config.secondaryStreamKeys,
       encoderName: probe.preferredEncoder,
       width,
       height,
+      dualEncodeOutputPath,
     });
     if (!plan.valid) {
       this.stopBroadcast();
-      return { ok: false, mode: 'idle', error: plan.error || 'Invalid RTMPS configuration.' };
+      return { ok: false, mode: 'idle', error: plan.error || 'Invalid stream configuration.' };
     }
 
     const started = await nativeApi.startRtmpStream({ ffmpegArgs: plan.ffmpegArgs });
     if (!started.ok) {
       this.stopBroadcast();
-      return { ok: false, mode: 'idle', error: started.error || 'Failed to launch native RTMPS relay.' };
+      return { ok: false, mode: 'idle', error: started.error || 'Failed to launch native stream relay.' };
     }
 
     if (!this.localStream || typeof MediaRecorder === 'undefined') {

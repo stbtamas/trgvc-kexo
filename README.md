@@ -5,7 +5,7 @@
     <strong>TRGVC Broadcast Suite · Native 8K 120 FPS GPU Gameplay Recorder, Multi-Platform Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.14.0-E11D48?style=flat-square" alt="Version v2.14.0" />
+    <img src="https://img.shields.io/badge/Version-v2.15.0-E11D48?style=flat-square" alt="Version v2.15.0" />
     <img src="https://img.shields.io/badge/Capture-8K_120_FPS_CQP_NVENC_%7C_AMF_%7C_QSV_%7C_AV1-10B981?style=flat-square" alt="8K 120 FPS CQP Hardware GPU Capture" />
     <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
     <img src="https://img.shields.io/badge/Docs-Full_User_Guide-A78BFA?style=flat-square" alt="Full User Documentation" />
@@ -27,26 +27,21 @@ For full setup instructions, GPU presets, keyboard shortcuts, and troubleshootin
 
 ---
 
-## What's Inside v2.14.0
+## What's Inside v2.15.0
 
-### 2027 Obsidian Workspace, Menus & Hardware Smart Presets
-- **Freely Resizable & Responsive Studio** — Resize the desktop window down to `420×540` with persisted window bounds, draggable & collapsible split-pane docks, compact/mobile tabbed controls, and calm 4-menu navigation.
-- **`Ctrl+K` / `⌘K` Quick Jump Command Palette** — Instantly search and trigger any action, preset, modal, or settings screen from the keyboard.
-- **4 Hardware-Specific Smart Presets + Simple / Advanced Settings** — Auto-tunes **Optimal**, **Competitive Max FPS**, **Crisp YouTube Master**, and **Compact Disk Saver** to your exact GPU & CPU, while keeping a full **Custom** encoder builder and **Advanced Mode** one click away.
+### 2K 60fps Pro Live Streaming & Capture Protection Suite
+- **Native 2K 60fps Streaming + 1-Click Upload Bandwidth Test** — Built-in pre-stream probe (`/api/stream/bandwidth-probe`) measures real upload Mbps, jitter, and headroom to verify **2560×1440 @ 60fps (14–24 Mbps)** readiness and applies optimal settings in one click.
+- **SRT Low-Latency Transport (`srt://`)** — Packet-recovery UDP streaming for 2K60 broadcasts with configurable latency (`120 / 200 / 400 ms`) and optional RAM-only AES-128/256 encryption.
+- **Simultaneous Dual-Encode (Stream CBR + Record CQP Master)** — Run two hardware GPU encode outputs in parallel: clean 2K60 CBR to viewers + crisp 2K/4K CQP MP4 archive straight to your SSD.
+- **Dynamic Adaptive Bitrate (ABR) & Auto-Reconnect** — Steps bitrate down smoothly on upload congestion and reconnects automatically with exponential backoff.
+- **Auto-Freeze on Alt+Tab (Zero Private Screen Leaks)** — Automatically freezes the last clean game frame or swaps to your *Be Right Back* scene whenever you Alt+Tab during a stream or recording.
+- **HDR-to-SDR Tone-Mapping & True 10-Bit HDR10 Recording** — Fix washed-out HDR streams with **Auto HDR → SDR** or record native 10-bit PQ BT.2020 (`smpte2084` / `bt2020nc`) HDR10 directly to SSD.
+- **3-Track Per-App Audio Isolation (Game / Discord / Mic)** — Records **Track 1: Game Audio**, **Track 2: Discord & Voice**, and **Track 3: Microphone** inside one MP4 while excluding browser/music (DMCA-safe).
 
-### Zero-Overhead Performance Suite & Direct-to-SSD GPU Capture
-- **Auto-Pause Live Preview While Gaming (0% Background GPU)** — Automatically sleeps canvas drawing and audio meters while hidden, minimized, or recording via Native GPU / Direct Game passthrough, with 1-click **Wake Live Preview**.
-- **GPU Constant Quality Mode (CQP / ICQ)** — Native hardware CQP (`NVENC`, `AMF`, `QSV`, `VideoToolbox`) saves **30–50% SSD space** on calm scenes while boosting bitrate during high-action gameplay.
-- **True Multi-Track Native Audio** — Records **Game Audio (Track 1)** and **Microphone (Track 2)** onto separate labeled streams inside a single MP4 for effortless editing in Premiere Pro and DaVinci Resolve.
-- **Instant Lossless Clip Trimming (`~1s`, No Re-Encoding)** — Native FFmpeg `-c copy` stream-copy trimming preserves 100% quality and all audio tracks with automatic re-encode fallback.
-- **Low-RAM Native Rolling Replay Buffer** — Disk-backed rotating FFmpeg segment ring (`-f segment -segment_wrap`) + lossless `-f concat -c copy` export straight to SSD.
-- **Code-Split Fast Startup** — Lazy-loaded secondary views and modals plus split vendor chunks (`vendor-react`, `vendor-firebase`, `vendor-icons`) for faster boot and lower idle RAM.
-- **1-Click Built-In FFmpeg GPU Engine & Smart SSD Quota** — Downloads and verifies static FFmpeg into `userData/bin/` over allowlisted HTTPS, streams 100 GB+ directly to NVMe/SSD, and protects starred clips while auto-cleaning old unstarred sessions.
-
-### Invisible In-Game HUD, Auto-Clipper, Live Broadcast & Post-Production
-- **Invisible Click-Through In-Game HUD & Live Telemetry** — Transparent, click-through, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) overlay visible only while in-game or recording, paired with real CPU/RAM/GPU telemetry and live KBM + Xbox/PS5 Input Overlay.
-- **Auto-Clipper & Multi-Action Macros** — Stamp `Kill`, `Clutch`, `Victory`, `Death`, or `Hype` mid-match and chain scenes, replays, alerts, and SFX on `Ctrl+Alt+1..4`.
-- **Thumbnails, Discord `<10 MB` & Multi-Stream** — 16:9 / 9:16 Thumbnail Studio, 1-click Discord `<10 MB` compressor, Multi-RTMP streaming, WebRTC Co-Stream Guest Cam, Zero-Login Phone QR Remote Deck, Cloud Sync, and OBS Studio migration.
+### 2027 Obsidian Workspace, Zero-Overhead CQP Capture & Post-Production
+- **Freely Resizable Studio, `Ctrl+K` Palette & 4 Hardware Smart Presets** — Resize down to `420×540` with split-pane docks, Simple/Advanced settings, and GPU-specific presets (+ Custom).
+- **Auto-Pause Preview (0% GPU), CQP Encoding, ~1s Lossless Cut & Low-RAM Rolling Replay** — Sleeps preview rendering while gaming, cuts SSD files 30–50% via hardware CQP, trims clips losslessly in ~1 second (`-c copy`), and records rolling replays on disk.
+- **Invisible Click-Through In-Game HUD, Auto-Clipper, Macros & Thumbnails** — Transparent `WDA_EXCLUDEFROMCAPTURE` HUD, live KBM/Gamepad Input Overlay, CPU/GPU telemetry, `Ctrl+Alt+1..4` Multi-Action Macros, 16:9/9:16 Thumbnail Studio, Discord `<10 MB` compressor, Phone QR Remote Deck, and Cloud Sync.
 
 ---
 
@@ -98,8 +93,9 @@ NODE_ENV=production npm start
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Kexo Studio v2.14.0 Promo Page |
+| `GET /` | Kexo Studio v2.15.0 Promo Page |
 | `GET /docs.html` | Interactive Kexo Studio Documentation Hub |
+| `POST /api/stream/bandwidth-probe` | Local capped upload probe for 2K60 pre-stream bandwidth testing |
 | `GET /setup.exe` | Single-file 64-bit Windows PE32+ Web Launcher + Companion |
 | `GET /api/download/setup-info` | Exact byte size, PE32+ checksum, and live SHA-256 hash |
 | `GET /api/live-viewers` | Real-time YouTube / Twitch / Kick concurrent viewer counter |
@@ -112,17 +108,17 @@ NODE_ENV=production npm start
 
 ```text
 .
-├── index.html                           # Promo landing page (SEO, OpenGraph, Schema.org v2.14.0)
+├── index.html                           # Promo landing page (SEO, OpenGraph, Schema.org v2.15.0)
 ├── DOCS.md                              # Complete user & creator documentation
 ├── README.md                            # Project overview & developer quick start
-├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.14.0)
+├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.15.0)
 ├── public/
 │   ├── docs.html                        # Standalone interactive documentation web page
 │   ├── promo-hero.jpg                   # Promo hero studio showcase photography
 │   └── promo-desk.jpg                   # Creator desktop rig photography
-├── server.ts                            # Express server (Vite dev, /setup.exe, SSE Phone Deck, telemetry)
+├── server.ts                            # Express server (Vite dev, /setup.exe, bandwidth probe, SSE Phone Deck)
 ├── desktop/                             # Standalone Electron desktop app (Windows, macOS, Linux)
-│   ├── package.json                     # v2.14.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
+│   ├── package.json                     # v2.15.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
 │   ├── electron-builder.yml             # Fast normal compression & unsigned UDZO DMG config
 │   ├── main.cjs                         # Native HUD, FFmpeg auto-installer, GPU capture, telemetry & IPC
 │   ├── preload.cjs                      # Secure contextBridge (window.kexoDesktop)
@@ -159,5 +155,5 @@ NODE_ENV=production npm start
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.14.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.15.0
 </div>

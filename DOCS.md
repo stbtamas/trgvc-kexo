@@ -1,6 +1,6 @@
-# Kexo Studio Documentation (v2.14.0)
+# Kexo Studio Documentation (v2.15.0)
 
-Complete user and creator reference for **Kexo Studio** — zero-overhead native 8K 120 FPS gameplay recorder, multi-platform live broadcast studio, and post-production toolkit for **Windows, macOS, Linux, and Web**.
+Complete user and creator reference for **Kexo Studio** — zero-overhead native 8K 120 FPS gameplay recorder, native 2K 60 FPS multi-platform live broadcast studio, and post-production toolkit for **Windows, macOS, Linux, and Web**.
 
 ---
 
@@ -31,9 +31,9 @@ Download the latest standalone offline installer from **GitHub Releases** or the
 
 | Platform | Package | Highlights |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (64-bit)** | `Kexo-Studio-Setup-2.14.0.exe` (NSIS) or `Kexo-Studio-Portable-2.14.0.exe` | Direct GPU NVENC/AMF/QSV/AV1 CQP capture, Auto-Pause Preview, Multi-Track MP4, `WDA_EXCLUDEFROMCAPTURE` click-through HUD, OS-wide hotkeys, auto-updater |
-| **macOS (Apple Silicon + Intel)** | `Kexo-Studio-2.14.0-macOS-universal.dmg` | Universal Apple Silicon (`M1–M4`) + Intel binary, VideoToolbox hardware CQP capture, ScreenCaptureKit, auto-updater |
-| **Linux (x64)** | `Kexo-Studio-2.14.0-Linux-x86_64.AppImage` or `.deb` | Ubuntu 22.04+, Fedora, Arch, and SteamOS; PipeWire / X11 capture, VA-API / NVENC encoding, 1-click static FFmpeg installer |
+| **Windows 10 / 11 (64-bit)** | `Kexo-Studio-Setup-2.15.0.exe` (NSIS) or `Kexo-Studio-Portable-2.15.0.exe` | Direct GPU NVENC/AMF/QSV/AV1 CQP + HDR10 capture, 2K60 SRT/RTMPS & Dual-Encode, 3-Track MP4, Auto-Freeze Alt+Tab, `WDA_EXCLUDEFROMCAPTURE` HUD, auto-updater |
+| **macOS (Apple Silicon + Intel)** | `Kexo-Studio-2.15.0-macOS-universal.dmg` | Universal Apple Silicon (`M1–M4`) + Intel binary, VideoToolbox hardware CQP capture, 2K60 SRT/RTMPS streaming, ScreenCaptureKit, auto-updater |
+| **Linux (x64)** | `Kexo-Studio-2.15.0-Linux-x86_64.AppImage` or `.deb` | Ubuntu 22.04+, Fedora, Arch, and SteamOS; PipeWire / X11 capture, VA-API / NVENC encoding, 2K60 SRT/RTMPS, 1-click static FFmpeg installer |
 
 ### Web Studio
 Click **Open Web Studio** (`/?studio=1`) to run Kexo Studio directly in Chromium-based browsers (Chrome, Edge, Brave) with code-split instant startup, File System Access API direct-to-SSD folder recording, OPFS crash recovery, and cloud settings sync.
@@ -42,7 +42,7 @@ Click **Open Web Studio** (`/?studio=1`) to run Kexo Studio directly in Chromium
 
 ## 2. 2027 Resizable Workspace, Menus & Quick Jump (`Ctrl+K`)
 
-Kexo Studio v2.14.0 features an uncluttered obsidian glass workspace built to adapt to any monitor setup:
+Kexo Studio v2.15.0 features an uncluttered obsidian glass workspace built to adapt to any monitor setup:
 
 - **Organized Top-Bar Menus**: Everything is grouped into 4 calm menus — **Studio**, **Record** (Smart Presets, Custom Encoder, Auto-Config Wizard, Recordings Library), **Broadcast** (Go Live, Phone QR Deck, Guest Cam, Squad, OBS Bridge), and **Settings** (Recording & Quality, Audio & Voice, Storage & SSD, HUD & Hotkeys, Account & Cloud, Desktop App) — plus a single primary **Start Recording** CTA.
 - **`Ctrl+K` / `⌘K` Quick Jump Command Palette**: Press `Ctrl+K` (or `⌘K` on macOS) from anywhere to search and trigger any action, preset, modal, or settings page without leaving the keyboard.
@@ -169,19 +169,22 @@ Available inside **FX & Alerts → Macros & HUD**:
 
 Open **Settings → Audio & Voice** or the **Mixer** tab in the Studio right dock:
 
-- **True Multi-Track Native Audio (Separate Game & Mic Streams)**: Toggle **Record Separate Game & Mic Audio Tracks** so Kexo records **Game Audio (Track 1)** and **Microphone (Track 2)** onto separate labeled audio streams inside the same MP4 (`Game Audio` + `Microphone`). Drop the file into Premiere Pro or DaVinci Resolve and adjust mic vs. game volume independently without re-recording.
+- **3-Track Per-App Audio Isolation (Game / Discord / Mic)**: Toggle **3-Track Per-App Audio Isolation** in **Settings → Audio & Voice** so Kexo records **Track 1: Game Audio**, **Track 2: Discord & Voice Chat**, and **Track 3: Microphone** inside a single MP4 while excluding browser/music alerts (DMCA-safe). Drop the MP4 straight into Premiere Pro or DaVinci Resolve to remix voice chat vs. gameplay independently.
 - **Per-Channel Studio DSP Filters**: Click the filter button on any audio channel (`Microphone / Aux`, `Desktop Audio`, `Browser & Media`) to configure **Noise Gate**, **RNNoise AI Noise Suppression**, **Voice Compressor**, and **Brickwall Limiter**.
 - **Auto Voice Ducking**: Automatically dips game/music volume whenever you speak into your microphone and smoothly releases afterward.
 - **VOD Audio Track Exclusion**: Keep background music audible to your live stream while excluding it from your saved recording / VOD track to avoid DMCA mutes.
 
 ---
 
-## 11. Live Streaming, Multi-RTMP, Guest Cam & Phone QR Deck
+## 11. Live Streaming (2K 60fps, SRT, Dual-Encode, ABR & Bandwidth Test)
 
-### Multi-Platform Streaming (`Broadcast → Go Live`)
-- Built-in safe presets for **YouTube 2K60**, **Twitch**, **Kick**, **TikTok Live**, **X**, and custom **WHIP / RTMP** endpoints.
-- Stream keys remain strictly masked in memory and are never saved in plaintext exports.
-- On the Desktop App with FFmpeg installed, broadcast simultaneously to multiple RTMP/RTMPS destinations in parallel.
+### 2K 60fps Streaming, SRT Low-Latency & Pre-Stream Bandwidth Check (`Broadcast → Go Live`)
+- **1-Click 2K 60fps Upload Bandwidth & Stability Check**: Run the built-in pre-stream probe to measure real upload Mbps, jitter, and headroom before going live. Kexo verifies whether your link supports **2K 60fps Ultra (24 Mbps)**, **2K 60fps Optimal (18 Mbps)**, **2K 60fps Balanced (14 Mbps)**, or **1080p60** and lets you apply the optimal settings in one click.
+- **Native 2K60 & SRT Low-Latency Transport**: Built-in presets for **YouTube Live (2K60 · 18 Mbps)**, **SRT Low-Latency (2K60 · `srt://`)** with configurable latency buffer (`120 / 200 / 400 ms`) and optional RAM-only AES-128/256 passphrase, plus **Twitch**, **Kick**, **TikTok Live**, **X**, and **WHIP**.
+- **Simultaneous Dual-Encode (Stream CBR + Record CQP Master)**: Enable **Simultaneous Dual-Encode** to run two hardware GPU encodes in parallel — pushing a clean 2K60 CBR stream to viewers while recording a crisp 2K QHD or 4K UHD CQP archive straight to your SSD.
+- **Dynamic Adaptive Bitrate (ABR) & Auto-Reconnect**: Automatically steps bitrate down on packet loss or RTT spikes to prevent stream disconnects, smoothly ramps back to 2K60 once stable, and reconnects with exponential backoff.
+- **Auto-Freeze on Alt+Tab & HDR10 / SDR Tone-Mapping (`Settings → Recording & Quality`)**: Freeze the last clean game frame (or auto-swap to *Be Right Back*) the instant you Alt+Tab out of a game so Discord DMs and passwords never leak, and choose between **Auto HDR → SDR** tone-mapping or **True 10-Bit HDR10 (PQ BT.2020)** recording for OLED/HDR displays.
+- Stream keys and SRT passphrases remain strictly in memory and are never persisted or written to logs.
 
 ### WebRTC Co-Stream Guest Cam
 - Open **Broadcast → Co-Stream Guest Cam** to generate an instant QR code or invite link.
@@ -243,4 +246,4 @@ Never run out of NVMe space mid-tournament:
 - Ensure your phone and PC are on the same local Wi-Fi network and allow port `4468` (Desktop) or `3000` (local dev server) through Windows Defender Firewall for private networks.
 
 **HUD stays visible or blocks mouse clicks**
-- Update to **v2.14.0**. The native HUD is transparent, click-through, excluded from capture, and automatically hides when you are neither in-game nor recording.
+- Update to **v2.15.0**. The native HUD is transparent, click-through, excluded from capture, and automatically hides when you are neither in-game nor recording.

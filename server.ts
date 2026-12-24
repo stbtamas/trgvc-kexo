@@ -743,6 +743,22 @@ async function startServer() {
     }
   });
 
+  // Pre-Stream Upload Bandwidth Probe (local-only, capped at 2 MB, zero storage / zero outbound requests)
+  app.post(
+    '/api/stream/bandwidth-probe',
+    express.raw({ type: '*/*', limit: '2mb' }),
+    (req, res) => {
+      const receivedBytes = Buffer.isBuffer(req.body) ? req.body.length : 0;
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(200).json({
+        ok: true,
+        receivedBytes,
+        serverTs: Date.now(),
+      });
+    }
+  );
+
   // Direct Windows Game Companion download for standalone refresh or in-app companion updates
   app.get('/api/download/KexoCompanion.ps1', (_req, res) => {
     const script = buildWindowsCompanionScript(KEXO_APP_VERSION);

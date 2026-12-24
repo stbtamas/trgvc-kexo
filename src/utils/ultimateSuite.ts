@@ -6,6 +6,11 @@ import type {
   VocalChainPresetId,
 } from '../types/studio';
 import type { LiveChatMessage } from './liveChat';
+import {
+  buildHdrFfmpegSpec,
+  buildThreeTrackAudioPlan,
+  type HdrPipelineMode,
+} from './captureStreamPro';
 
 /* =========================================================================
  * 1. NATIVE GPU DIRECT CAPTURE ENGINE (Windows Graphics Capture / AV1 / HEVC 10-bit)
@@ -81,8 +86,11 @@ export function buildNativeGpuCapturePlan(opts: {
   outputPath: string;
   crashSafeFragmented: boolean;
   audioInputDevice?: string;
+  commsAudioInputDevice?: string;
   micAudioInputDevice?: string;
   multiTrackAudio?: boolean;
+  threeTrackAudio?: boolean;
+  hdrMode?: HdrPipelineMode;
 }): NativeGpuCapturePlan {
   const safeFps = Math.max(30, Math.min(240, Math.round(opts.fps || 60)));
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.width || 2560) & ~1));
@@ -107,55 +115,56 @@ export function buildNativeGpuCapturePlan(opts: {
       ? 'avfoundation'
       : 'x11grab';
 
+  const hdrMode: HdrPipelineMode = opts.hdrMode || 'off';
+  const hdrSpec = buildHdrFfmpegSpec(hdrMode, encoder);
+  const effectiveBitDepth: 8 | 10 =
+    hdrMode === 'hdr10-passthrough' && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))
+      ? 10
+      : bitDepth;
+
   const pixelFormat: NativeGpuCapturePlan['pixelFormat'] =
-    bitDepth === 10
+    effectiveBitDepth === 10
       ? 'p010le'
       : encoder === 'libx264'
         ? 'yuv420p'
         : 'nv12';
 
   const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-y'];
-  const cleanGameAudio = (opts.audioInputDevice || '').trim();
-  const cleanMicAudio = (opts.micAudioInputDevice || '').trim();
-  const hasWinAudio = Boolean(cleanGameAudio && isWin);
-  const hasSeparateWinMic = Boolean(
-    opts.multiTrackAudio &&
-      cleanMicAudio &&
-      isWin &&
-      cleanMicAudio.toLowerCase() !== cleanGameAudio.toLowerCase()
-  );
+  const enableMulti = Boolean(opts.multiTrackAudio || opts.threeTrackAudio);
+  const audioPlan = buildThreeTrackAudioPlan({
+    gameDevice: isWin ? opts.audioInputDevice : undefined,
+    commsDevice: isWin && opts.threeTrackAudio ? opts.commsAudioInputDevice : undefined,
+    micDevice: isWin && enableMulti ? opts.micAudioInputDevice : undefined,
+    enabled: enableMulti,
+    excludeBrowserMusic: true,
+  });
 
   // Input streams MUST precede filter_complex and output mappings in FFmpeg
-  if (hasWinAudio) {
-    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${cleanGameAudio}`);
-  }
-  if (hasSeparateWinMic) {
-    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${cleanMicAudio}`);
+  for (const track of audioPlan.tracks) {
+    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${track.device}`);
   }
 
-  const videoInputIndex = (hasWinAudio ? 1 : 0) + (hasSeparateWinMic ? 1 : 0);
+  const videoInputIndex = audioPlan.tracks.length;
+  const hdrFilterSuffix = hdrSpec.videoFilterAppend ? `,${hdrSpec.videoFilterAppend}` : '';
 
   if (captureBackend === 'ddagrab') {
-    const ddaFmt = bitDepth === 10 ? 'x2bgr10' : 'bgra';
-    if (encoder.endsWith('_nvenc')) {
+    const ddaFmt = effectiveBitDepth === 10 ? 'x2bgr10' : 'bgra';
+    if (encoder.endsWith('_nvenc') && !hdrFilterSuffix) {
       // Zero-copy VRAM-only path: DXGI Desktop Duplication -> D3D11 surface -> NVENC (no CPU hwdownload/lanczos!)
       args.push(
         '-filter_complex',
         `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt}[vout]`
       );
     } else {
-      // Fast hardware-friendly conversion without slow CPU Lanczos downscaling
+      // Fast hardware-friendly conversion + optional HDR->SDR tone-mapping without slow CPU Lanczos
       args.push(
         '-filter_complex',
-        `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}[vout]`
+        `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}[vout]`
       );
     }
     args.push('-map', '[vout]');
-    if (hasWinAudio) {
-      args.push('-map', '0:a:0');
-    }
-    if (hasSeparateWinMic) {
-      args.push('-map', `${hasWinAudio ? 1 : 0}:a:0`);
+    for (const track of audioPlan.tracks) {
+      args.push('-map', `${track.index}:a:0`);
     }
   } else if (captureBackend === 'gdigrab') {
     args.push(
@@ -168,12 +177,13 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       'desktop',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}`
     );
-    if (hasWinAudio || hasSeparateWinMic) {
+    if (audioPlan.tracks.length > 0) {
       args.push('-map', `${videoInputIndex}:v:0`);
-      if (hasWinAudio) args.push('-map', '0:a:0');
-      if (hasSeparateWinMic) args.push('-map', `${hasWinAudio ? 1 : 0}:a:0`);
+      for (const track of audioPlan.tracks) {
+        args.push('-map', `${track.index}:a:0`);
+      }
     }
   } else if (captureBackend === 'avfoundation') {
     args.push(
@@ -186,7 +196,7 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       '1:0',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}`
     );
   } else {
     args.push(
@@ -197,23 +207,14 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       ':0.0',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}`
+      `scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}`
     );
   }
 
-  if (hasWinAudio || hasSeparateWinMic || captureBackend === 'avfoundation') {
+  if (audioPlan.tracks.length > 0 || captureBackend === 'avfoundation') {
     args.push('-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2');
-    if (hasWinAudio && hasSeparateWinMic) {
-      args.push(
-        '-metadata:s:a:0',
-        'title=Game Audio',
-        '-metadata:s:a:1',
-        'title=Microphone'
-      );
-    } else if (hasWinAudio) {
-      args.push('-metadata:s:a:0', 'title=Game Audio');
-    } else if (hasSeparateWinMic) {
-      args.push('-metadata:s:a:0', 'title=Microphone');
+    if (audioPlan.metadataArgs.length > 0) {
+      args.push(...audioPlan.metadataArgs);
     }
   }
 
@@ -342,7 +343,14 @@ export function buildNativeGpuCapturePlan(opts: {
 
   args.push('-g', String(gop), '-keyint_min', String(gop), '-vsync', 'cfr', '-r', String(safeFps));
 
-  if (bitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
+  if (hdrSpec.colorArgs.length > 0) {
+    if (effectiveBitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
+      if (!encoder.endsWith('_nvenc') || captureBackend !== 'ddagrab') {
+        args.push('-pix_fmt', 'p010le');
+      }
+    }
+    args.push(...hdrSpec.colorArgs);
+  } else if (effectiveBitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
     if (!encoder.endsWith('_nvenc') || captureBackend !== 'ddagrab') {
       args.push('-pix_fmt', 'p010le');
     }
@@ -358,9 +366,9 @@ export function buildNativeGpuCapturePlan(opts: {
   args.push('-f', 'mp4', opts.outputPath);
 
   const codecTag = encoder.startsWith('av1_')
-    ? `AV1 ${bitDepth}-bit GPU`
+    ? `AV1 ${effectiveBitDepth}-bit GPU`
     : encoder.startsWith('hevc_')
-      ? `HEVC ${bitDepth}-bit GPU`
+      ? `HEVC ${effectiveBitDepth}-bit GPU`
       : encoder === 'libx264'
         ? 'H.264 CPU'
         : 'H.264 GPU';
@@ -368,7 +376,7 @@ export function buildNativeGpuCapturePlan(opts: {
   return {
     codec: opts.preferredCodec,
     encoder,
-    bitDepth,
+    bitDepth: effectiveBitDepth,
     pixelFormat,
     captureBackend,
     ffmpegArgs: args,

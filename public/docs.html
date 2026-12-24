@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>Documentation — Kexo Studio v2.14.0</title>
+    <title>Documentation — Kexo Studio v2.15.0</title>
     <meta
       name="description"
-      content="Complete documentation for Kexo Studio v2.14.0: 2027 Resizable Studio, 4 Smart Hardware Presets, Auto-Pause Preview (0% GPU), CQP Constant Quality, Multi-Track Game + Mic Audio, ~1s Lossless Clip Trimming, and Low-RAM Rolling Replay Buffer."
+      content="Complete documentation for Kexo Studio v2.15.0: Native 2K 60fps Live Streaming, SRT Low-Latency, Pre-Stream Bandwidth Test, Simultaneous Dual-Encode (CBR + CQP), Auto-Freeze on Alt+Tab, HDR10 / SDR Tone-Mapping, and 3-Track Audio Isolation."
     />
     <meta name="theme-color" content="#09090B" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -563,12 +563,12 @@
 
       <main class="docs-main">
         <div class="docs-hero">
-          <p class="kicker">Kexo Studio 2.14.0 · Official Documentation</p>
-          <h1>Zero-overhead recording, resizable 2027 studio, instant lossless clips.</h1>
+          <p class="kicker">Kexo Studio 2.15.0 · Official Documentation</p>
+          <h1>Zero-overhead recording, native 2K 60fps streaming, instant lossless clips.</h1>
           <p class="lead">
-            Setup guides for the 4 hardware-tuned Smart Presets, Auto-Pause Preview (0% GPU),
-            Constant Quality (CQP), Multi-Track Game + Mic MP4s, ~1s lossless clip trimming,
-            and Low-RAM Disk Rolling Replay across Windows, macOS, Linux, and Web Studio.
+            Setup guides for 2K 60fps YouTube &amp; SRT streaming, Pre-Stream Upload Bandwidth Check,
+            Simultaneous Dual-Encode (CBR + CQP), Auto-Freeze on Alt+Tab, HDR10 / SDR tone-mapping,
+            3-track Game/Discord/Mic audio, and 4 hardware Smart Presets across Windows, macOS, Linux, and Web Studio.
           </p>
           <div class="quick-actions">
             <a href="/?studio=1" class="btn-primary">Open Web Studio</a>
@@ -595,18 +595,18 @@
               <tbody>
                 <tr>
                   <td><strong>Windows 10 / 11</strong></td>
-                  <td><code>Kexo-Studio-Setup-2.14.0.exe</code> or <code>Portable</code></td>
-                  <td>Direct GPU NVENC/AMF/QSV/AV1 CQP capture, Auto-Pause Preview, Multi-Track MP4, transparent capture-excluded HUD, auto-updates</td>
+                  <td><code>Kexo-Studio-Setup-2.15.0.exe</code> or <code>Portable</code></td>
+                  <td>Direct GPU NVENC/AMF/QSV/AV1 CQP + HDR10 capture, 2K60 SRT/RTMPS &amp; Dual-Encode, 3-Track MP4, Auto-Freeze Alt+Tab, transparent capture-excluded HUD, auto-updates</td>
                 </tr>
                 <tr>
                   <td><strong>macOS</strong></td>
-                  <td><code>Kexo-Studio-2.14.0-macOS-universal.dmg</code></td>
-                  <td>Apple Silicon (M1–M4) &amp; Intel Universal, VideoToolbox hardware CQP capture, ScreenCaptureKit</td>
+                  <td><code>Kexo-Studio-2.15.0-macOS-universal.dmg</code></td>
+                  <td>Apple Silicon (M1–M4) &amp; Intel Universal, VideoToolbox hardware CQP capture, 2K60 SRT/RTMPS streaming, ScreenCaptureKit</td>
                 </tr>
                 <tr>
                   <td><strong>Linux x64</strong></td>
                   <td><code>.AppImage</code> or <code>.deb</code></td>
-                  <td>Ubuntu, Fedora, Arch, SteamOS; PipeWire / X11 capture, VA-API &amp; NVENC, static FFmpeg setup</td>
+                  <td>Ubuntu, Fedora, Arch, SteamOS; PipeWire / X11 capture, VA-API &amp; NVENC, 2K60 SRT/RTMPS, static FFmpeg setup</td>
                 </tr>
               </tbody>
             </table>
@@ -801,9 +801,9 @@
 
         <section id="audio" class="doc-section" data-doc-section>
           <p class="section-num">10</p>
-          <h2>Multi-Track Native Audio, DSP Chain &amp; VOD Track</h2>
+          <h2>3-Track Per-App Audio Isolation, DSP Chain &amp; VOD Track</h2>
           <ul>
-            <li><strong>True Multi-Track Native MP4 Audio:</strong> Enable <strong>Record Separate Game &amp; Mic Audio Tracks</strong> in <strong>Settings → Audio &amp; Voice</strong> to save <code>Game Audio (Track 1)</code> and <code>Microphone (Track 2)</code> as separate editable tracks inside one MP4 for Premiere Pro and DaVinci Resolve.</li>
+            <li><strong>3-Track Native MP4 Audio (Game / Discord / Mic):</strong> Enable <strong>3-Track Per-App Audio Isolation</strong> in <strong>Settings → Audio &amp; Voice</strong> to save <code>Track 1: Game Audio</code>, <code>Track 2: Discord &amp; Voice</code>, and <code>Track 3: Microphone</code> inside one MP4 while keeping browser/music excluded (DMCA-safe).</li>
             <li><strong>Studio DSP Filters:</strong> Per-channel Noise Gate, RNNoise Suppression, Voice Compressor, and Brickwall Limiter in the <strong>Mixer</strong> tab.</li>
             <li><strong>Voice Ducking &amp; VOD Exclusion:</strong> Automatically dips game audio while you speak, and keeps live music off saved VODs.</li>
           </ul>
@@ -811,11 +811,12 @@
 
         <section id="broadcast" class="doc-section" data-doc-section>
           <p class="section-num">11</p>
-          <h2>Multi-RTMP Streaming, Guest Cam &amp; Phone QR Deck</h2>
+          <h2>2K 60fps Streaming, SRT Low-Latency, Dual-Encode &amp; Bandwidth Test</h2>
           <ul>
-            <li><strong>Multi-Stream RTMP:</strong> Configure YouTube, Twitch, Kick, TikTok Live, X, or custom WHIP endpoints in <strong>Broadcast → Go Live</strong> with masked stream keys.</li>
-            <li><strong>WebRTC Co-Stream Guest Cam:</strong> Share an invite link or QR code from <strong>Broadcast</strong> so teammates drop directly onto your scene with zero signup.</li>
-            <li><strong>Zero-Login Phone QR Remote Deck:</strong> Scan the QR code from any phone on the same Wi-Fi to switch scenes, trigger soundboard pads, and control recording over the local LAN relay.</li>
+            <li><strong>1-Click 2K 60fps Upload Bandwidth Check:</strong> Measure real upload Mbps, latency jitter, and headroom in <strong>Broadcast → Go Live</strong> before streaming to verify <code>2560×1440 @ 60fps</code> readiness and apply optimal settings in one click.</li>
+            <li><strong>SRT Low-Latency &amp; Simultaneous Dual-Encode:</strong> Stream 2K60 over encrypted <code>srt://</code> (with 120–400 ms latency and RAM-only AES passphrase) or YouTube/Twitch/Kick RTMPS while simultaneously recording a 2K/4K CQP master straight to SSD.</li>
+            <li><strong>ABR, Auto-Reconnect, Alt+Tab Freeze &amp; HDR10:</strong> Dynamic Adaptive Bitrate + exponential auto-reconnect protect live uptime, while <strong>Auto-Freeze on Alt+Tab</strong> and <strong>Auto HDR → SDR / True 10-Bit HDR10</strong> keep streams private and vivid.</li>
+            <li><strong>Guest Cam &amp; Zero-Login Phone QR Remote Deck:</strong> Invite squad mates via WebRTC or scan the local Wi-Fi QR code from any phone to switch scenes, fire macros, and control recording.</li>
           </ul>
         </section>
 
@@ -872,7 +873,7 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span>Kexo Studio v2.14.0 · TRGVC</span>
+        <span>Kexo Studio v2.15.0 · TRGVC</span>
         <div class="footer-links">
           <a href="/">Overview</a>
           <a href="/#features">Capabilities</a>

@@ -146,13 +146,13 @@ export function PromoLandingPage({
               className="mt-4 font-display font-bold tracking-tight text-[#FAFAFA] leading-[1.05] text-balance"
               style={{ fontSize: 'clamp(2.25rem, 5vw, 4.25rem)' }}
             >
-              Record at 120 FPS. Stream like a studio.
+              Record at 120 FPS. Stream in native 2K 60 FPS.
             </h1>
 
             <p className="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-              Zero-overhead CQP GPU recording, 0% GPU Auto-Pause Preview, Multi-Track Game &amp; Mic
-              audio, instant lossless clip trimming, and a freely resizable 2027 Studio workspace in
-              one native desktop app.
+              Zero-overhead CQP GPU recording, 2K 60fps YouTube &amp; SRT streaming with Simultaneous
+              Dual-Encode, Auto-Freeze on Alt+Tab, HDR10 tone-mapping, and 3-track Game/Discord/Mic
+              audio in one native desktop app.
             </p>
 
             <div className="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -211,27 +211,27 @@ export function PromoLandingPage({
           <div className="mt-10 sm:mt-12 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/[0.08] py-8 text-center">
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
-                8K · 120 FPS
+                2K · 60 FPS Live
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">NVENC, AMF, QSV &amp; AV1 CQP</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">YouTube, SRT &amp; Dual-Encode CQP</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
+                Alt+Tab Guard
+              </p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Auto-freeze &amp; HDR10 tone-mapping</p>
+            </div>
+            <div>
+              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
+                3-Track Audio
+              </p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Game, Discord &amp; Mic · ~1s lossless cut</p>
+            </div>
+            <div>
+              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
                 0% Preview GPU
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Auto-pause preview while gaming</p>
-            </div>
-            <div>
-              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
-                ~1s Lossless Cut
-              </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Stream-copy trim &amp; multi-track MP4</p>
-            </div>
-            <div>
-              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] whitespace-nowrap">
-                Resizable Studio
-              </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">4 Smart Presets, Ctrl+K &amp; split docks</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Auto-pause preview &amp; 4 Smart Presets</p>
             </div>
           </div>
         </section>

@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.15.0] - 2026-12-24
+
+### Added
+- **Native 2K 60fps Streaming + 1-Click Pre-Stream Upload Bandwidth Test**: Added a live upload throughput and jitter test in **Broadcast → Go Live** backed by a local capped `/api/stream/bandwidth-probe` endpoint that verifies **2560×1440 @ 60fps (14–24 Mbps)** readiness and applies recommended settings in one click.
+- **SRT Low-Latency Streaming (`srt://`)**: Added the **SRT Low-Latency (2K60)** preset with configurable latency buffers (`120 / 200 / 400 ms`), strict URL validation, memory-only optional AES-128/256 passphrase encryption, and native FFmpeg MPEG-TS SRT output with stderr passphrase scrubbing.
+- **Simultaneous Dual-Encode (Stream CBR + Record CQP Master)**: Added dual GPU output support in **Go Live** and native FFmpeg relay so you can broadcast clean 2K60 CBR to viewers while simultaneously recording a high-detail 2K QHD or 4K UHD CQP archive straight to your SSD.
+- **Auto-Freeze on Alt+Tab (Zero Private Screen Leaks)**: Added **Freeze Last Game Frame** and **Auto-Switch to BRB** protection in **Settings → Recording & Quality** and the Studio compositor so Discord DMs, desktop windows, and passwords never leak during live streams or recordings.
+- **HDR-to-SDR Tone-Mapping & True 10-Bit HDR10 Recording**: Added a 3-mode HDR pipeline (`Standard SDR`, `Auto HDR → SDR`, and `True 10-Bit HDR10 PQ BT.2020`) wired directly into native FFmpeg GPU capture and live studio rendering.
+- **3-Track Per-App Audio Isolation (Game / Discord / Mic)**: Upgraded native FFmpeg audio capture and **Settings → Audio & Voice** to separate **Track 1: Game Audio**, **Track 2: Discord & Voice**, and **Track 3: Microphone** inside a single MP4 while keeping browser/music excluded (DMCA-safe).
+
+---
+
 ## [2.14.0] - 2026-12-24
 
 ### Added

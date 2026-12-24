@@ -206,6 +206,8 @@ interface StudioViewProps {
   onChangeGameName: (name: string) => void;
   onTogglePrivateHud: () => void;
   privacyShieldActive: boolean;
+  altTabFrozen?: boolean;
+  altTabBannerLabel?: string | null;
   onTogglePrivacyShield: () => void;
   preRollRemainingSec: number;
   isLive: boolean;
@@ -371,6 +373,8 @@ export function StudioView({
   onChangeGameName,
   onTogglePrivateHud,
   privacyShieldActive,
+  altTabFrozen = false,
+  altTabBannerLabel = null,
   onTogglePrivacyShield,
   preRollRemainingSec,
   isLive,
@@ -654,6 +658,8 @@ export function StudioView({
   onLiveFpsChangeRef.current = onLiveFpsChange;
   const privacyShieldRef = useRef(privacyShieldActive);
   privacyShieldRef.current = privacyShieldActive;
+  const altTabFrozenRef = useRef(altTabFrozen);
+  altTabFrozenRef.current = altTabFrozen;
   const pinnedChatRef = useRef(pinnedChat);
   pinnedChatRef.current = pinnedChat;
   const activeAlertRef = useRef(activeAlert);
@@ -844,7 +850,7 @@ export function StudioView({
             if (progress >= 1) {
               activeTransitionRef.current = null;
             }
-          } else {
+          } else if (!altTabFrozenRef.current) {
             renderSceneToCanvas({
               ctx,
               scene: programScene,
@@ -1424,7 +1430,7 @@ export function StudioView({
                   : 'bg-[#111116] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#191920]'
             }`}
           >
-            <span>Capture</span>
+            <span>{altTabBannerLabel ? 'Alt+Tab Guard' : 'Capture'}</span>
             <ChevronDown
               className={`w-3 h-3 transition-transform duration-150 ${
                 openStageMenu === 'capture' ? 'rotate-180' : ''

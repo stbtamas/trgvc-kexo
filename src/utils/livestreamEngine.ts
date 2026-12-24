@@ -9,9 +9,10 @@ export type StreamPlatformId =
   | 'x-live'
   | 'trovo'
   | 'whip-direct'
-  | 'custom-rtmps';
+  | 'custom-rtmps'
+  | 'srt-2k60';
 
-export type StreamProtocol = 'rtmps' | 'whip' | 'rtmp';
+export type StreamProtocol = 'rtmps' | 'whip' | 'rtmp' | 'srt';
 
 export interface StreamPlatformPreset {
   id: StreamPlatformId;
@@ -53,6 +54,14 @@ export interface StreamDestinationConfig {
   secondaryPlatformIds: StreamPlatformId[];
   /** Held strictly in React memory — NEVER persisted to localStorage or Firestore */
   secondaryStreamKeys?: Partial<Record<StreamPlatformId, string>>;
+  /** SRT low-latency buffer in ms (20..2000, default 200) */
+  srtLatencyMs?: number;
+  /** Held strictly in React memory — NEVER persisted to localStorage or Firestore */
+  srtPassphrase?: string;
+  /** Simultaneous Dual-Encode: stream CBR live while recording a higher-detail local SSD CQP master */
+  dualEncodeEnabled?: boolean;
+  dualEncodeRecordResolution?: ResolutionId;
+  dualEncodeRecordCq?: number;
 }
 
 export interface StreamSafetyCheck {
@@ -218,6 +227,23 @@ export const STREAM_PLATFORM_PRESETS: StreamPlatformPreset[] = [
     setupDocsHint: 'Supports Restream, Castr, OwnCast, or any TLS-encrypted RTMPS server',
     tagline: 'Connect any custom 2K60 RTMPS relay or multistream hub with TLS encryption enforced.',
   },
+  {
+    id: 'srt-2k60',
+    name: 'SRT Low-Latency (2K60)',
+    shortName: 'SRT 2K60',
+    protocol: 'srt',
+    defaultIngestUrl: 'srt://ingest.example.com:9000',
+    recommendedResolution: '2560x1440',
+    recommendedFps: 60,
+    recommendedBitrateKbps: 18000,
+    maxBitrateKbps: 35000,
+    keyframeIntervalSec: 2,
+    audioBitrateKbps: 192,
+    supportsWhipDirectly: false,
+    requiresVodExclusion: false,
+    setupDocsHint: 'Paste any SRT caller ingest (YouTube SRT, Restream SRT, MediaMTX, LiveU) + optional AES passphrase',
+    tagline: 'Next-gen UDP packet-recovery transport for rock-solid 2K 60fps streams even on jittery links.',
+  },
 ];
 
 export type StreamQualityProfileId =
@@ -324,6 +350,11 @@ export function createDefaultStreamConfig(platformId: StreamPlatformId = 'youtub
     multistreamEnabled: false,
     secondaryPlatformIds: [],
     secondaryStreamKeys: {},
+    srtLatencyMs: 200,
+    srtPassphrase: '',
+    dualEncodeEnabled: false,
+    dualEncodeRecordResolution: '2560x1440',
+    dualEncodeRecordCq: 18,
   };
 }
 
@@ -391,6 +422,24 @@ export function validateStreamEndpointUrl(
     return { valid: true, encrypted: true };
   }
 
+  if (protocol === 'srt' || scheme === 'srt:') {
+    if (scheme !== 'srt:') {
+      return {
+        valid: false,
+        encrypted: false,
+        error: 'SRT Low-Latency transport requires an srt://host:port ingest URL.',
+      };
+    }
+    if (!parsed.hostname) {
+      return { valid: false, encrypted: false, error: 'SRT ingest hostname is required.' };
+    }
+    return {
+      valid: true,
+      encrypted: true,
+      warning: undefined,
+    };
+  }
+
   if (scheme === 'rtmps:') {
     return { valid: true, encrypted: true };
   }
@@ -406,7 +455,7 @@ export function validateStreamEndpointUrl(
   return {
     valid: false,
     encrypted: false,
-    error: 'Expected an rtmps:// (or https:// for WHIP) ingest server URL.',
+    error: 'Expected an rtmps://, srt://, or https:// (WHIP) ingest server URL.',
   };
 }
 
@@ -480,6 +529,20 @@ export function buildSafeDesktopRtmpsCommand(config: StreamDestinationConfig): s
   const [w, h] = config.resolution.split('x');
   const gop = config.fps * preset.keyframeIntervalSec;
   const cleanBase = config.ingestUrl.replace(/\/+$/, '');
+
+  if (preset.protocol === 'srt') {
+    const latencyUs = Math.max(20, Math.min(2000, Math.round(config.srtLatencyMs ?? 200))) * 1000;
+    return [
+      `# Kexo Safe SRT 2K60 Relay for ${preset.name} (passphrase read from env var, never logged)`,
+      `export KEXO_SRT_PASSPHRASE="<paste-optional-10-to-79-char-passphrase>"`,
+      `ffmpeg -re -i kexo_capture_pipe.mkv \\`,
+      `  -vf scale=${w}:${h} -r ${config.fps} -g ${gop} \\`,
+      `  -c:v h264_nvenc -preset p4 -tune ll -rc cbr -b:v ${config.bitrateKbps}k -maxrate ${config.bitrateKbps}k -bufsize ${config.bitrateKbps * 2}k \\`,
+      `  -c:a aac -b:a ${preset.audioBitrateKbps}k -ar 48000 \\`,
+      `  -f mpegts "${cleanBase}?mode=caller&transtype=live&latency=${latencyUs}&pbkeylen=16&passphrase=$KEXO_SRT_PASSPHRASE"`,
+    ].join('\n');
+  }
+
   return [
     `# Kexo Safe RTMPS Relay for ${preset.name} (key read from env var, never logged)`,
     `export KEXO_STREAM_KEY="<paste-your-secret-stream-key>"`,

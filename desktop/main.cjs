@@ -22,7 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.15.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -671,18 +671,24 @@ function stopActiveRtmpProcess() {
 }
 
 function validateSafeRtmpFfmpegArgs(args) {
-  if (!Array.isArray(args) || args.length < 8 || args.length > 64) return false;
+  if (!Array.isArray(args) || args.length < 8 || args.length > 96) return false;
   if (args[0] !== '-hide_banner') return false;
   const pipeIdx = args.indexOf('pipe:0');
   if (pipeIdx === -1) return false;
+  const isSafeIngest = (val) =>
+    typeof val === 'string' &&
+    (/^(rtmps?|srt):\/\/[^\s"'`;$&<>]+$/i.test(val) ||
+      /^(\[f=(flv|mpegts):onfail=ignore\](rtmps?|srt):\/\/[^\s"'`;$&<>]+\|?)+$/i.test(val));
   const outArg = args[args.length - 1];
   if (typeof outArg !== 'string') return false;
-  // Output destination must be either a single rtmp(s):// URL or a tee muxer of rtmp(s):// URLs
-  const isSingleRtmp = /^rtmps?:\/\/[^\s"'`;$&<>]+$/i.test(outArg);
-  const isTeeRtmp =
-    args[args.length - 2] === 'tee' &&
-    outArg.split('|').every((part) => /^\[f=flv:onfail=ignore\]rtmps?:\/\/[^\s"'`;$&<>]+$/i.test(part));
-  if (!isSingleRtmp && !isTeeRtmp) return false;
+  const isSingleIngest = isSafeIngest(outArg);
+  const isTeeIngest = args[args.length - 2] === 'tee' && isSafeIngest(outArg);
+  // Dual-Encode mode: ends with an allowed local .mp4 recording path and also contains a valid rtmps/srt target
+  const isDualEncode =
+    outArg.toLowerCase().endsWith('.mp4') &&
+    isAllowedRecordingFile(outArg) &&
+    args.some((a) => isSafeIngest(a));
+  if (!isSingleIngest && !isTeeIngest && !isDualEncode) return false;
   return args.every((a) => typeof a === 'string' && a.length < 2048 && !/[\r\n\0]/.test(a));
 }
 
@@ -2737,8 +2743,10 @@ function setupIpcHandlers() {
       if (proc.stderr) {
         proc.stderr.on('data', (chunk) => {
           const text = String(chunk || '').trim();
-          // Scrub anything that could resemble a stream key path before forwarding diagnostics
-          const scrubbed = text.replace(/(rtmps?:\/\/[^/\s]+\/[^/\s]+\/)[^\s"'|]+/gi, '$1***');
+          // Scrub stream keys and SRT passphrases before forwarding diagnostics
+          const scrubbed = text
+            .replace(/(rtmps?:\/\/[^/\s]+\/[^/\s]+\/)[^\s"'|]+/gi, '$1***')
+            .replace(/(passphrase=)[^&\s"'|]+/gi, '$1***');
           if (scrubbed) {
             lastErrLine = scrubbed.slice(-220);
           }
