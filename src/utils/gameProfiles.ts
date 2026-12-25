@@ -40,9 +40,9 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     resolution: '2560x1440',
     fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
-    videoBitrateKbps: 36000,
+    videoBitrateKbps: 30000,
     replayBufferSeconds: 60,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -51,12 +51,12 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     id: 'gp-valorant',
     gameName: 'Valorant',
     category: 'competitive-fps',
-    resolution: '1920x1080',
-    fps: 120,
+    resolution: '2560x1440',
+    fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
-    videoBitrateKbps: 30000,
+    videoBitrateKbps: 28000,
     replayBufferSeconds: 45,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -65,12 +65,12 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     id: 'gp-cs2',
     gameName: 'Counter-Strike 2',
     category: 'competitive-fps',
-    resolution: '1920x1080',
-    fps: 120,
+    resolution: '2560x1440',
+    fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
-    videoBitrateKbps: 30000,
+    videoBitrateKbps: 28000,
     replayBufferSeconds: 45,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -82,9 +82,9 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     resolution: '2560x1440',
     fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
-    videoBitrateKbps: 34000,
+    videoBitrateKbps: 30000,
     replayBufferSeconds: 60,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -93,12 +93,12 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     id: 'gp-fortnite',
     gameName: 'Fortnite',
     category: 'competitive-fps',
-    resolution: '1920x1080',
-    fps: 120,
+    resolution: '2560x1440',
+    fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
     videoBitrateKbps: 28000,
     replayBufferSeconds: 45,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -110,9 +110,9 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     resolution: '2560x1440',
     fps: 60,
     recordingCaptureMode: 'native-gpu-ffmpeg',
-    videoBitrateKbps: 34000,
+    videoBitrateKbps: 30000,
     replayBufferSeconds: 45,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: true,
     lowOverheadPreview: true,
@@ -168,7 +168,7 @@ export const DEFAULT_GAME_PROFILES: GameRecordingProfile[] = [
     recordingCaptureMode: 'native-gpu-ffmpeg',
     videoBitrateKbps: 38000,
     replayBufferSeconds: 90,
-    autoRecord: true,
+    autoRecord: false,
     recordSystemAudio: true,
     recordMicAudio: false,
     lowOverheadPreview: true,
@@ -240,9 +240,9 @@ export function buildCategoryTemplateProfile(gameName: string): GameRecordingPro
         resolution: '2560x1440',
         fps: 60,
         recordingCaptureMode: 'native-gpu-ffmpeg',
-        videoBitrateKbps: 34000,
+        videoBitrateKbps: 30000,
         replayBufferSeconds: 60,
-        autoRecord: true,
+        autoRecord: false,
         recordSystemAudio: true,
         recordMicAudio: true,
         lowOverheadPreview: true,
@@ -255,9 +255,9 @@ export function buildCategoryTemplateProfile(gameName: string): GameRecordingPro
         resolution: '2560x1440',
         fps: 60,
         recordingCaptureMode: 'native-gpu-ffmpeg',
-        videoBitrateKbps: 38000,
+        videoBitrateKbps: 34000,
         replayBufferSeconds: 90,
-        autoRecord: true,
+        autoRecord: false,
         recordSystemAudio: true,
         recordMicAudio: false,
         lowOverheadPreview: true,
@@ -412,12 +412,19 @@ export function loadSavedGameProfiles(): GameRecordingProfile[] {
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
           const loaded = item as GameRecordingProfile;
-          merged.push({
-            ...loaded,
-            recordingCaptureMode: loaded.isCustom
-              ? loaded.recordingCaptureMode
-              : 'native-gpu-ffmpeg',
-          });
+          const matchingDefault = !loaded.isCustom
+            ? DEFAULT_GAME_PROFILES.find((d) => normalizeGameKey(d.gameName) === key)
+            : null;
+          merged.push(
+            matchingDefault
+              ? { ...matchingDefault }
+              : {
+                  ...loaded,
+                  recordingCaptureMode: loaded.isCustom
+                    ? loaded.recordingCaptureMode
+                    : 'native-gpu-ffmpeg',
+                }
+          );
         }
       }
     }

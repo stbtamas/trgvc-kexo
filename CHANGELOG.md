@@ -6,6 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.17.2] - 2026-12-25
+
+### Added
+- **First-Class 2K 60 FPS (`2560×1440` @ `60 FPS`) H.265 / HEVC (`.mp4`) Recording & Live Streaming (`SettingsSimplePanel.tsx`, `AutoConfigWizardModal.tsx`, `autoConfigWizard.ts`, `livestreamEngine.ts`)**:
+  - Added a 1-click **`Lock 2K 60 FPS · H.265 (.mp4)`** button and direct **Video Format & Hardware Codec (`H.265 / HEVC (.mp4)` · `H.264 (.mp4)` · `AV1`)** selector in Simple Settings alongside explicit **`60 FPS (Recommended)` / `120 FPS (Opt-In)`** and **`H.265 / HEVC (.mp4)` / `H.264 (.mp4)`** controls in the Hardware Auto-Config Wizard.
+  - Enabled native **2K 60 FPS (`2560×1440` @ `60 FPS`) Direct Native GPU Live Streaming** with **HEVC (`H.265`) Enhanced RTMP (`14–18 Mbps`)** out of the box on YouTube Live (2K60), SRT 2K60, and Auto-Config **`2K 60 FPS Record + Stream`**.
+  - Added official Apple/ISO `-tag:v hvc1` FourCC tagging across direct crash-safe Hybrid MP4 (`hybrid-mp4`), fMP4, `+faststart` finalization, and lossless MKV→MP4 remuxing (`ultimateSuite.ts`, `desktop/main.cjs`) for universal hardware playback in Windows Media Player, Premiere Pro, DaVinci Resolve, QuickTime, and browsers.
+
+### Fixed
+- **Eliminated Forced 120 FPS Overrides & Synchronized Video Format <-> Native GPU Codec (`gameProfiles.ts`, `coreStability.ts`, `smartPresets.ts`, `App.tsx`)**:
+  - Changed all built-in Per-Game Profiles (including Valorant, CS2, and Fortnite) to `60 FPS`, disabled background `autoApplyGameProfiles` by default so game detection never silently overwrites user frame-rate settings to `120 FPS`, and defaulted Studio, Smart Presets (`Optimal for Your PC (2K 60 FPS)`), and Auto-Config Wizard to `2560×1440` @ `60 FPS` (`120 FPS` is now strictly opt-in).
+  - Added bidirectional `syncCodecSettingsPatch` and `resolveEffectiveNativeCaptureCodec` (`hevc-mp4` ↔ `hevc-8bit`) so selecting H.265 `.mp4` in Simple Settings, Presets, or Custom Builder always drives true hardware `hevc_nvenc` / `hevc_amf` / `hevc_qsv` / `hevc_videotoolbox` `.mp4` output.
+
+---
+
+## [2.17.1] - 2026-12-25
+
+### Fixed
+- **5 FPS Recorded Video Regression & False AV1 Hardware Encoder Detection (`desktop/main.cjs`, `nativeGpuPipeline.ts`, `ultimateSuite.ts`, `App.tsx`)**:
+  - Added a real 1-frame physical GPU silicon smoke test (`verifyHardwareEncoderWorks`) inside `probeFfmpegCapabilities()` so compiled-in FFmpeg wrappers (e.g., `av1_nvenc` on RTX 20/30-series or AMD/Intel GPUs) are never falsely reported as supported hardware encoders.
+  - Defaulted **Optimal for Your PC (Recommended)**, **Max FPS Competitive**, and **Auto-Config Wizard** gameplay profiles to universal Hardware `H.264` (`h264-8bit` / `h264-mp4` with crash-safe MKV → lossless MP4 auto-remux) for minimum GPU latency and 100% smooth hardware playback in Windows Media Player, Discord, Premiere, and DaVinci.
+  - Upgraded Native GPU Capture fallback to a **3-tier DXGI-first ladder**: Tier 2 Safe Mode stays on 60–120 FPS DXGI `ddagrab` (`h264-8bit` + SDR) instead of dropping straight into 5 FPS CPU `gdigrab` (`gdigrab` is now Tier 3 last-resort only, capped to 1080p).
+  - Rebased `ddagrab` Windows QPC boot-uptime timestamps to `0.000s` via metadata-only `setpts=PTS-STARTPTS` (zero VRAM copy), removed `-use_wallclock_as_timestamps 1` + `+genpts` from raw TCP `s16le` audio, discarded pre-connection TCP PCM chunks on FFmpeg socket attach, and switched to clean `aresample=async=1` without misplaced output `-extra_hw_frames 16`.
+- **In-Game HUD Stuck Visible on Windows Desktop Outside Games (`desktop/main.cjs`, `coreStability.ts`, `App.tsx`)**:
+  - Restricted the click-through native HUD strictly to live running game processes (`Boolean(detectedGameTitle) && !mainWindow.isFocused()`), removing reliance on persisted `settings.activeGameName` strings, adding instant focus/blur hide hooks when Alt-Tabbing into Kexo Studio, and requiring a `"Minecraft"` window title before matching `javaw.exe` so background Java processes never trigger the HUD.
+- **In-Game HUD FPS Meter Stuck at ≤55 FPS (`desktop/main.cjs`, `desktop/hud.html`, `App.tsx`, `StudioView.tsx`)**:
+  - Decoupled the HUD FPS readout from the background-throttled Studio preview canvas (`studioLiveFps`) and wired it directly to authoritative FFmpeg hardware encoder progress blocks (`60`–`120 FPS REC`, plus clear `60 / 120 FPS Target` labeling while idle in-game).
+- **Auto-Configure / Auto-Tune Wizard End-to-End Reliability (`AutoConfigWizardModal.tsx`, `autoConfigWizard.ts`, `smartPresets.ts`)**:
+  - Auto-probes real native GPU telemetry (`getHardwareTelemetry`), physical DPI-unscaled monitor resolution & refresh rate (`listMonitors` — unlocking `120 FPS` automatically on `100Hz+` gaming monitors), hardware-verified GPU encoders, and SSD write throughput upon opening, and live-updates recommendations whenever workflow goals or upload speeds change.
+
+---
+
 ## [2.17.0] - 2026-12-25
 
 ### Added

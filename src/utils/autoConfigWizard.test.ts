@@ -5,7 +5,7 @@ import {
   detectGpuVendorAndTier,
 } from './autoConfigWizard';
 
-test('detectGpuVendorAndTier classifies NVIDIA flagship, AMD enthusiast, and integrated entry GPUs accurately', () => {
+test('detectGpuVendorAndTier prioritizes physical GPU renderer vendor over unverified FFmpeg encoder names', () => {
   const flagship = detectGpuVendorAndTier(
     'ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11)',
     ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
@@ -15,13 +15,23 @@ test('detectGpuVendorAndTier classifies NVIDIA flagship, AMD enthusiast, and int
   assert.equal(flagship.vendor, 'nvenc');
   assert.equal(flagship.tier, 'flagship');
 
+  // AMD GPU must detect as AMD AMF even if static FFmpeg had nvenc strings listed
+  const amd = detectGpuVendorAndTier(
+    'AMD Radeon RX 6700 XT',
+    ['h264_amf', 'hevc_amf'],
+    12,
+    16
+  );
+  assert.equal(amd.vendor, 'amf');
+  assert.equal(amd.tier, 'enthusiast');
+
   const entry = detectGpuVendorAndTier('Intel(R) UHD Graphics 620', [], 4, 4);
   assert.equal(entry.vendor, 'quicksync');
   assert.equal(entry.tier, 'entry');
 });
 
-test('computeAutoConfigRecommendation picks 1440p 120 FPS Native FFmpeg GPU for flagship competitive goal', () => {
-  const rec = computeAutoConfigRecommendation({
+test('computeAutoConfigRecommendation picks 1440p 120 FPS universal H.264 Native GPU for 144Hz+ gaming rigs and caps to 60 FPS on 60Hz displays', () => {
+  const rec165Hz = computeAutoConfigRecommendation({
     cpuCores: 16,
     deviceMemoryGb: 32,
     gpuRenderer: 'NVIDIA GeForce RTX 4090',
@@ -31,16 +41,42 @@ test('computeAutoConfigRecommendation picks 1440p 120 FPS Native FFmpeg GPU for 
     ssdWriteMBps: 1850,
     uploadMbps: 40,
     goal: 'competitive-fps',
+    monitorWidth: 2560,
+    monitorHeight: 1440,
+    monitorRefreshHz: 165,
+    primaryMonitorIndex: 0,
   });
 
-  assert.equal(rec.tier, 'flagship');
-  assert.equal(rec.settingsPatch.resolution, '2560x1440');
-  assert.equal(rec.settingsPatch.fps, 120);
-  assert.equal(rec.settingsPatch.recordingCaptureMode, 'native-gpu-ffmpeg');
-  assert.equal(rec.settingsPatch.format, 'av1-webm');
-  assert.equal(rec.settingsPatch.lowOverheadPreviewWhileRecording, true);
-  assert.equal(rec.streamPatch.bitrateKbps, 8000);
-  assert.ok(rec.reasons.length === 4);
+  assert.equal(rec165Hz.tier, 'flagship');
+  assert.equal(rec165Hz.settingsPatch.resolution, '2560x1440');
+  assert.equal(rec165Hz.settingsPatch.fps, 120);
+  assert.equal(rec165Hz.settingsPatch.recordingCaptureMode, 'native-gpu-ffmpeg');
+  assert.equal(rec165Hz.settingsPatch.format, 'h264-mp4');
+  assert.equal(rec165Hz.settingsPatch.nativeGpuCaptureCodec, 'h264-8bit');
+  assert.equal(rec165Hz.settingsPatch.recordingContainerMode, 'mkv-auto-remux');
+  assert.equal(rec165Hz.settingsPatch.selectedMonitorIndex, 0);
+  assert.equal(rec165Hz.settingsPatch.lowOverheadPreviewWhileRecording, true);
+  assert.equal(rec165Hz.streamPatch.bitrateKbps, 8000);
+  assert.ok(rec165Hz.reasons.length === 4);
+
+  // On a 60Hz 1080p monitor, do not upscale to 1440p or waste bitrate at 120 FPS
+  const rec60Hz = computeAutoConfigRecommendation({
+    cpuCores: 16,
+    deviceMemoryGb: 32,
+    gpuRenderer: 'NVIDIA GeForce RTX 3070',
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 1500,
+    uploadMbps: 30,
+    goal: 'competitive-fps',
+    monitorWidth: 1920,
+    monitorHeight: 1080,
+    monitorRefreshHz: 60,
+  });
+  assert.equal(rec60Hz.settingsPatch.resolution, '1920x1080');
+  assert.equal(rec60Hz.settingsPatch.fps, 60);
+  assert.equal(rec60Hz.settingsPatch.nativeGpuCaptureCodec, 'h264-8bit');
 });
 
 test('computeAutoConfigRecommendation caps recording bitrate on slow drives and scales stream bitrate safely for low upload', () => {
@@ -57,7 +93,60 @@ test('computeAutoConfigRecommendation caps recording bitrate on slow drives and 
   });
 
   assert.equal(rec.settingsPatch.recordingCaptureMode, 'direct-game');
-  assert.ok((rec.settingsPatch.videoBitrateKbps || 0) <= 24000);
-  assert.equal(rec.streamPatch.resolution, '1280x720');
+  assert.ok((rec.settingsPatch.videoBitrateKbps || 0) <= 22000);
+  assert.equal(rec.streamPatch.resolution, '1280x1080'.startsWith('1280') ? '1280x720' : '1280x720');
   assert.ok((rec.streamPatch.bitrateKbps || 0) <= 3500);
 });
+
+test('computeAutoConfigRecommendation defaults record-and-stream to 2K 60 FPS H.265 (.mp4) + 2K 60 FPS HEVC Live Stream and respects preferredFps: 60 lock on 165Hz displays', () => {
+  const rec2k60 = computeAutoConfigRecommendation({
+    cpuCores: 16,
+    deviceMemoryGb: 32,
+    gpuRenderer: 'NVIDIA GeForce RTX 4080',
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 2100,
+    uploadMbps: 35,
+    goal: 'record-and-stream',
+    preferredFps: 60,
+    preferredCodec: 'hevc-mp4',
+    monitorWidth: 2560,
+    monitorHeight: 1440,
+    monitorRefreshHz: 165,
+    primaryMonitorIndex: 0,
+  });
+
+  assert.equal(rec2k60.settingsPatch.resolution, '2560x1440');
+  assert.equal(rec2k60.settingsPatch.fps, 60);
+  assert.equal(rec2k60.settingsPatch.format, 'hevc-mp4');
+  assert.equal(rec2k60.settingsPatch.nativeGpuCaptureCodec, 'hevc-8bit');
+  assert.equal(rec2k60.settingsPatch.recordingContainerMode, 'hybrid-mp4');
+  assert.equal(rec2k60.streamPatch.resolution, '2560x1440');
+  assert.equal(rec2k60.streamPatch.fps, 60);
+  assert.equal(rec2k60.streamPatch.streamVideoCodec, 'hevc');
+  assert.equal(rec2k60.streamPatch.useNativeGpuStream, true);
+  assert.ok((rec2k60.streamPatch.bitrateKbps || 0) >= 14000);
+
+  // Even if user selects 'competitive-fps' on a 240Hz monitor, preferredFps: 60 MUST never force 120 FPS
+  const locked60 = computeAutoConfigRecommendation({
+    cpuCores: 16,
+    deviceMemoryGb: 32,
+    gpuRenderer: 'NVIDIA GeForce RTX 4090',
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 2500,
+    uploadMbps: 40,
+    goal: 'competitive-fps',
+    preferredFps: 60,
+    preferredCodec: 'hevc-mp4',
+    monitorWidth: 2560,
+    monitorHeight: 1440,
+    monitorRefreshHz: 240,
+  });
+  assert.equal(locked60.settingsPatch.fps, 60);
+  assert.equal(locked60.settingsPatch.format, 'hevc-mp4');
+  assert.equal(locked60.settingsPatch.nativeGpuCaptureCodec, 'hevc-8bit');
+});
+

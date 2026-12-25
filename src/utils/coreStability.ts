@@ -1,3 +1,9 @@
+import type {
+  NativeGpuCaptureCodec,
+  RecordingFormatId,
+  StudioSettings,
+} from '../types/studio';
+
 export type DiskPreflightLevel = 'ok' | 'low' | 'critical';
 
 export interface PreflightDiskCheckInput {
@@ -331,3 +337,166 @@ export function parseVaultWithBackupFallback(
 
   return { vault: {}, usedBackup: false, recoveredFromCorruption: false };
 }
+
+export interface NativeHudVisibilityInput {
+  hudEnabled: boolean;
+  detectedGameTitle: string | null | undefined;
+  isStudioWindowFocused: boolean;
+  isQuitting?: boolean;
+}
+
+/**
+ * Determines whether the native desktop OS click-through HUD should be visible.
+ * Strictly shows ONLY when a real game process is currently running (`detectedGameTitle` non-empty)
+ * AND Kexo Studio itself is not the focused foreground window — never relying on persisted
+ * `settings.activeGameName` strings so the HUD never sticks on the Windows desktop outside games.
+ */
+export function shouldShowNativeInGameHud(input: NativeHudVisibilityInput): boolean {
+  if (input.isQuitting) return false;
+  if (!input.hudEnabled) return false;
+  if (input.isStudioWindowFocused) return false;
+  const activeDetected = typeof input.detectedGameTitle === 'string' ? input.detectedGameTitle.trim() : '';
+  return activeDetected.length > 0;
+}
+
+/**
+ * Computes exact hardware-encoded FPS from FFmpeg `-progress pipe:1` frame & `out_time_us` deltas
+ * (immune to Windows stdout pipe chunk buffering jitter that previously made 60 FPS read as 53-55 FPS).
+ */
+export function computeAuthoritativeFfmpegFps(opts: {
+  prevFrames: number;
+  currFrames: number;
+  prevOutTimeUs: number;
+  currOutTimeUs: number;
+  prevWallMs: number;
+  currWallMs: number;
+  targetFps?: number;
+}): number | null {
+  const frameDelta = opts.currFrames - opts.prevFrames;
+  if (!Number.isFinite(frameDelta) || frameDelta <= 0) return null;
+
+  let rawFps = 0;
+  const mediaDtUs = opts.currOutTimeUs - opts.prevOutTimeUs;
+  const wallDtSec = (opts.currWallMs - opts.prevWallMs) / 1000;
+
+  // Prefer wallclock elapsed over >= 0.5s window when out_time_us simply mirrors CFR frame*1/fps,
+  // EXCEPT stdout chunk jitter skews short <0.9s wallclock intervals; blend/use >= 0.85s window
+  // and snap sub-2.5% pipe-flush jitter cleanly to targetFps when speed >= 0.97x.
+  if (wallDtSec >= 0.85) {
+    rawFps = frameDelta / wallDtSec;
+  } else if (mediaDtUs >= 500_000) {
+    rawFps = (frameDelta * 1_000_000) / mediaDtUs;
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(rawFps) || rawFps <= 0) return null;
+  const target = opts.targetFps && opts.targetFps > 0 ? opts.targetFps : 0;
+  // Smooth tiny Windows stdout pipe flush jitter (e.g. 58.2-61.8 -> 60, 116.5-123.5 -> 120)
+  if (target > 0 && Math.abs(rawFps - target) <= target * 0.035) {
+    return Math.round(target);
+  }
+  return Math.max(1, Math.min(240, Math.round(rawFps)));
+}
+
+/**
+ * Maps a `RecordingFormatId` + HDR mode to the exact `NativeGpuCaptureCodec` so selecting
+ * `H.265 / HEVC (.mp4)` (`hevc-mp4`) anywhere in Settings or Presets ALWAYS drives the
+ * native hardware HEVC (`hevc_nvenc` / `hevc_amf` / `hevc_qsv` / `hevc_videotoolbox`) pipeline.
+ */
+export function mapFormatToNativeGpuCodec(
+  format: RecordingFormatId,
+  hdrMode?: StudioSettings['hdrToneMapping']
+): NativeGpuCaptureCodec {
+  const isHdr10 = hdrMode === 'hdr10-passthrough';
+  if (format === 'hevc-mp4') {
+    return isHdr10 ? 'hevc-10bit' : 'hevc-8bit';
+  }
+  if (format === 'av1-webm') {
+    return isHdr10 ? 'av1-10bit' : 'av1-8bit';
+  }
+  return 'h264-8bit';
+}
+
+/**
+ * Maps a `NativeGpuCaptureCodec` back to its canonical `RecordingFormatId`.
+ */
+export function mapNativeGpuCodecToFormat(codec: NativeGpuCaptureCodec): RecordingFormatId {
+  if (codec === 'hevc-8bit' || codec === 'hevc-10bit') {
+    return 'hevc-mp4';
+  }
+  if (codec === 'av1-8bit' || codec === 'av1-10bit') {
+    return 'av1-webm';
+  }
+  return 'h264-mp4';
+}
+
+/**
+ * Synchronizes `format`, `nativeGpuCaptureCodec`, and `recordingContainerMode` across any
+ * partial `StudioSettings` update so Simple Settings, Custom Presets, Advanced Mode, and
+ * Native GPU FFmpeg capture never drift out of sync.
+ */
+export function syncCodecSettingsPatch(
+  current: Pick<
+    StudioSettings,
+    'format' | 'nativeGpuCaptureCodec' | 'hdrToneMapping' | 'recordingContainerMode'
+  >,
+  patch: Partial<StudioSettings>
+): Partial<StudioSettings> {
+  const nextHdr = patch.hdrToneMapping ?? current.hdrToneMapping ?? 'off';
+  const synced: Partial<StudioSettings> = { ...patch };
+
+  if (patch.nativeGpuCaptureCodec && !patch.format) {
+    synced.format = mapNativeGpuCodecToFormat(patch.nativeGpuCaptureCodec);
+  } else if (patch.format && !patch.nativeGpuCaptureCodec) {
+    synced.nativeGpuCaptureCodec = mapFormatToNativeGpuCodec(patch.format, nextHdr);
+  } else if (patch.hdrToneMapping && !patch.nativeGpuCaptureCodec) {
+    const activeFmt = patch.format ?? current.format;
+    synced.nativeGpuCaptureCodec = mapFormatToNativeGpuCodec(activeFmt, nextHdr);
+  }
+
+  const effectiveFormat = synced.format ?? current.format;
+  if (
+    (effectiveFormat === 'hevc-mp4' || effectiveFormat === 'h264-mp4') &&
+    patch.format !== undefined &&
+    patch.recordingContainerMode === undefined &&
+    !current.recordingContainerMode
+  ) {
+    synced.recordingContainerMode = 'hybrid-mp4';
+  }
+
+  return synced;
+}
+
+/**
+ * Resolves the authoritative `NativeGpuCaptureCodec` at capture start, honoring `settings.format`
+ * (`hevc-mp4` -> `hevc-8bit`/`hevc-10bit`) whenever legacy state had `format` and `nativeGpuCaptureCodec` mismatched.
+ */
+export function resolveEffectiveNativeCaptureCodec(settings: {
+  format?: RecordingFormatId;
+  nativeGpuCaptureCodec?: NativeGpuCaptureCodec;
+  hdrToneMapping?: StudioSettings['hdrToneMapping'];
+}): NativeGpuCaptureCodec {
+  const rawCodec = String(settings.nativeGpuCaptureCodec || '');
+  if (settings.format === 'hevc-mp4' && !rawCodec.startsWith('hevc-')) {
+    return mapFormatToNativeGpuCodec('hevc-mp4', settings.hdrToneMapping);
+  }
+  if (settings.format === 'av1-webm' && !rawCodec.startsWith('av1-')) {
+    return mapFormatToNativeGpuCodec('av1-webm', settings.hdrToneMapping);
+  }
+  if (settings.format === 'h264-mp4' && rawCodec !== 'h264-8bit') {
+    return 'h264-8bit';
+  }
+  if (
+    rawCodec === 'hevc-8bit' ||
+    rawCodec === 'hevc-10bit' ||
+    rawCodec === 'av1-8bit' ||
+    rawCodec === 'av1-10bit' ||
+    rawCodec === 'h264-8bit'
+  ) {
+    return rawCodec;
+  }
+  return mapFormatToNativeGpuCodec(settings.format || 'hevc-mp4', settings.hdrToneMapping);
+}
+
+

@@ -359,6 +359,11 @@ export function createDefaultStreamConfig(platformId: StreamPlatformId = 'youtub
     dualEncodeEnabled: false,
     dualEncodeRecordResolution: '2560x1440',
     dualEncodeRecordCq: 18,
+    streamVideoCodec:
+      platformId === 'youtube' || platformId === 'srt-2k60' || platformId === 'custom-rtmps'
+        ? 'hevc'
+        : 'h264',
+    useNativeGpuStream: true,
   };
 }
 

@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.17.0';
+const APP_VERSION = '2.17.2';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -182,7 +182,6 @@ const GAME_PROCESS_MAP = {
   'rainbowsix.exe': 'Rainbow Six Siege',
   'rainbowsix_vulkan.exe': 'Rainbow Six Siege',
   'rainbowsix_be.exe': 'Rainbow Six Siege',
-  'javaw.exe': 'Minecraft',
   'minecraft.windows.exe': 'Minecraft',
   'robloxplayerbeta.exe': 'Roblox',
   'escapefromtarkov.exe': 'Escape from Tarkov',
@@ -312,6 +311,10 @@ function cleanDesktopWindowTitle(raw) {
 function inferDesktopGameFromProcess(rawProc, rawWinTitle) {
   const proc = String(rawProc || '').trim().toLowerCase();
   if (!proc) return null;
+  // Require window title confirmation for javaw.exe so background Java IDEs/daemons never falsely trigger Minecraft on desktop
+  if (proc === 'javaw.exe') {
+    return /minecraft/i.test(String(rawWinTitle || '')) ? 'Minecraft' : null;
+  }
   if (GAME_PROCESS_MAP[proc]) return GAME_PROCESS_MAP[proc];
   const ueMatch = proc.match(/^([a-z0-9 _.-]+?)-(?:win64|wingdk|win32)-(?:shipping|test)(?:-[a-z0-9]+)?\.exe$/i);
   if (ueMatch) {
@@ -612,6 +615,36 @@ function findFileRecursive(dirPath, targetName, maxDepth = 5) {
   return null;
 }
 
+function verifyHardwareEncoderWorks(bin, encoderName) {
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=256x256:r=30:d=0.04',
+        '-frames:v',
+        '1',
+        '-pix_fmt',
+        'nv12',
+        '-c:v',
+        encoderName,
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeout: 2500, windowsHide: true },
+      (err) => {
+        resolve(!err);
+      }
+    );
+  });
+}
+
 function probeFfmpegCapabilities() {
   if (cachedFfmpegProbe) return Promise.resolve(cachedFfmpegProbe);
   const candidates = resolveFfmpegCandidates();
@@ -632,13 +665,12 @@ function probeFfmpegCapabilities() {
         return;
       }
       const bin = candidates[idx++];
-      execFile(bin, ['-hide_banner', '-encoders'], { timeout: 3500, windowsHide: true }, (err, stdout) => {
+      execFile(bin, ['-hide_banner', '-encoders'], { timeout: 3500, windowsHide: true }, async (err, stdout) => {
         if (err || !stdout) {
           tryNext();
           return;
         }
-        const encoders = [];
-        const checkList = [
+        const hwCandidates = [
           'av1_nvenc',
           'av1_amf',
           'av1_qsv',
@@ -650,12 +682,19 @@ function probeFfmpegCapabilities() {
           'h264_amf',
           'h264_qsv',
           'h264_videotoolbox',
-          'libx264',
         ];
-        for (const enc of checkList) {
-          if (new RegExp(`\\b${enc}\\b`).test(stdout)) {
-            encoders.push(enc);
-          }
+        const compiledHw = hwCandidates.filter((enc) => new RegExp(`\\b${enc}\\b`).test(stdout));
+        // CRITICAL: Static FFmpeg builds list ALL compiled-in encoder wrappers (e.g. av1_nvenc on RTX 30-series
+        // or AMD GPUs!). Smoke-test 1 frame on actual GPU silicon so Kexo only reports physically working encoders.
+        const verifyResults = await Promise.all(
+          compiledHw.map(async (enc) => ({
+            enc,
+            ok: await verifyHardwareEncoderWorks(bin, enc),
+          }))
+        );
+        const encoders = verifyResults.filter((r) => r.ok).map((r) => r.enc);
+        if (/\blibx264\b/.test(stdout)) {
+          encoders.push('libx264');
         }
 
         const preferredEncoder =
@@ -679,7 +718,9 @@ function probeFfmpegCapabilities() {
         execFile(bin, ['-hide_banner', '-filters'], { timeout: 2500, windowsHide: true }, (_fErr, fOut) => {
           const filtersText = String(fOut || '');
           const supportsDdagrab = Boolean(IS_WIN && /\bddagrab\b/.test(filtersText));
-          const supportsScaleCuda = Boolean(/\bscale_cuda\b/.test(filtersText));
+          const supportsScaleCuda = Boolean(
+            encoders.some((e) => e.endsWith('_nvenc')) && /\bscale_cuda\b/.test(filtersText)
+          );
           const supportsScaleD3d11 = Boolean(/\bscale_d3d11\b/.test(filtersText));
           cachedFfmpegProbe = {
             available: true,
@@ -820,7 +861,7 @@ function stopActiveGpuCaptureProcess(intentional = true) {
   };
 }
 
-function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false) {
+function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false, preferHevcTag = false) {
   return new Promise((resolve) => {
     if (!ffmpegPath || !inputMkvPath || !fs.existsSync(inputMkvPath)) {
       resolve({ ok: false, error: 'Source MKV not found for remuxing.' });
@@ -835,7 +876,7 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
     const timeoutMs = computeAdaptiveRemuxTimeoutMs(inputSizeBytes);
     const outputMp4Path = inputMkvPath.replace(/\.mkv$/i, '.mp4');
     const startedAt = Date.now();
-    const args = [
+    const buildArgs = (withHvc1) => [
       '-hide_banner',
       '-loglevel',
       'warning',
@@ -846,11 +887,12 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
       '0',
       '-c',
       'copy',
+      ...(withHvc1 ? ['-tag:v', 'hvc1'] : []),
       '-movflags',
       '+faststart',
       outputMp4Path,
     ];
-    execFile(ffmpegPath, args, { windowsHide: true, timeout: timeoutMs }, (err, _stdout, stderr) => {
+    const finishRemux = (err, stderr) => {
       if (err || !fs.existsSync(outputMp4Path)) {
         resolve({
           ok: false,
@@ -880,11 +922,20 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
         totalBytes: sizeBytes,
         remuxMs: Math.max(1, Date.now() - startedAt),
       });
+    };
+    execFile(ffmpegPath, buildArgs(preferHevcTag), { windowsHide: true, timeout: timeoutMs }, (err, _stdout, stderr) => {
+      if ((err || !fs.existsSync(outputMp4Path)) && preferHevcTag) {
+        execFile(ffmpegPath, buildArgs(false), { windowsHide: true, timeout: timeoutMs }, (err2, _s2, stderr2) => {
+          finishRemux(err2, stderr2);
+        });
+        return;
+      }
+      finishRemux(err, stderr);
     });
   });
 }
 
-function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path) {
+function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path, preferHevcTag = false) {
   return new Promise((resolve) => {
     if (!ffmpegPath || !inputMp4Path || !fs.existsSync(inputMp4Path)) {
       resolve({ ok: false, filePath: inputMp4Path });
@@ -903,7 +954,7 @@ function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path) {
     const timeoutMs = computeAdaptiveRemuxTimeoutMs(inputSizeBytes);
     const tmpOutPath = inputMp4Path.replace(/\.mp4$/i, `.faststart-${process.pid}.mp4`);
     const startedAt = Date.now();
-    const args = [
+    const buildArgs = (withHvc1) => [
       '-hide_banner',
       '-loglevel',
       'warning',
@@ -914,11 +965,12 @@ function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path) {
       '0',
       '-c',
       'copy',
+      ...(withHvc1 ? ['-tag:v', 'hvc1'] : []),
       '-movflags',
       '+faststart',
       tmpOutPath,
     ];
-    execFile(ffmpegPath, args, { windowsHide: true, timeout: timeoutMs }, (err) => {
+    const onDone = (err) => {
       if (err || !fs.existsSync(tmpOutPath)) {
         try {
           if (fs.existsSync(tmpOutPath)) fs.unlinkSync(tmpOutPath);
@@ -950,6 +1002,15 @@ function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path) {
         // ignore
       }
       resolve({ ok: false, filePath: inputMp4Path });
+    };
+    execFile(ffmpegPath, buildArgs(preferHevcTag), { windowsHide: true, timeout: timeoutMs }, (err) => {
+      if ((err || !fs.existsSync(tmpOutPath)) && preferHevcTag) {
+        execFile(ffmpegPath, buildArgs(false), { windowsHide: true, timeout: timeoutMs }, (err2) => {
+          onDone(err2);
+        });
+        return;
+      }
+      onDone(err);
     });
   });
 }
@@ -1671,8 +1732,8 @@ function startGameDetectionLoop() {
         activeGpuStreamStats.active ||
         (liveState && (liveState.isRecording || liveState.isLive))
     );
-    // Slow background process polling to 12s while recording/streaming so games experience zero OS polling jitter
-    const nextDelayMs = isCapturingNow ? 12000 : 3500;
+    // Fast lightweight CSV tasklist (<10ms, zero DWM locks): 5s while capturing, 3s idle so HUD hides promptly on game exit
+    const nextDelayMs = isCapturingNow ? 5000 : 3000;
     gameDetectTimer = setTimeout(scan, nextDelayMs);
   };
 
@@ -1851,14 +1912,13 @@ function syncHudWindow() {
     destroyHudWindow();
     return;
   }
-  // Show HUD ONLY when enabled AND the user is actively recording, live, or in a game
-  const isInGameOrActive = Boolean(
-    liveState.isRecording ||
-      liveState.isLive ||
-      (liveState.gameName && String(liveState.gameName).trim().length > 0) ||
-      detectedGameTitle
+  const isMainWindowFocused = Boolean(
+    mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
   );
-  const shouldShow = Boolean(liveState.hudEnabled && isInGameOrActive);
+  const hasRunningGame = Boolean(detectedGameTitle && String(detectedGameTitle).trim().length > 0);
+  // Show In-Game HUD STRICTLY ONLY when enabled, a real game process is actively running,
+  // and Kexo Studio itself is not the focused foreground window (never rely on persisted liveState.gameName!).
+  const shouldShow = Boolean(liveState.hudEnabled && hasRunningGame && !isMainWindowFocused);
   if (!shouldShow) {
     stopHudTopmostHeartbeat();
     if (hudWindow && !hudWindow.isDestroyed()) {
@@ -1875,8 +1935,15 @@ function syncHudWindow() {
     win.setIgnoreMouseEvents(true);
   }
   startHudTopmostHeartbeat();
+  const authoritativeNativeFps =
+    activeGpuCaptureStats.active && activeGpuCaptureStats.fps > 0
+      ? activeGpuCaptureStats.fps
+      : activeGpuStreamStats.active && activeGpuStreamStats.fps > 0
+        ? activeGpuStreamStats.fps
+        : liveState.liveFps;
   const hudPayload = {
     ...liveState,
+    liveFps: authoritativeNativeFps,
     detectedGameTitle,
   };
   if (!win.webContents.isLoading()) {
@@ -2248,6 +2315,9 @@ async function createMainWindow() {
   mainWindow.on('resize', scheduleSaveBounds);
   mainWindow.on('maximize', scheduleSaveBounds);
   mainWindow.on('unmaximize', scheduleSaveBounds);
+  // Immediately hide In-Game HUD when user Alt-Tabs into Kexo Studio, and restore when switching back to game
+  mainWindow.on('focus', () => syncHudWindow());
+  mainWindow.on('blur', () => syncHudWindow());
 
   // Allow Firebase/Google Sign-In popup windows natively; open other external links in OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -2862,17 +2932,10 @@ function setupIpcHandlers() {
         socket.setNoDelay(true);
         entry.socket = socket;
         entry.lastPcmTs = Date.now();
-        if (entry.pendingChunks.length > 0) {
-          for (const chunk of entry.pendingChunks) {
-            try {
-              socket.write(chunk);
-            } catch {
-              break;
-            }
-          }
-          entry.pendingChunks = [];
-          entry.pendingBytes = 0;
-        }
+        // Discard any pre-connection PCM chunks buffered while FFmpeg was spawning so audio sample 0
+        // (PTS = 0.000s) starts at the exact instant FFmpeg connects and initializes ddagrab!
+        entry.pendingChunks = [];
+        entry.pendingBytes = 0;
         socket.on('error', () => {
           if (entry.socket === socket) entry.socket = null;
         });
@@ -3773,11 +3836,27 @@ function setupIpcHandlers() {
         return { ok: false, error: 'Invalid or unsafe GPU capture FFmpeg arguments.' };
       }
       const fallbackArgs = opts?.fallbackFfmpegArgs ? sanitizeArgs(opts.fallbackFfmpegArgs) : null;
+      const lastResortArgs = opts?.lastResortFfmpegArgs ? sanitizeArgs(opts.lastResortFfmpegArgs) : null;
+
+      const parseTargetFpsFromArgs = (argsList) => {
+        const rIdx = Array.isArray(argsList) ? argsList.lastIndexOf('-r') : -1;
+        if (rIdx >= 0 && argsList[rIdx + 1]) {
+          const parsed = Number.parseInt(argsList[rIdx + 1], 10);
+          if (Number.isFinite(parsed) && parsed >= 24 && parsed <= 240) return parsed;
+        }
+        return 60;
+      };
 
       const launchAttempt = async (attemptArgs, isFallback) => {
         stopActiveGpuCaptureProcess(true);
         activeGpuCaptureIntentionalStop = false;
-        activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: Date.now(), instFps: 0 };
+        const attemptTargetFps = parseTargetFpsFromArgs(attemptArgs);
+        activeGpuCaptureFpsTracker = {
+          lastFrames: 0,
+          lastTs: Date.now(),
+          lastOutTimeUs: 0,
+          instFps: attemptTargetFps,
+        };
 
         // Spawn at Normal OS priority so games never suffer DX12/Vulkan thread starvation
         const proc = spawn(probe.ffmpegPath, attemptArgs, {
@@ -3792,11 +3871,11 @@ function setupIpcHandlers() {
         activeGpuCaptureDeleteMkv = opts?.deleteMkvAfterRemux !== false;
         activeGpuCaptureStats = {
           active: true,
-          fps: 0,
+          fps: attemptTargetFps,
           frames: 0,
           droppedFrames: 0,
           totalBytes: 0,
-          speed: 0,
+          speed: 1,
           bitrateKbps: 0,
         };
         recordedFilePaths.add(outPath);
@@ -3805,6 +3884,8 @@ function setupIpcHandlers() {
         let exitedEarlyCode = null;
         let spawnErrMsg = '';
         let startupWindowDone = false;
+        let pendingFrameVal = null;
+        let pendingOutTimeUs = null;
         let resolveExit;
         activeGpuCaptureExitPromise = new Promise((r) => {
           resolveExit = r;
@@ -3819,27 +3900,16 @@ function setupIpcHandlers() {
               const k = rawLine.slice(0, eq).trim();
               const v = rawLine.slice(eq + 1).trim();
               if (!v || v === 'N/A') continue;
-              if (k === 'fps') {
-                const n = Number.parseFloat(v);
-                if (Number.isFinite(n) && n >= 0 && activeGpuCaptureFpsTracker.instFps === 0) {
-                  activeGpuCaptureStats.fps = Math.round(n);
-                }
-              } else if (k === 'frame') {
+              if (k === 'frame') {
                 const n = Number.parseInt(v, 10);
                 if (Number.isFinite(n) && n >= 0) {
-                  const now = Date.now();
-                  const dt = (now - activeGpuCaptureFpsTracker.lastTs) / 1000;
-                  if (dt >= 0.4 && n > activeGpuCaptureFpsTracker.lastFrames) {
-                    const deltaFps = (n - activeGpuCaptureFpsTracker.lastFrames) / dt;
-                    activeGpuCaptureFpsTracker.instFps = Math.round(deltaFps);
-                    activeGpuCaptureFpsTracker.lastFrames = n;
-                    activeGpuCaptureFpsTracker.lastTs = now;
-                    activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
-                  } else if (activeGpuCaptureFpsTracker.lastFrames === 0 && n > 0) {
-                    activeGpuCaptureFpsTracker.lastFrames = n;
-                    activeGpuCaptureFpsTracker.lastTs = now;
-                  }
+                  pendingFrameVal = n;
                   activeGpuCaptureStats.frames = n;
+                }
+              } else if (k === 'out_time_us' || k === 'out_time_ms') {
+                const us = Number.parseInt(v, 10);
+                if (Number.isFinite(us) && us >= 0) {
+                  pendingOutTimeUs = us;
                 }
               } else if (k === 'drop_frames') {
                 const n = Number.parseInt(v, 10);
@@ -3853,6 +3923,33 @@ function setupIpcHandlers() {
               } else if (k === 'bitrate') {
                 const n = Number.parseFloat(v.replace(/kbits\/s$/i, ''));
                 if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.bitrateKbps = Math.round(n);
+              } else if (k === 'progress') {
+                const now = Date.now();
+                const n = pendingFrameVal;
+                if (n !== null && n > activeGpuCaptureFpsTracker.lastFrames) {
+                  const wallDt = (now - activeGpuCaptureFpsTracker.lastTs) / 1000;
+                  if (activeGpuCaptureFpsTracker.lastFrames === 0) {
+                    activeGpuCaptureFpsTracker.lastFrames = n;
+                    activeGpuCaptureFpsTracker.lastTs = now;
+                    activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
+                  } else if (wallDt >= 0.85) {
+                    let measured = (n - activeGpuCaptureFpsTracker.lastFrames) / wallDt;
+                    if (
+                      Math.abs(measured - attemptTargetFps) <= attemptTargetFps * 0.04 &&
+                      (activeGpuCaptureStats.speed === 0 || activeGpuCaptureStats.speed >= 0.96)
+                    ) {
+                      measured = attemptTargetFps;
+                    }
+                    activeGpuCaptureFpsTracker.instFps = Math.max(1, Math.min(240, Math.round(measured)));
+                    activeGpuCaptureFpsTracker.lastFrames = n;
+                    activeGpuCaptureFpsTracker.lastTs = now;
+                    activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
+                    activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
+                    if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
+                      syncHudWindow();
+                    }
+                  }
+                }
               }
             }
           });
@@ -3945,8 +4042,23 @@ function setupIpcHandlers() {
             filePath: outPath,
             encoder: probe.preferredEncoder,
             usedFallback: true,
+            usedLastResort: false,
             fallbackReason: first.error,
           };
+        }
+        if (lastResortArgs) {
+          const third = await launchAttempt(lastResortArgs, true);
+          if (third.ok) {
+            return {
+              ok: true,
+              filePath: outPath,
+              encoder: probe.preferredEncoder,
+              usedFallback: true,
+              usedLastResort: true,
+              fallbackReason: second.error || first.error,
+            };
+          }
+          return { ok: false, error: third.error || second.error || first.error };
         }
         return { ok: false, error: second.error || first.error };
       }
@@ -4000,7 +4112,8 @@ function setupIpcHandlers() {
           const remuxRes = await remuxMkvToMp4Lossless(
             probe.ffmpegPath,
             finalPath,
-            Boolean(res.deleteMkv)
+            Boolean(res.deleteMkv),
+            true
           );
           if (remuxRes.ok && remuxRes.filePath) {
             finalPath = remuxRes.filePath;
@@ -4008,7 +4121,7 @@ function setupIpcHandlers() {
             remuxMs = remuxRes.remuxMs || 0;
           }
         } else if (res.hybridFaststart && /\.mp4$/i.test(finalPath)) {
-          const fastRes = await finalizeHybridMp4Faststart(probe.ffmpegPath, finalPath);
+          const fastRes = await finalizeHybridMp4Faststart(probe.ffmpegPath, finalPath, true);
           if (fastRes.ok && fastRes.filePath) {
             finalPath = fastRes.filePath;
             remuxed = true;

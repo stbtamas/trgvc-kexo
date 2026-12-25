@@ -26,6 +26,12 @@ export interface HardwareProbeInput {
   ssdWriteMBps: number | null;
   uploadMbps: number;
   goal: AutoConfigGoalId;
+  monitorWidth?: number | null;
+  monitorHeight?: number | null;
+  monitorRefreshHz?: number | null;
+  primaryMonitorIndex?: number | null;
+  preferredFps?: 60 | 120;
+  preferredCodec?: 'hevc-mp4' | 'h264-mp4' | 'auto';
 }
 
 export interface AutoConfigReason {
@@ -51,26 +57,43 @@ export const AUTO_CONFIG_GOALS: Array<{
   summary: string;
 }> = [
   {
-    id: 'competitive-fps',
-    label: 'Competitive High-FPS',
-    summary: 'Locked 60–120 FPS gameplay with near-zero frame loss.',
+    id: 'record-and-stream',
+    label: '2K 60 FPS Record + Stream (Recommended)',
+    summary: 'Sharp 2560×1440 @ 60 FPS local MP4 recording plus smooth 60 FPS live broadcast.',
   },
   {
     id: 'cinematic-archive',
-    label: 'Cinematic 2K / 4K Archive',
-    summary: 'Crisp high-bitrate masters for YouTube editing and montages.',
+    label: 'Cinematic 2K / 4K Master (.mp4)',
+    summary: 'High-bitrate H.265 / HEVC (.mp4) masters for YouTube editing and montages.',
   },
   {
     id: 'live-streaming',
-    label: 'Twitch / YouTube Streaming',
-    summary: 'Rock-solid upload bitrate, crisp motion, and zero dropped frames.',
+    label: 'Twitch / YouTube 2K60 Streaming',
+    summary: 'Rock-solid upload bitrate, Enhanced RTMP HEVC 2K60, and zero dropped frames.',
   },
   {
-    id: 'record-and-stream',
-    label: 'Simultaneous Record + Stream',
-    summary: 'Balanced dual-pipeline tuning for live broadcast plus clean local VOD.',
+    id: 'competitive-fps',
+    label: 'Competitive Esports (60 / 120 FPS)',
+    summary: 'Ultra-low encoder latency for ranked shooters (60 FPS default, optional 120 FPS).',
   },
 ];
+
+function capResolutionToNativeMonitor(
+  desired: ResolutionId,
+  monitorWidth?: number | null
+): ResolutionId {
+  if (!monitorWidth || monitorWidth <= 0) return desired;
+  if (desired === '3840x2160' && monitorWidth < 3200) {
+    return monitorWidth >= 2400 ? '2560x1440' : monitorWidth >= 1800 ? '1920x1080' : '1280x720';
+  }
+  if (desired === '2560x1440' && monitorWidth < 2400) {
+    return monitorWidth >= 1800 ? '1920x1080' : '1280x720';
+  }
+  if (desired === '1920x1080' && monitorWidth < 1600) {
+    return '1280x720';
+  }
+  return desired;
+}
 
 export function detectGpuVendorAndTier(
   gpuRenderer: string,
@@ -88,16 +111,29 @@ export function detectGpuVendorAndTier(
   let vendor: HardwareEncoderTarget = 'auto';
   let vendorLabel = 'Hardware GPU';
 
-  if (r.includes('nvidia') || r.includes('geforce') || r.includes('rtx') || r.includes('gtx') || enc.some((e) => e.includes('nvenc'))) {
+  // Prefer physical GPU renderer vendor string first, then hardware-verified FFmpeg encoders
+  if (r.includes('nvidia') || r.includes('geforce') || r.includes('rtx') || r.includes('gtx')) {
     vendor = 'nvenc';
     vendorLabel = 'NVIDIA NVENC';
-  } else if (r.includes('amd') || r.includes('radeon') || enc.some((e) => e.includes('amf'))) {
+  } else if (r.includes('amd') || r.includes('radeon') || /\brx\s*\d{3,4}/i.test(r)) {
     vendor = 'amf';
     vendorLabel = 'AMD AMF';
-  } else if (r.includes('apple') || enc.some((e) => e.includes('videotoolbox'))) {
+  } else if (r.includes('apple')) {
     vendor = 'videotoolbox';
     vendorLabel = 'Apple VideoToolbox';
-  } else if (r.includes('intel') || r.includes('arc') || enc.some((e) => e.includes('qsv'))) {
+  } else if (r.includes('intel') || r.includes('arc')) {
+    vendor = 'quicksync';
+    vendorLabel = 'Intel QuickSync';
+  } else if (enc.some((e) => e.includes('nvenc'))) {
+    vendor = 'nvenc';
+    vendorLabel = 'NVIDIA NVENC';
+  } else if (enc.some((e) => e.includes('amf'))) {
+    vendor = 'amf';
+    vendorLabel = 'AMD AMF';
+  } else if (enc.some((e) => e.includes('videotoolbox'))) {
+    vendor = 'videotoolbox';
+    vendorLabel = 'Apple VideoToolbox';
+  } else if (enc.some((e) => e.includes('qsv'))) {
     vendor = 'quicksync';
     vendorLabel = 'Intel QuickSync';
   } else if (enc.some((e) => e.includes('vaapi'))) {
@@ -106,21 +142,25 @@ export function detectGpuVendorAndTier(
   }
 
   const hasAv1Hw = enc.some((e) => e.includes('av1_'));
+  const hasDedicatedHw = enc.some((e) => /nvenc|amf|qsv|videotoolbox/i.test(e)) || vendor !== 'auto';
   const isFlagshipGpu =
     hasAv1Hw ||
-    /rtx\s*(40[789]0|50[789]0|3090|3080)|rx\s*7900|rx\s*9070|apple\s*m[234]\s*(pro|max|ultra)/i.test(r);
+    /rtx\s*(40[789]0|50[6789]0|3090|3080)|rx\s*(7900|9070)|apple\s*m[234]\s*(pro|max|ultra)/i.test(r);
   const isEnthusiastGpu =
-    /rtx\s*(4060|3070|3060|2080|2070)|rx\s*(7800|7700|6900|6800|6700)|arc\s*a7|apple\s*m[1234]/i.test(r);
+    /rtx\s*(4060|4050|3070|3060|2080|2070|2060)|gtx\s*1660|rx\s*(7800|7700|7600|6950|6900|6800|6750|6700|6600)|arc\s*[ab][57]|apple\s*m[1234]/i.test(
+      r
+    );
   const isEntryGpu =
     /intel\s*(uhd|hd\s*graphics)|swiftshader|llvmpipe|basic\s*render|vega\s*[368]/i.test(r);
 
-  const cores = Math.max(2, Math.round(cpuCores || 4));
-  const ram = deviceMemoryGb ?? 8;
+  const cores = Math.max(2, Math.round(cpuCores || 8));
+  // Chromium caps navigator.deviceMemory at 8 GB even on 32/64 GB PCs, so treat 8 GB as full desktop class
+  const ram = deviceMemoryGb ?? 16;
 
   if (isFlagshipGpu && cores >= 8) {
     return { vendor, vendorLabel, tier: 'flagship' };
   }
-  if ((isFlagshipGpu || isEnthusiastGpu) && cores >= 6 && ram >= 8) {
+  if ((isFlagshipGpu || isEnthusiastGpu || (hasDedicatedHw && !isEntryGpu && cores >= 12)) && cores >= 6 && ram >= 8) {
     return { vendor, vendorLabel, tier: 'enthusiast' };
   }
   if (isEntryGpu || cores <= 4 || ram <= 4) {
@@ -145,10 +185,12 @@ export function computeAutoConfigRecommendation(
   const ssdMBps = input.ssdWriteMBps;
   const isSlowDisk = ssdMBps !== null && ssdMBps < 120;
   const uploadMbps = Math.max(2, Math.min(1000, Number.isFinite(input.uploadMbps) ? input.uploadMbps : 15));
+  const monitorHz = input.monitorRefreshHz && input.monitorRefreshHz > 0 ? input.monitorRefreshHz : null;
+  const canCapture120Fps = monitorHz === null || monitorHz >= 100;
 
-  // Choose capture mode
+  // Choose capture mode: always prefer Native GPU FFmpeg (DXGI ddagrab) on Windows/Desktop for recording
   let captureMode: RecordingCaptureMode = 'direct-game';
-  if (input.isNativeDesktop && input.ffmpegAvailable && (input.goal === 'competitive-fps' || input.goal === 'cinematic-archive')) {
+  if (input.isNativeDesktop && input.ffmpegAvailable && input.goal !== 'live-streaming') {
     captureMode = 'native-gpu-ffmpeg';
   } else if (input.goal === 'live-streaming') {
     captureMode = 'scene-compositor';
@@ -156,50 +198,70 @@ export function computeAutoConfigRecommendation(
     captureMode = 'direct-game';
   }
 
-  // Choose recording resolution, FPS, bitrate, and format
+  // Choose recording resolution, FPS, bitrate, and codec.
+  // Respect user's explicit `preferredFps` (60 vs 120) and `preferredCodec` (`hevc-mp4` H.265 .mp4 vs `h264-mp4`).
   let resolution: ResolutionId = '1920x1080';
   let fps: 30 | 60 | 120 = 60;
   let videoBitrateMbps = 24;
-  let recordingFormat: RecordingFormatId = hasAv1Gpu ? 'av1-webm' : hasHevcGpu ? 'hevc-mp4' : 'h264-mp4';
+  let recordingFormat: RecordingFormatId = 'h264-mp4';
+  let nativeCodec: NonNullable<StudioSettings['nativeGpuCaptureCodec']> = 'h264-8bit';
+  let containerMode: NonNullable<StudioSettings['recordingContainerMode']> = 'hybrid-mp4';
   let replayBufferSeconds: 15 | 30 | 60 | 120 | 300 = 60;
+
+  const wants120Fps =
+    input.preferredFps === 120
+      ? canCapture120Fps
+      : input.preferredFps === 60
+        ? false
+        : input.goal === 'competitive-fps' && canCapture120Fps;
 
   if (input.goal === 'competitive-fps') {
     if (tier === 'flagship') {
       resolution = '2560x1440';
-      fps = 120;
-      videoBitrateMbps = 42;
+      fps = wants120Fps ? 120 : 60;
+      videoBitrateMbps = fps === 120 ? 40 : 26;
       replayBufferSeconds = 60;
     } else if (tier === 'enthusiast') {
-      resolution = '1920x1080';
-      fps = 120;
-      videoBitrateMbps = 32;
+      const is2kMonitor = Boolean(!input.monitorWidth || input.monitorWidth >= 2400);
+      resolution = is2kMonitor ? '2560x1440' : '1920x1080';
+      fps = wants120Fps ? 120 : 60;
+      videoBitrateMbps = fps === 120 ? (is2kMonitor ? 36 : 28) : is2kMonitor ? 24 : 18;
       replayBufferSeconds = 60;
     } else if (tier === 'mainstream') {
-      resolution = '1920x1080';
+      resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = 22;
+      videoBitrateMbps = resolution === '2560x1440' ? 24 : 20;
       replayBufferSeconds = 30;
     } else {
       resolution = '1280x720';
       fps = 60;
-      videoBitrateMbps = 14;
+      videoBitrateMbps = 12;
       replayBufferSeconds = 30;
     }
   } else if (input.goal === 'cinematic-archive') {
+    if (hasHevcGpu) {
+      recordingFormat = 'hevc-mp4';
+      nativeCodec = 'hevc-8bit';
+      containerMode = 'hybrid-mp4';
+    } else if (hasAv1Gpu) {
+      recordingFormat = 'av1-webm';
+      nativeCodec = 'av1-8bit';
+      containerMode = 'mkv-auto-remux';
+    }
     if (tier === 'flagship') {
       resolution = '3840x2160';
-      fps = 60;
-      videoBitrateMbps = 60;
+      fps = wants120Fps ? 120 : 60;
+      videoBitrateMbps = 52;
       replayBufferSeconds = 60;
     } else if (tier === 'enthusiast') {
       resolution = '2560x1440';
-      fps = 60;
-      videoBitrateMbps = 40;
+      fps = wants120Fps ? 120 : 60;
+      videoBitrateMbps = 32;
       replayBufferSeconds = 60;
     } else if (tier === 'mainstream') {
-      resolution = '1920x1080';
+      resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = 26;
+      videoBitrateMbps = resolution === '2560x1440' ? 26 : 22;
       replayBufferSeconds = 30;
     } else {
       resolution = '1920x1080';
@@ -208,22 +270,30 @@ export function computeAutoConfigRecommendation(
       replayBufferSeconds = 30;
     }
   } else if (input.goal === 'live-streaming') {
-    resolution = tier === 'entry' ? '1280x720' : '1920x1080';
+    resolution =
+      tier === 'entry'
+        ? '1280x720'
+        : tier === 'flagship' || tier === 'enthusiast'
+          ? '2560x1440'
+          : '1920x1080';
     fps = 60;
-    videoBitrateMbps = tier === 'entry' ? 12 : 20;
-    recordingFormat = 'h264-mp4';
+    videoBitrateMbps = resolution === '2560x1440' ? 24 : tier === 'entry' ? 12 : 18;
+    if (hasHevcGpu) {
+      recordingFormat = 'hevc-mp4';
+      nativeCodec = 'hevc-8bit';
+    }
     replayBufferSeconds = 30;
   } else {
-    // record-and-stream
-    if (tier === 'flagship') {
+    // record-and-stream (2K 60 FPS Record + Stream default!)
+    if (tier === 'flagship' || tier === 'enthusiast') {
       resolution = '2560x1440';
-      fps = 60;
-      videoBitrateMbps = 36;
+      fps = wants120Fps ? 120 : 60;
+      videoBitrateMbps = fps === 120 ? 38 : 28;
       replayBufferSeconds = 60;
-    } else if (tier === 'enthusiast' || tier === 'mainstream') {
-      resolution = '1920x1080';
+    } else if (tier === 'mainstream') {
+      resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = 24;
+      videoBitrateMbps = resolution === '2560x1440' ? 24 : 20;
       replayBufferSeconds = 30;
     } else {
       resolution = '1280x720';
@@ -231,26 +301,79 @@ export function computeAutoConfigRecommendation(
       videoBitrateMbps = 12;
       replayBufferSeconds = 15;
     }
+    if (hasHevcGpu) {
+      recordingFormat = 'hevc-mp4';
+      nativeCodec = 'hevc-8bit';
+      containerMode = 'hybrid-mp4';
+    }
+  }
+
+  // Apply explicit user codec choice (`hevc-mp4` H.265 .mp4 vs `h264-mp4` H.264 .mp4)
+  if (input.preferredCodec === 'hevc-mp4') {
+    recordingFormat = 'hevc-mp4';
+    nativeCodec = 'hevc-8bit';
+    containerMode = 'hybrid-mp4';
+  } else if (input.preferredCodec === 'h264-mp4') {
+    recordingFormat = 'h264-mp4';
+    nativeCodec = 'h264-8bit';
+    containerMode = 'hybrid-mp4';
+  } else if (input.goal === 'competitive-fps' && !input.preferredCodec) {
+    // Keep legacy auto behavior for competitive-fps unless preferredCodec was set
+    recordingFormat = 'h264-mp4';
+    nativeCodec = 'h264-8bit';
+    containerMode = 'mkv-auto-remux';
+  }
+
+  // Never upscale above the user's physical display resolution
+  resolution = capResolutionToNativeMonitor(resolution, input.monitorWidth);
+  if (resolution === '1920x1080' && videoBitrateMbps > 32) {
+    videoBitrateMbps = fps === 120 ? 28 : 22;
+  } else if (resolution === '2560x1440' && videoBitrateMbps > 45) {
+    videoBitrateMbps = 38;
   }
 
   // Cap bitrate cleanly if SSD is slow
-  if (isSlowDisk && videoBitrateMbps > 24) {
-    videoBitrateMbps = 24;
+  if (isSlowDisk && videoBitrateMbps > 22) {
+    videoBitrateMbps = 22;
     if (resolution === '3840x2160') {
       resolution = '2560x1440';
     }
   }
 
-  // Compute safe streaming bitrate (reserve >= 30% headroom for game netcode & TCP bursts)
+  // Compute safe streaming bitrate (reserve >= 35% headroom for game netcode & TCP bursts)
+  // Unlock true 2K 60 FPS (2560x1440 @ 60 FPS, 14-18 Mbps HEVC Enhanced RTMP) when upload >= 22 Mbps & HEVC is active!
   const usableUploadKbps = Math.round(uploadMbps * 1000 * 0.65);
-  let streamBitrateKbps = Math.min(8000, Math.max(2500, Math.round(usableUploadKbps / 500) * 500));
-  let streamResolution: ResolutionId = '1920x1080';
+  const useHevcForStream =
+    recordingFormat === 'hevc-mp4' || hasHevcGpu || input.preferredCodec === 'hevc-mp4';
+  const wants2kStream =
+    (input.goal === 'record-and-stream' || input.goal === 'live-streaming') &&
+    useHevcForStream &&
+    usableUploadKbps >= 13500 &&
+    tier !== 'entry' &&
+    (!input.monitorWidth || input.monitorWidth >= 2400);
+
+  let streamBitrateKbps = Math.min(
+    wants2kStream ? 18000 : 8000,
+    Math.max(2500, Math.round(usableUploadKbps / 500) * 500)
+  );
+  let streamResolution: ResolutionId = wants2kStream ? '2560x1440' : '1920x1080';
   let streamFps: 30 | 60 = 60;
+  let streamVideoCodec: StreamDestinationConfig['streamVideoCodec'] = wants2kStream
+    ? 'hevc'
+    : useHevcForStream && input.goal !== 'competitive-fps'
+      ? 'hevc'
+      : 'h264';
 
   if (streamBitrateKbps < 4000 || tier === 'entry') {
     streamResolution = '1280x720';
     streamBitrateKbps = Math.min(streamBitrateKbps, 4500);
     streamFps = streamBitrateKbps < 3000 ? 30 : 60;
+    streamVideoCodec = 'h264';
+  } else if (wants2kStream) {
+    streamResolution = '2560x1440';
+    streamBitrateKbps = Math.min(18000, Math.max(14000, streamBitrateKbps));
+    streamFps = 60;
+    streamVideoCodec = 'hevc';
   } else if (streamBitrateKbps >= 7500 && (tier === 'flagship' || tier === 'enthusiast')) {
     streamResolution = '1920x1080';
     streamBitrateKbps = Math.min(8000, streamBitrateKbps);
@@ -272,10 +395,17 @@ export function computeAutoConfigRecommendation(
 
   const captureModeLabel =
     captureMode === 'native-gpu-ffmpeg'
-      ? 'Native FFmpeg GPU'
+      ? 'Native DXGI GPU Engine'
       : captureMode === 'direct-game'
         ? 'Direct Game Capture (Zero-Copy)'
         : 'Studio Scene Compositor';
+
+  const codecDisplay =
+    nativeCodec === 'av1-8bit'
+      ? `AV1 Hardware (${vendorLabel})`
+      : nativeCodec === 'hevc-8bit'
+        ? `H.265 / HEVC MP4 (${vendorLabel})`
+        : `H.264 Hardware MP4 (${vendorLabel})`;
 
   const reasons: AutoConfigReason[] = [
     {
@@ -283,7 +413,7 @@ export function computeAutoConfigRecommendation(
       value: captureModeLabel,
       rationale:
         captureMode === 'native-gpu-ffmpeg'
-          ? 'Runs outside Electron directly on hardware encoder for minimal FPS impact.'
+          ? 'Captures directly in GPU VRAM via DXGI Desktop Duplication for locked 60–120 FPS.'
           : captureMode === 'direct-game'
             ? 'Bypasses 2D canvas re-draws to lock 60/120 FPS capture.'
             : 'Composites webcam, alerts, and overlays for live broadcast.',
@@ -293,47 +423,60 @@ export function computeAutoConfigRecommendation(
       value: `${resolution} · ${fps} FPS · ${videoBitrateMbps} Mbps`,
       rationale: isSlowDisk
         ? `Bitrate capped for ${ssdMBps} MB/s drive stability (~${estimatedDiskGBPerHour} GB/hr).`
-        : `Tuned for ${tierLabels[tier]} (~${estimatedDiskGBPerHour} GB/hr on SSD).`,
+        : `Matched to ${tierLabels[tier]}${monitorHz ? ` & ${monitorHz}Hz display` : ''} (~${estimatedDiskGBPerHour} GB/hr on SSD).`,
     },
     {
       label: 'Hardware Codec',
-      value: `${recordingFormat.toUpperCase()} (${vendorLabel})`,
-      rationale: hasAv1Gpu
-        ? 'Dedicated AV1 hardware encoder detected — 40% smaller files at higher clarity.'
-        : hasHevcGpu
-          ? 'Hardware HEVC detected — sharper motion than H.264 at equal bitrate.'
-          : 'Universal H.264 GPU encoding for instant editing & zero playback friction.',
+      value: codecDisplay,
+      rationale:
+        nativeCodec === 'h264-8bit'
+          ? 'Lowest GPU encode overhead & 100% instant hardware playback in every Windows player & editor.'
+          : nativeCodec === 'av1-8bit'
+            ? 'Verified AV1 hardware silicon — 40% smaller archive masters at high clarity.'
+            : 'Native H.265 / HEVC (.mp4) hardware GPU encoding — 40% sharper 2K60 quality & smaller MP4 files.',
     },
     {
       label: 'Live Stream Profile',
-      value: `${streamResolution} · ${streamFps} FPS · ${(streamBitrateKbps / 1000).toFixed(1)} Mbps`,
+      value: `${streamResolution} · ${streamFps} FPS · ${(streamBitrateKbps / 1000).toFixed(1)} Mbps (${streamVideoCodec === 'hevc' ? 'H.265' : 'H.264'})`,
       rationale: `Leaves 35% upload headroom on your ${uploadMbps} Mbps uplink so game ping stays low.`,
     },
   ];
 
   const settingsPatch: Partial<StudioSettings> = {
+    activePresetId: 'custom',
     resolution,
     fps,
     videoBitrateKbps: Math.round(videoBitrateMbps * 1000),
     format: recordingFormat,
     recordingCaptureMode: captureMode,
     nativeGpuDirectCapture: captureMode === 'native-gpu-ffmpeg',
-    nativeGpuCaptureCodec: hasAv1Gpu ? 'av1-8bit' : 'h264-8bit',
+    nativeGpuCaptureCodec: nativeCodec,
+    recordingContainerMode: containerMode,
+    crashSafeFragmentedMp4: true,
+    autoDeleteMkvAfterRemux: true,
     hardwareEncoder: vendor,
     nvencProfile: 'safe-gaming',
+    hdrToneMapping: 'off',
     rateControl: input.goal === 'live-streaming' ? 'CBR' : 'CQP',
-    cqLevel: tier === 'flagship' ? 21 : 22,
+    cqLevel: tier === 'flagship' ? 20 : 21,
     downscaleFilter: 'bilinear',
+    zeroCopyCapture: true,
+    gameModePriority: true,
     lowOverheadPreviewWhileRecording: true,
     autoPausePreviewWhileGaming: true,
     replayBufferSeconds,
     recordSystemAudio: true,
+    ...(typeof input.primaryMonitorIndex === 'number' && input.primaryMonitorIndex >= 0
+      ? { selectedMonitorIndex: input.primaryMonitorIndex }
+      : {}),
   };
 
   const streamPatch: Partial<StreamDestinationConfig> = {
     resolution: streamResolution,
     fps: streamFps,
     bitrateKbps: streamBitrateKbps,
+    streamVideoCodec,
+    useNativeGpuStream: captureMode === 'native-gpu-ffmpeg',
     adaptiveBitrate: true,
     autoReconnect: true,
   };

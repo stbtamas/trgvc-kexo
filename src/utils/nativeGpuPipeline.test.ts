@@ -27,7 +27,11 @@ test('buildDdagrabFilterGraph includes explicit monitor output_idx and keeps nat
   });
   assert.equal(res.staysInVram, true);
   assert.equal(res.usesGpuVramScaling, false);
-  assert.ok(res.filterGraph.includes('ddagrab=output_idx=2:framerate=60:draw_mouse=1:output_fmt=x2bgr10[vout]'));
+  assert.ok(
+    res.filterGraph.includes(
+      'ddagrab=output_idx=2:framerate=60:draw_mouse=1:output_fmt=x2bgr10,setpts=PTS-STARTPTS[vout]'
+    )
+  );
   assert.equal(res.filterGraph.includes('hwdownload'), false);
 });
 
@@ -69,7 +73,7 @@ test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monit
   assert.ok(safeCpu.filterGraph.includes('fast_bilinear'));
 });
 
-test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with wallclock timestamps and deep queues', () => {
+test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes without bursty wallclock timestamps', () => {
   const audio = buildWasapiLoopbackAudioInputs({
     gameAudioPort: 49201,
     micAudioPort: 49202,
@@ -80,8 +84,8 @@ test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with w
   assert.equal(audio.trackCount, 2);
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49201'));
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49202'));
-  assert.ok(audio.inputArgs.includes('+nobuffer+genpts'));
-  assert.ok(audio.inputArgs.includes('-use_wallclock_as_timestamps'));
+  assert.ok(audio.inputArgs.includes('nobuffer'));
+  assert.equal(audio.inputArgs.includes('-use_wallclock_as_timestamps'), false);
   assert.ok(audio.inputArgs.includes('4096'));
   assert.ok(audio.inputArgs.includes('-probesize'));
   assert.ok(audio.inputArgs.includes('32'));
@@ -125,11 +129,12 @@ test('buildNativeGpuStreamPlan supports Enhanced RTMP HEVC 2K60 + async audio sy
   assert.equal(plan.usesGpuVramScaling, true);
   assert.equal(plan.includesLocalMaster, true);
   assert.ok(plan.ffmpegArgs.includes('tee'));
-  assert.ok(plan.ffmpegArgs.includes('-extra_hw_frames'));
+  assert.equal(plan.ffmpegArgs.includes('-extra_hw_frames'), false);
   assert.ok(plan.ffmpegArgs.includes('-max_muxing_queue_size'));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('amix=inputs=2')));
-  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1000')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1')));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('scale_cuda=w=2560:h=1440')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('setpts=PTS-STARTPTS')));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('[f=matroska:onfail=ignore]C:/Videos/live_master.mkv')));
 });
 

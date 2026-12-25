@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { DiskTargetInfo } from '../engine/mediaEngine';
 import {
+  RecordingFormatId,
   RecordingPreset,
   ResolutionId,
   StudioSettings,
@@ -32,6 +33,7 @@ interface SettingsSimplePanelProps {
   authUserName?: string | null;
   autoCloudSync: boolean;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
+  onApply2k60HevcProfile?: () => void;
   onPickDiskDirectory: () => void;
   onOpenAutoConfig?: () => void;
   onSwitchToAdvanced: () => void;
@@ -48,6 +50,28 @@ const SIMPLE_RESOLUTIONS: Array<{ id: ResolutionId; label: string }> = [
 ];
 
 const SIMPLE_FPS_OPTIONS = [30, 60, 120] as const;
+
+const SIMPLE_FORMAT_OPTIONS: Array<{
+  id: RecordingFormatId;
+  label: string;
+  note: string;
+}> = [
+  {
+    id: 'hevc-mp4',
+    label: 'H.265 / HEVC (.mp4)',
+    note: 'Crisp 2K60 · 40% smaller MP4',
+  },
+  {
+    id: 'h264-mp4',
+    label: 'H.264 (.mp4)',
+    note: 'Universal MP4 compatibility',
+  },
+  {
+    id: 'av1-webm',
+    label: 'AV1 (Next-Gen)',
+    note: 'RTX 40/50 · RX 7000 · Arc',
+  },
+];
 
 const SIMPLE_REPLAY_OPTIONS: Array<{ sec: 15 | 30 | 60 | 120 | 300; label: string }> = [
   { sec: 15, label: '15 sec' },
@@ -72,6 +96,7 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
   authUserName,
   autoCloudSync,
   onUpdateSettings,
+  onApply2k60HevcProfile,
   onPickDiskDirectory,
   onOpenAutoConfig,
   onSwitchToAdvanced,
@@ -139,17 +164,18 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
     };
   }, []);
 
-  const smartPresets = useMemo(
-    () =>
-      buildHardwareSmartPresets({
-        hw,
-        isNativeDesktop: desktopEncoders.isNativeDesktop,
-        ffmpegAvailable: desktopEncoders.ffmpegAvailable,
-        gpuEncoders: desktopEncoders.gpuEncoders,
-        ssdWriteMBps: null,
-      }),
-    [desktopEncoders, hw]
-  );
+  const smartPresets = useMemo(() => {
+    const primaryMon = monitors[0] || null;
+    return buildHardwareSmartPresets({
+      hw,
+      isNativeDesktop: desktopEncoders.isNativeDesktop,
+      ffmpegAvailable: desktopEncoders.ffmpegAvailable,
+      gpuEncoders: desktopEncoders.gpuEncoders,
+      ssdWriteMBps: null,
+      monitorWidth: primaryMon?.width ?? null,
+      monitorRefreshHz: primaryMon?.refreshRate ?? null,
+    });
+  }, [desktopEncoders, hw, monitors]);
 
   const captureMode =
     settings.recordingCaptureMode ||
@@ -178,17 +204,30 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                   Pick one option below and Kexo handles resolution, codec, and bitrate automatically.
                 </p>
               </div>
-              {onOpenAutoConfig && (
-                <button
-                  type="button"
-                  data-testid="settings-open-autoconfig-btn"
-                  onClick={onOpenAutoConfig}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Auto-Configure for My PC</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onApply2k60HevcProfile && (
+                  <button
+                    type="button"
+                    data-testid="simple-lock-2k60-hevc-btn"
+                    onClick={onApply2k60HevcProfile}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Lock 2K 60 FPS · H.265 (.mp4)</span>
+                  </button>
+                )}
+                {onOpenAutoConfig && (
+                  <button
+                    type="button"
+                    data-testid="settings-open-autoconfig-btn"
+                    onClick={onOpenAutoConfig}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Auto-Configure for My PC</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -277,6 +316,44 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Video Format & Codec (.mp4) */}
+            <div className="space-y-1.5">
+              <label className="block text-xs text-[#A1A1AA]">
+                Video Format &amp; Hardware Codec
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {SIMPLE_FORMAT_OPTIONS.map((fmt) => {
+                  const active = settings.format === fmt.id;
+                  return (
+                    <button
+                      key={fmt.id}
+                      type="button"
+                      data-testid={`simple-format-${fmt.id}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        onUpdateSettings({
+                          format: fmt.id,
+                          recordingContainerMode:
+                            fmt.id === 'hevc-mp4' || fmt.id === 'h264-mp4'
+                              ? 'hybrid-mp4'
+                              : settings.recordingContainerMode,
+                          activePresetId: 'custom',
+                        })
+                      }
+                      className={`rounded-xl border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-emerald-500/55 bg-emerald-500/10 text-white'
+                          : 'border-white/[0.08] bg-[#0B0B0E] text-[#A1A1AA] hover:border-white/[0.18] hover:text-white'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-white">{fmt.label}</div>
+                      <div className="text-[11px] text-[#A1A1AA] mt-0.5">{fmt.note}</div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

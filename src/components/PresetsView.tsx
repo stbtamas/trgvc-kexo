@@ -91,29 +91,39 @@ export function PresetsView({
     isNativeDesktop: boolean;
     ffmpegAvailable: boolean;
     gpuEncoders: string[];
+    monitorWidth: number | null;
+    monitorRefreshHz: number | null;
   }>({
     isNativeDesktop: Boolean(typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop),
     ffmpegAvailable: false,
     gpuEncoders: [],
+    monitorWidth: null,
+    monitorRefreshHz: null,
   });
   const [showAdvancedCustom, setShowAdvancedCustom] = useState(false);
   const customBuilderRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
-    if (!api?.isNativeDesktop || !api.checkRtmpEngine) return;
+    if (!api?.isNativeDesktop) return;
     let cancelled = false;
-    void api
-      .checkRtmpEngine()
-      .then((res) => {
-        if (cancelled) return;
-        setDesktopProbe({
-          isNativeDesktop: true,
-          ffmpegAvailable: Boolean(res?.available),
-          gpuEncoders: Array.isArray(res?.encoders) ? res.encoders : [],
-        });
-      })
-      .catch(() => {});
+    void Promise.all([
+      api.checkRtmpEngine ? api.checkRtmpEngine().catch(() => null) : Promise.resolve(null),
+      api.listMonitors ? api.listMonitors().catch(() => null) : Promise.resolve(null),
+    ]).then(([rtmp, monRes]) => {
+      if (cancelled) return;
+      const primary =
+        monRes?.ok && Array.isArray(monRes.monitors)
+          ? monRes.monitors.find((m) => m.isPrimary) || monRes.monitors[0] || null
+          : null;
+      setDesktopProbe({
+        isNativeDesktop: true,
+        ffmpegAvailable: Boolean(rtmp?.available),
+        gpuEncoders: Array.isArray(rtmp?.encoders) ? rtmp.encoders : [],
+        monitorWidth: primary?.width ?? null,
+        monitorRefreshHz: primary?.refreshRate ?? null,
+      });
+    });
     return () => {
       cancelled = true;
     };
@@ -167,6 +177,8 @@ export function PresetsView({
         ffmpegAvailable: desktopProbe.ffmpegAvailable,
         gpuEncoders: desktopProbe.gpuEncoders,
         ssdWriteMBps: null,
+        monitorWidth: desktopProbe.monitorWidth,
+        monitorRefreshHz: desktopProbe.monitorRefreshHz,
       }),
     [desktopProbe, hwSnapshot]
   );

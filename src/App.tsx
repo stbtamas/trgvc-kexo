@@ -241,7 +241,9 @@ import { NativeWasapiAudioPipe } from './engine/nativeWasapiAudioPipe';
 import {
   evaluateMidSessionCrashRecovery,
   evaluatePreflightDiskCheck,
+  resolveEffectiveNativeCaptureCodec,
   RUNTIME_CRITICAL_AUTO_STOP_MB,
+  syncCodecSettingsPatch,
 } from './utils/coreStability';
 import {
   createMatchEventMarker,
@@ -286,6 +288,23 @@ function loadInitialState(): StudioState {
       ? parsed.previewSceneId!
       : (mergedScenes[1]?.id ?? mergedScenes[0].id);
 
+    const needsV2172Migration = !window.localStorage.getItem('kexo_2k60_hevc_migrated_v2172');
+    if (needsV2172Migration) {
+      try {
+        window.localStorage.setItem('kexo_2k60_hevc_migrated_v2172', '1');
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    const effectiveFormat = needsV2172Migration ? 'hevc-mp4' : validFormat;
+    const effectiveNativeCodec = needsV2172Migration
+      ? 'hevc-8bit'
+      : resolveEffectiveNativeCaptureCodec({
+          format: effectiveFormat,
+          nativeGpuCaptureCodec: parsed.settings?.nativeGpuCaptureCodec,
+        });
+
     return {
       ...INITIAL_STUDIO_STATE,
       ...parsed,
@@ -300,11 +319,14 @@ function loadInitialState(): StudioState {
               nativeOnlyMode: true,
               recordingCaptureMode: 'native-gpu-ffmpeg' as const,
               nativeGpuDirectCapture: true,
-              recordingContainerMode: 'mkv-auto-remux' as const,
+              recordingContainerMode: 'hybrid-mp4' as const,
             }
           : {}),
-        resolution: validResolution,
-        format: validFormat,
+        resolution: needsV2172Migration ? '2560x1440' : validResolution,
+        fps: needsV2172Migration ? 60 : (parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps),
+        format: effectiveFormat,
+        nativeGpuCaptureCodec: effectiveNativeCodec,
+        ...(needsV2172Migration ? { recordingContainerMode: 'hybrid-mp4' as const } : {}),
         privateHud: {
           ...INITIAL_STUDIO_STATE.settings.privateHud,
           ...(parsed.settings?.privateHud || {}),
@@ -454,9 +476,9 @@ export default function App() {
     loadSavedGameProfiles()
   );
   const [autoApplyGameProfiles, setAutoApplyGameProfiles] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return true;
-    const saved = window.localStorage.getItem('kexo_auto_apply_game_profiles_v1');
-    return saved === null ? true : saved === 'true';
+    if (typeof window === 'undefined') return false;
+    const saved = window.localStorage.getItem('kexo_auto_apply_game_profiles_v2');
+    return saved === null ? false : saved === 'true';
   });
   const [activeCaptureLabel, setActiveCaptureLabel] = useState<string | null>(null);
   const [captureSources, setCaptureSources] = useState<CaptureSourceItem[]>([]);
@@ -1385,14 +1407,11 @@ export default function App() {
               }
             }
 
-            const containerMode = state.settings.recordingContainerMode || 'mkv-auto-remux';
+            const containerMode = state.settings.recordingContainerMode || 'hybrid-mp4';
             const fileExt = resolveNativeContainerExtension(containerMode);
             const gameName = state.settings.activeGameName.trim() || 'Gameplay';
             const named = buildRecordingFilename(gameName, new Date(), fileExt);
-            const preferredCodec =
-              (state.settings.nativeGpuCaptureCodec as string) === 'h264-gpu'
-                ? 'h264-8bit'
-                : state.settings.nativeGpuCaptureCodec || 'h264-8bit';
+            const preferredCodec = resolveEffectiveNativeCaptureCodec(state.settings);
             const plan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
@@ -1430,8 +1449,52 @@ export default function App() {
               nvencProfile: state.settings.nvencProfile || 'safe-gaming',
             });
 
-            // Automatic crash-free Safe Mode fallback (8-bit H.264 GPU + gdigrab + fast_bilinear) if DXGI/10-bit/CUDA crashes on startup
-            const safeFallbackPlan = buildNativeGpuCapturePlan({
+            // Tier 2 Safe Mode fallback: STAY ON 60-120 FPS DXGI ddagrab (8-bit HEVC if requested & available, else H.264 GPU + SDR)
+            // so if AV1/10-bit/scale_cuda fails on startup, Kexo NEVER drops straight to 5 FPS CPU gdigrab!
+            const hasVerifiedHevc = (caps.encoders || []).some((e) => e.startsWith('hevc_'));
+            const safeFallbackCodec =
+              preferredCodec.startsWith('hevc') && hasVerifiedHevc ? 'hevc-8bit' : 'h264-8bit';
+            const ddagrabSafeFallbackPlan = buildNativeGpuCapturePlan({
+              platform: desktopApi.platform,
+              availableEncoders: caps.encoders || [],
+              preferredCodec: safeFallbackCodec,
+              supportsDdagrab: Boolean(caps.supportsDdagrab),
+              supportsScaleCuda: false,
+              forceSafeCpuScale: false,
+              forceGdigrab: false,
+              monitorIndex: monitorIdx,
+              sourceWidth: activeMonitor?.width,
+              sourceHeight: activeMonitor?.height,
+              fps: state.settings.fps,
+              width: outRes.width,
+              height: outRes.height,
+              bitrateKbps: Math.min(36000, state.settings.videoBitrateKbps),
+              rateControl: 'vbr',
+              cqLevel: Math.max(20, state.settings.cqLevel),
+              outputPath: named.filename,
+              crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
+              containerMode,
+              gameAudioPort,
+              micAudioPort,
+              audioInputDevice:
+                wantsGameAudio && hasManualDshowGame
+                  ? state.settings.selectedNativeAudioDevice || undefined
+                  : undefined,
+              commsAudioInputDevice: state.settings.threeTrackAudioEnabled
+                ? state.settings.selectedNativeCommsAudioDevice || undefined
+                : undefined,
+              micAudioInputDevice:
+                wantsMicAudio && hasManualDshowMic
+                  ? state.settings.selectedNativeMicDevice || undefined
+                  : undefined,
+              multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
+              threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
+              hdrMode: 'off',
+              nvencProfile: 'safe-gaming',
+            });
+
+            // Tier 3 Last-Resort fallback: ONLY used if DXGI ddagrab itself cannot initialize (e.g. legacy OS/RDP adapter), capped to 1080p
+            const lastResortGdigrabPlan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
               preferredCodec: 'h264-8bit',
@@ -1443,11 +1506,14 @@ export default function App() {
               sourceWidth: activeMonitor?.width,
               sourceHeight: activeMonitor?.height,
               fps: Math.min(60, state.settings.fps),
-              width: outRes.width,
-              height: outRes.height,
-              bitrateKbps: Math.min(28000, state.settings.videoBitrateKbps),
+              width: Math.min(1920, outRes.width),
+              height:
+                outRes.width > 1920
+                  ? Math.round((outRes.height * 1920) / outRes.width) & ~1
+                  : outRes.height,
+              bitrateKbps: Math.min(20000, state.settings.videoBitrateKbps),
               rateControl: 'vbr',
-              cqLevel: Math.max(20, state.settings.cqLevel),
+              cqLevel: Math.max(21, state.settings.cqLevel),
               outputPath: named.filename,
               crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
               containerMode,
@@ -1476,17 +1542,26 @@ export default function App() {
             const nativeRes = await desktopApi.startGpuCapture({
               filename: named.filename,
               directoryPath: chosenNativeDir,
-              ffmpegArgs: forceSafeThisAttempt ? safeFallbackPlan.ffmpegArgs : plan.ffmpegArgs,
-              fallbackFfmpegArgs: forceSafeThisAttempt ? undefined : safeFallbackPlan.ffmpegArgs,
+              ffmpegArgs: forceSafeThisAttempt
+                ? ddagrabSafeFallbackPlan.ffmpegArgs
+                : plan.ffmpegArgs,
+              fallbackFfmpegArgs: forceSafeThisAttempt
+                ? lastResortGdigrabPlan.ffmpegArgs
+                : ddagrabSafeFallbackPlan.ffmpegArgs,
+              lastResortFfmpegArgs: forceSafeThisAttempt
+                ? undefined
+                : lastResortGdigrabPlan.ffmpegArgs,
               autoRemuxToMp4: containerMode === 'mkv-auto-remux',
               hybridFaststart: containerMode === 'hybrid-mp4',
               deleteMkvAfterRemux: state.settings.autoDeleteMkvAfterRemux !== false,
             });
             if (nativeRes?.ok) {
               const usedSafe = Boolean(forceSafeThisAttempt || nativeRes.usedFallback);
-              const activeLabel = usedSafe
-                ? `${safeFallbackPlan.summaryLabel} (Safe Mode)`
-                : plan.summaryLabel;
+              const activeLabel = nativeRes.usedLastResort
+                ? `${lastResortGdigrabPlan.summaryLabel} (Compatibility Mode)`
+                : usedSafe
+                  ? `${ddagrabSafeFallbackPlan.summaryLabel} (DXGI Safe Mode)`
+                  : plan.summaryLabel;
               nativeGpuCaptureRef.current = {
                 active: true,
                 filename: named.filename,
@@ -1505,7 +1580,7 @@ export default function App() {
               setIsRecording(true);
               flashStatus(
                 nativeRes.usedFallback
-                  ? `Primary GPU capture exited — switched to Safe Mode (${activeLabel}) to protect your game.`
+                  ? `Switched to ${activeLabel} for locked frame rate.`
                   : `Native GPU Capture (${activeLabel}${plan.usesWasapiPipe ? ' · WASAPI Native Audio' : ''}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
               );
               return;
@@ -2460,10 +2535,7 @@ export default function App() {
             const basePlan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
-              preferredCodec:
-                (state.settings.nativeGpuCaptureCodec as string) === 'h264-gpu'
-                  ? 'h264-8bit'
-                  : state.settings.nativeGpuCaptureCodec || 'h264-8bit',
+              preferredCodec: resolveEffectiveNativeCaptureCodec(state.settings),
               supportsDdagrab: Boolean(caps.supportsDdagrab),
               fps: state.settings.fps,
               width: outRes.width,
@@ -4448,7 +4520,21 @@ export default function App() {
       isPaused,
       isLive,
       recordDurationSec,
-      liveFps: studioLiveFps,
+      liveFps: isRecording
+        ? resolveAuthoritativeRecordingFps({
+            isRecording,
+            targetFps: state.settings.fps,
+            webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
+            nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+            previewCanvasFps: studioLiveFps,
+            isDirectOrNativeCapture: Boolean(
+              nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
+            ),
+            recordDurationSec,
+          })
+        : isLive
+          ? liveStats?.fps || streamConfig.fps
+          : state.settings.fps,
       gameName: state.settings.activeGameName,
       hudEnabled: state.settings.privateHud.enabled,
       hudCorner: state.settings.privateHud.corner,
@@ -4677,14 +4763,31 @@ export default function App() {
     ]
   );
 
+  const authoritativeHudFps = isRecording
+    ? resolveAuthoritativeRecordingFps({
+        isRecording,
+        targetFps: state.settings.fps,
+        webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
+        nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+        previewCanvasFps: studioLiveFps,
+        isDirectOrNativeCapture: Boolean(
+          nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
+        ),
+        recordDurationSec,
+      })
+    : isLive
+      ? liveStats?.fps || streamConfig.fps
+      : state.settings.fps;
+
   const { detectedDesktopGame } = useNativeDesktopBridge({
     syncState: {
       isRecording,
       isPaused,
       isLive,
       recordDurationSec,
-      liveFps: studioLiveFps,
-      gameName: state.settings.activeGameName,
+      liveFps: authoritativeHudFps,
+      targetFps: state.settings.fps,
+      gameName: '',
       hudEnabled: state.settings.privateHud.enabled,
       hudCorner: state.settings.privateHud.corner,
       hudOpacity: state.settings.privateHud.opacity,
@@ -4733,8 +4836,8 @@ export default function App() {
     isLive,
     recordDurationSec,
     recordedBytes,
-    liveFps: studioLiveFps,
-    gameName: state.settings.activeGameName,
+    liveFps: authoritativeHudFps,
+    gameName: detectedDesktopGame?.detectedGame || state.settings.activeGameName,
     hotkeyStart: state.settings.hotkeys.startRecord,
     hotkeyPause: state.settings.hotkeys.pauseResume,
     onToggleRecord: handleToggleRecord,
@@ -5586,10 +5689,13 @@ export default function App() {
             flashStatus(`Applied preset "${preset.name}"`);
           }}
           onUpdateSettings={(patch: Partial<StudioSettings>) => {
-            setState((prev) => ({
-              ...prev,
-              settings: { ...prev.settings, ...patch },
-            }));
+            setState((prev) => {
+              const synced = syncCodecSettingsPatch(prev.settings, patch);
+              return {
+                ...prev,
+                settings: { ...prev.settings, ...synced },
+              };
+            });
             flashStatus('Applied hardware optimization profile');
           }}
           onSaveCustomPreset={(presetOrName: string | RecordingPreset, tagline?: string) => {
@@ -5775,11 +5881,42 @@ export default function App() {
           }}
           onClearDiskTarget={handleClearDiskTarget}
           onUpdateSettings={(patch: Partial<StudioSettings>) =>
+            setState((prev) => {
+              const synced = syncCodecSettingsPatch(prev.settings, patch);
+              return {
+                ...prev,
+                settings: { ...prev.settings, ...synced },
+              };
+            })
+          }
+          onApply2k60HevcProfile={() => {
             setState((prev) => ({
               ...prev,
-              settings: { ...prev.settings, ...patch },
-            }))
-          }
+              settings: {
+                ...prev.settings,
+                resolution: '2560x1440',
+                fps: 60,
+                format: 'hevc-mp4',
+                nativeGpuCaptureCodec: 'hevc-8bit',
+                recordingContainerMode: 'hybrid-mp4',
+                recordingCaptureMode: 'native-gpu-ffmpeg',
+                nativeGpuDirectCapture: true,
+                rateControl: 'CQP',
+                cqLevel: 20,
+                videoBitrateKbps: 28000,
+                activePresetId: 'custom',
+              },
+            }));
+            setStreamConfig((prev) => ({
+              ...prev,
+              resolution: '2560x1440',
+              fps: 60,
+              streamVideoCodec: 'hevc',
+              bitrateKbps: Math.max(14000, Math.min(24000, prev.bitrateKbps >= 14000 ? prev.bitrateKbps : 18000)),
+              useNativeGpuStream: true,
+            }));
+            flashStatus('Locked Recording & Live Stream to 2K 60 FPS · H.265 / HEVC (.mp4)');
+          }}
           onOpenAutoConfig={() => setAutoConfigOpen(true)}
           onResetStudio={() => {
             setState(INITIAL_STUDIO_STATE);
@@ -5866,10 +6003,13 @@ export default function App() {
         isRecording={isRecording}
         activeCaptureLabel={activeCaptureLabel}
         onUpdateSettings={(patch) => {
-          setState((prev) => ({
-            ...prev,
-            settings: { ...prev.settings, ...patch },
-          }));
+          setState((prev) => {
+            const synced = syncCodecSettingsPatch(prev.settings, patch);
+            return {
+              ...prev,
+              settings: { ...prev.settings, ...synced },
+            };
+          });
         }}
         onOpenCaptureSourcePicker={() => {
           const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
@@ -5955,10 +6095,13 @@ export default function App() {
           null
         }
         onApplyRecommendation={(settingsPatch, streamPatch, summaryLabel) => {
-          setState((prev) => ({
-            ...prev,
-            settings: { ...prev.settings, ...settingsPatch },
-          }));
+          setState((prev) => {
+            const synced = syncCodecSettingsPatch(prev.settings, settingsPatch);
+            return {
+              ...prev,
+              settings: { ...prev.settings, ...synced },
+            };
+          });
           setStreamConfig((prev) => ({
             ...prev,
             ...streamPatch,
@@ -6025,7 +6168,7 @@ export default function App() {
         onToggleAutoApply={(enabled) => {
           setAutoApplyGameProfiles(enabled);
           try {
-            window.localStorage.setItem('kexo_auto_apply_game_profiles_v1', String(enabled));
+            window.localStorage.setItem('kexo_auto_apply_game_profiles_v2', String(enabled));
           } catch {
             // ignore
           }

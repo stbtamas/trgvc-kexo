@@ -4,11 +4,16 @@ import {
   alignPcmByteLengthForStereoS16le,
   buildComfortSilencePcmChunk,
   computeAdaptiveRemuxTimeoutMs,
+  computeAuthoritativeFfmpegFps,
   CRITICAL_DISK_FLOOR_MB,
   evaluateMidSessionCrashRecovery,
   evaluatePreflightDiskCheck,
+  mapFormatToNativeGpuCodec,
   parseVaultWithBackupFallback,
+  resolveEffectiveNativeCaptureCodec,
   shouldInjectComfortSilence,
+  shouldShowNativeInGameHud,
+  syncCodecSettingsPatch,
 } from './coreStability';
 
 test('evaluatePreflightDiskCheck blocks critically full drives and computes remaining minutes accurately', () => {
@@ -159,3 +164,129 @@ test('parseVaultWithBackupFallback recovers settings when primary JSON is trunca
   assert.equal(normal.recoveredFromCorruption, false);
   assert.equal(normal.vault.kexo_native_recording_dir_v1, 'E:\\FastNVMe');
 });
+
+test('shouldShowNativeInGameHud shows strictly ONLY when a real game process is running and Kexo Studio is unfocused', () => {
+  // Desktop idle (no running game) -> MUST be hidden even if HUD is enabled
+  assert.equal(
+    shouldShowNativeInGameHud({
+      hudEnabled: true,
+      detectedGameTitle: '',
+      isStudioWindowFocused: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowNativeInGameHud({
+      hudEnabled: true,
+      detectedGameTitle: null,
+      isStudioWindowFocused: false,
+    }),
+    false
+  );
+
+  // Game actively running and game is in foreground (!isStudioWindowFocused) -> visible
+  assert.equal(
+    shouldShowNativeInGameHud({
+      hudEnabled: true,
+      detectedGameTitle: 'Counter-Strike 2',
+      isStudioWindowFocused: false,
+    }),
+    true
+  );
+
+  // User Alt-Tabbed into Kexo Studio while game is open -> hidden so overlay never covers Kexo UI
+  assert.equal(
+    shouldShowNativeInGameHud({
+      hudEnabled: true,
+      detectedGameTitle: 'Counter-Strike 2',
+      isStudioWindowFocused: true,
+    }),
+    false
+  );
+
+  // HUD toggled off via F8 -> hidden even in-game
+  assert.equal(
+    shouldShowNativeInGameHud({
+      hudEnabled: false,
+      detectedGameTitle: 'Counter-Strike 2',
+      isStudioWindowFocused: false,
+    }),
+    false
+  );
+});
+
+test('computeAuthoritativeFfmpegFps snaps minor pipe-flush jitter to locked 60/120 FPS while reporting genuine drops', () => {
+  // 59 frames over 0.995s (~59.3 FPS pipe jitter) snaps cleanly to 60 FPS target instead of reading 55-58
+  assert.equal(
+    computeAuthoritativeFfmpegFps({
+      prevFrames: 100,
+      currFrames: 159,
+      prevOutTimeUs: 1_666_666,
+      currOutTimeUs: 2_650_000,
+      prevWallMs: 1000,
+      currWallMs: 1995,
+      targetFps: 60,
+    }),
+    60
+  );
+
+  // 119 frames over 1.00s at 120 FPS target snaps cleanly to 120 FPS (never capped at 55 or 60!)
+  assert.equal(
+    computeAuthoritativeFfmpegFps({
+      prevFrames: 240,
+      currFrames: 359,
+      prevOutTimeUs: 2_000_000,
+      currOutTimeUs: 2_991_666,
+      prevWallMs: 2000,
+      currWallMs: 3000,
+      targetFps: 120,
+    }),
+    120
+  );
+
+  // Genuine encoder overload (42 frames over 1.00s vs 60 FPS target) reports real 42 FPS drop
+  assert.equal(
+    computeAuthoritativeFfmpegFps({
+      prevFrames: 100,
+      currFrames: 142,
+      prevOutTimeUs: 1_666_666,
+      currOutTimeUs: 2_366_666,
+      prevWallMs: 1000,
+      currWallMs: 2000,
+      targetFps: 60,
+    }),
+    42
+  );
+});
+
+test('syncCodecSettingsPatch and resolveEffectiveNativeCaptureCodec keep H.265 (.mp4) format and nativeGpuCaptureCodec 100% synchronized', () => {
+  assert.equal(mapFormatToNativeGpuCodec('hevc-mp4'), 'hevc-8bit');
+  assert.equal(mapFormatToNativeGpuCodec('hevc-mp4', 'hdr10-passthrough'), 'hevc-10bit');
+
+  // Changing Simple Settings format to 'hevc-mp4' automatically updates nativeGpuCaptureCodec to 'hevc-8bit'
+  const fromFormat = syncCodecSettingsPatch(
+    { format: 'h264-mp4', nativeGpuCaptureCodec: 'h264-8bit', hdrToneMapping: 'off' },
+    { format: 'hevc-mp4' }
+  );
+  assert.equal(fromFormat.format, 'hevc-mp4');
+  assert.equal(fromFormat.nativeGpuCaptureCodec, 'hevc-8bit');
+
+  // Changing Advanced nativeGpuCaptureCodec to 'hevc-8bit' updates format to 'hevc-mp4'
+  const fromNative = syncCodecSettingsPatch(
+    { format: 'h264-mp4', nativeGpuCaptureCodec: 'h264-8bit', hdrToneMapping: 'off' },
+    { nativeGpuCaptureCodec: 'hevc-8bit' }
+  );
+  assert.equal(fromNative.format, 'hevc-mp4');
+  assert.equal(fromNative.nativeGpuCaptureCodec, 'hevc-8bit');
+
+  // Legacy mismatched settings where format is 'hevc-mp4' but nativeGpuCaptureCodec remained 'h264-8bit' resolves to 'hevc-8bit'
+  assert.equal(
+    resolveEffectiveNativeCaptureCodec({
+      format: 'hevc-mp4',
+      nativeGpuCaptureCodec: 'h264-8bit',
+      hdrToneMapping: 'off',
+    }),
+    'hevc-8bit'
+  );
+});
+

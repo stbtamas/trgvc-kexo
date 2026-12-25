@@ -67,11 +67,13 @@ export function selectBestGpuCaptureEncoder(
   }
 
   if (
+    preferredCodec === 'hevc-8bit' ||
     preferredCodec === 'hevc-10bit' ||
     preferredCodec === 'av1-10bit' ||
     preferredCodec === 'av1-8bit'
   ) {
-    const bitDepth: 8 | 10 = preferredCodec === 'av1-8bit' ? 8 : 10;
+    const bitDepth: 8 | 10 =
+      preferredCodec === 'hevc-8bit' || preferredCodec === 'av1-8bit' ? 8 : 10;
     if (has('hevc_nvenc')) return { encoder: 'hevc_nvenc', bitDepth };
     if (has('hevc_amf')) return { encoder: 'hevc_amf', bitDepth };
     if (has('hevc_qsv')) return { encoder: 'hevc_qsv', bitDepth };
@@ -216,6 +218,10 @@ export function buildNativeGpuCapturePlan(opts: {
       args.push('-map', `${i}:a:0`);
     }
   } else if (captureBackend === 'gdigrab') {
+    // Legacy GDI BitBlt cannot sustain 1440p/4K 60+ FPS during DX12 gameplay; cap last-resort gdigrab output to 1080p max
+    const gdiW = safeW > 1920 ? 1920 : safeW;
+    const gdiH = safeW > 1920 ? Math.round((safeH * 1920) / safeW) & ~1 : safeH;
+    const gdiFps = Math.min(60, safeFps);
     args.push(
       '-thread_queue_size',
       '2048',
@@ -224,13 +230,13 @@ export function buildNativeGpuCapturePlan(opts: {
       '-f',
       'gdigrab',
       '-framerate',
-      String(safeFps),
+      String(gdiFps),
       '-draw_mouse',
       '1',
       '-i',
       'desktop',
       '-vf',
-      `scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}`
+      `scale=${gdiW}:${gdiH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat},setpts=PTS-STARTPTS`
     );
     if (audioPlan.trackCount > 0) {
       args.push('-map', `${videoInputIndex}:v:0`);
@@ -269,11 +275,11 @@ export function buildNativeGpuCapturePlan(opts: {
   }
 
   if (audioPlan.trackCount > 0 || captureBackend === 'avfoundation') {
-    // OBS-grade asynchronous audio resampling absorbs soundcard-vs-GPU crystal clock drift over multi-hour
-    // sessions so FFmpeg's A/V interleaver NEVER blocks ddagrab or stutters video after 2-5 minutes!
+    // Gentle 1-sample/sec asynchronous drift compensation keeps multi-hour sessions lip-synced
+    // without hard timestamp jumps that block ddagrab frame pacing.
     args.push(
       '-af',
-      'aresample=async=1000:min_hard_comp=0.100000:first_pts=0',
+      'aresample=async=1',
       '-c:a',
       'aac',
       '-b:a',
@@ -286,11 +292,6 @@ export function buildNativeGpuCapturePlan(opts: {
     if (audioPlan.metadataArgs.length > 0) {
       args.push(...audioPlan.metadataArgs);
     }
-  }
-
-  if (captureBackend === 'ddagrab') {
-    // Expand D3D11VA/NVENC VRAM surface pool so high-motion scenes never exhaust GPU surfaces mid-recording
-    args.push('-extra_hw_frames', '16');
   }
 
   args.push('-c:v', encoder);
@@ -417,9 +418,15 @@ export function buildNativeGpuCapturePlan(opts: {
   if (useMkv) {
     args.push('-f', 'matroska', opts.outputPath);
   } else if (opts.containerMode === 'hybrid-mp4') {
+    if (encoder.startsWith('hevc_')) {
+      args.push('-tag:v', 'hvc1');
+    }
     const hybrid = resolveHybridMp4Config(opts.crashSafeFragmented);
     args.push('-movflags', hybrid.movflags, '-f', 'mp4', opts.outputPath);
   } else {
+    if (encoder.startsWith('hevc_')) {
+      args.push('-tag:v', 'hvc1');
+    }
     if (opts.crashSafeFragmented) {
       args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof');
     } else {

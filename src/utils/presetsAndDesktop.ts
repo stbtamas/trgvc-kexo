@@ -10,6 +10,7 @@ import {
   StoragePresetId,
   StudioSettings,
 } from '../types/studio';
+import { mapFormatToNativeGpuCodec, syncCodecSettingsPatch } from './coreStability';
 import { getResolutionSpec, sanitizeCustomDimension } from './gameDetection';
 
 export type DesktopPlatform = 'windows' | 'macos' | 'linux';
@@ -429,6 +430,7 @@ function buildTierPreset(
       resolution: recipe.resId,
       fps: cfg.fps,
       format: cfg.format,
+      nativeGpuCaptureCodec: mapFormatToNativeGpuCodec(cfg.format, 'off'),
       storagePreset: cfg.storagePreset,
       videoBitrateKbps: cfg.bitrate,
       rateControl: cfg.rateControl,
@@ -488,9 +490,10 @@ export function applyRecordingPreset(
   current: StudioSettings,
   preset: RecordingPreset
 ): StudioSettings {
+  const syncedPatch = syncCodecSettingsPatch(current, preset.settings);
   return {
     ...current,
-    ...preset.settings,
+    ...syncedPatch,
     activePresetId: preset.id,
   };
 }
@@ -548,6 +551,11 @@ export function buildCustomPresetFromInput(input: CustomPresetInput): RecordingP
       customHeight,
       fps: safeFps,
       format: input.format,
+      nativeGpuCaptureCodec: mapFormatToNativeGpuCodec(input.format, 'off'),
+      recordingContainerMode:
+        input.format === 'hevc-mp4' || input.format === 'h264-mp4'
+          ? 'hybrid-mp4'
+          : 'mkv-auto-remux',
       storagePreset: input.storagePreset,
       videoBitrateKbps: safeBitrate,
       rateControl: input.rateControl,

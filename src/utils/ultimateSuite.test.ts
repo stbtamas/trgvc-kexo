@@ -136,11 +136,11 @@ test('buildNativeGpuCapturePlan places Windows dshow audio input before filter_c
   assert.ok(plan.ffmpegArgs.includes('audio=Stereo Mix (Realtek)'));
   assert.ok(plan.ffmpegArgs.includes('0:a:0'));
   assert.ok(plan.ffmpegArgs.includes('aac'));
-  assert.ok(plan.ffmpegArgs.includes('-extra_hw_frames'));
-  assert.ok(plan.ffmpegArgs.includes('16'));
+  assert.equal(plan.ffmpegArgs.includes('-extra_hw_frames'), false);
   assert.ok(plan.ffmpegArgs.includes('-max_muxing_queue_size'));
   assert.ok(plan.ffmpegArgs.includes('4096'));
-  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1000')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1')));
+  assert.ok(plan.ffmpegArgs[fcIdx + 1].includes('setpts=PTS-STARTPTS'));
 });
 
 test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network congestion, warmup grace, and healthy states', () => {
@@ -299,3 +299,32 @@ test('buildWordPopCaptionWindows & mergeUnifiedChatFeeds sync words and deduplic
   assert.equal(hudLines[0].tag, 'TW');
   assert.equal(hudLines[1].tag, 'YT');
 });
+
+test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) with official -tag:v hvc1 FourCC tag', () => {
+  const sel = selectBestGpuCaptureEncoder(['h264_nvenc', 'hevc_nvenc'], 'hevc-8bit');
+  assert.equal(sel.encoder, 'hevc_nvenc');
+  assert.equal(sel.bitDepth, 8);
+
+  const plan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    preferredCodec: 'hevc-8bit',
+    supportsDdagrab: true,
+    containerMode: 'hybrid-mp4',
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 28000,
+    cqLevel: 20,
+    outputPath: 'D:\\Captures\\Gameplay_2K60.mp4',
+    crashSafeFragmented: true,
+  });
+
+  assert.equal(plan.encoder, 'hevc_nvenc');
+  assert.equal(plan.bitDepth, 8);
+  assert.equal(plan.pixelFormat, 'nv12');
+  const tagIdx = plan.ffmpegArgs.indexOf('-tag:v');
+  assert.ok(tagIdx > 0, 'Expected -tag:v hvc1 flag for HEVC .mp4');
+  assert.equal(plan.ffmpegArgs[tagIdx + 1], 'hvc1');
+});
+

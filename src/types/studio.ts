@@ -90,7 +90,12 @@ export interface PrivateHudConfig {
   showInGameChat?: boolean;
 }
 
-export type NativeGpuCaptureCodec = 'av1-10bit' | 'av1-8bit' | 'hevc-10bit' | 'h264-8bit';
+export type NativeGpuCaptureCodec =
+  | 'av1-10bit'
+  | 'av1-8bit'
+  | 'hevc-10bit'
+  | 'hevc-8bit'
+  | 'h264-8bit';
 
 export type VocalChainPresetId = 'off' | 'crisp' | 'broadcast' | 'esports';
 

@@ -9,6 +9,7 @@ export interface NativeDesktopSyncState {
   isLive: boolean;
   recordDurationSec: number;
   liveFps: number;
+  targetFps?: number;
   gameName: string;
   hudEnabled: boolean;
   hudCorner: string;
@@ -230,6 +231,7 @@ export interface NativeDesktopBridgeApi {
     directoryPath?: string;
     ffmpegArgs: string[];
     fallbackFfmpegArgs?: string[];
+    lastResortFfmpegArgs?: string[];
     autoRemuxToMp4?: boolean;
     hybridFaststart?: boolean;
     deleteMkvAfterRemux?: boolean;
@@ -238,6 +240,7 @@ export interface NativeDesktopBridgeApi {
     filePath?: string;
     encoder?: string;
     usedFallback?: boolean;
+    usedLastResort?: boolean;
     fallbackReason?: string;
     error?: string;
   }>;
@@ -485,6 +488,7 @@ export function useNativeDesktopBridge({
     syncState.isPaused,
     syncState.isRecording,
     syncState.liveFps,
+    syncState.targetFps,
     syncState.micMuted,
     syncState.privacyShieldActive,
     syncState.recordDurationSec,

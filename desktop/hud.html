@@ -192,7 +192,9 @@
           const healthWarn = document.getElementById('healthWarn');
           const chatBox = document.getElementById('chatBox');
 
-          const opacity = typeof st.hudOpacity === 'number' ? Math.max(0.35, Math.min(1, st.hudOpacity)) : 0.92;
+          const rawOp = typeof st.hudOpacity === 'number' ? st.hudOpacity : 0.92;
+          const normOp = rawOp > 1 ? rawOp / 100 : rawOp;
+          const opacity = Math.max(0.35, Math.min(1, normOp));
           el.style.opacity = opacity.toFixed(2);
 
           el.className = 'hud';
@@ -221,12 +223,15 @@
 
           const parts = [];
           if (st.resolutionLabel) parts.push(st.resolutionLabel);
-          if (st.hudShowFps !== false) parts.push((st.liveFps || 60) + ' FPS');
+          if (st.hudShowFps !== false) {
+            const fpsVal = Math.max(1, Math.round(st.liveFps || st.targetFps || 60));
+            parts.push(st.isRecording || st.isLive ? fpsVal + ' FPS REC' : fpsVal + ' FPS Target');
+          }
           if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
           if (st.codecLabel) parts.push(st.codecLabel);
           meta.textContent = parts.join(' · ') || 'Kexo Studio';
 
-          const detectedLabel = st.gameName || st.detectedGameTitle || '';
+          const detectedLabel = st.detectedGameTitle || st.gameName || '';
           if (st.hudShowGameName === false) {
             game.textContent = (st.hotkeyStart || 'F9') + ' Rec · ' + (st.hotkeyPause || 'F10') + ' Pause';
           } else {

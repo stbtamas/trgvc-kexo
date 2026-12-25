@@ -125,10 +125,12 @@ export function buildDdagrabFilterGraph(opts: {
   const hdrSuffix = opts.hdrFilterSuffix ? `,${opts.hdrFilterSuffix.replace(/^,/, '')}` : '';
   const isNvenc = opts.encoder.endsWith('_nvenc');
 
-  // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy
+  // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
+  // CRITICAL: `setpts=PTS-STARTPTS` is metadata-only in FFmpeg (zero VRAM download!) and rebases
+  // ddagrab's Windows QPC boot-uptime timestamps to 0.000s so video & PCM audio start in exact lockstep.
   if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt}[${outLabel}]`,
+      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: false,
       staysInVram: true,
     };
@@ -138,7 +140,7 @@ export function buildDdagrabFilterGraph(opts: {
   if (isNvenc && needsScale && opts.supportsScaleCuda && !hdrSuffix && !opts.forceSafeCpuScale) {
     const cudaFmt = opts.bitDepth === 10 ? 'p010le' : 'nv12';
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear[${outLabel}]`,
+      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear,setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
       staysInVram: true,
     };
@@ -146,7 +148,7 @@ export function buildDdagrabFilterGraph(opts: {
 
   // Safe fallback for AMD AMF, Intel QSV, HDR tone-mapping, Safe Mode retry, or builds without scale_cuda
   return {
-    filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat}[${outLabel}]`,
+    filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
     usesGpuVramScaling: false,
     staysInVram: false,
   };
@@ -180,13 +182,12 @@ export function buildWasapiLoopbackAudioInputs(opts: {
   const pushPcmTcpInput = (port: number, title: string) => {
     const idx = labels.length;
     usesWasapiPipe = true;
-    // -use_wallclock_as_timestamps 1 aligns raw headerless s16le arrival PTS with DXGI ddagrab
-    // hardware wallclock timestamps so FFmpeg's muxer never stalls or drops video frames after 2-5 minutes!
+    // Raw 48kHz stereo s16le over TCP has no packet headers: let FFmpeg assign exact sample-counted
+    // PTS starting at 0.000s (matching ddagrab's setpts=PTS-STARTPTS). Never pass -use_wallclock_as_timestamps
+    // on unframed raw TCP PCM, which assigns burst recv() timestamps and stalls CFR muxing to ~5 FPS!
     inputArgs.push(
       '-fflags',
-      '+nobuffer+genpts',
-      '-use_wallclock_as_timestamps',
-      '1',
+      'nobuffer',
       '-probesize',
       '32',
       '-analyzeduration',
@@ -423,15 +424,15 @@ export function buildNativeGpuStreamPlan(opts: {
     filterSegments.push(`[${vIdx}:v]scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}[vout]`);
   }
 
-  // For live stream, mix game + mic cleanly and apply OBS-grade async clock drift compensation (`aresample=async=1000`)
+  // For live stream, mix game + mic cleanly and apply gentle 1-sample/sec crystal clock drift compensation
   if (hasMultipleAudioInputs) {
     const mixInputs = Array.from({ length: audioPlan.trackCount }, (_, i) => `[${i}:a]`).join('');
     filterSegments.push(
-      `${mixInputs}amix=inputs=${audioPlan.trackCount}:duration=longest:dropout_transition=0:normalize=0,aresample=async=1000:min_hard_comp=0.100000:first_pts=0[amix_live]`
+      `${mixInputs}amix=inputs=${audioPlan.trackCount}:duration=longest:dropout_transition=0:normalize=0,aresample=async=1[amix_live]`
     );
   } else if (audioPlan.trackCount === 1) {
     filterSegments.push(
-      `[0:a:0]aresample=async=1000:min_hard_comp=0.100000:first_pts=0[async_a0]`
+      `[0:a:0]aresample=async=1[async_a0]`
     );
   }
 
@@ -441,9 +442,6 @@ export function buildNativeGpuStreamPlan(opts: {
 
   const includesLocalMaster = Boolean(opts.localMasterMkvPath && opts.localMasterMkvPath.trim());
   const pushEncoderArgs = (bitrateKbps: number, isCbr: boolean) => {
-    if (captureBackend === 'ddagrab') {
-      args.push('-extra_hw_frames', '16');
-    }
     args.push('-c:v', encoder);
     if (encoder.endsWith('_nvenc')) {
       args.push(

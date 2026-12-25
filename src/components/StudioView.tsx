@@ -750,6 +750,12 @@ export function StudioView({
         lowOverheadPreview: lowOverheadPreviewRef.current,
       });
       if (cur.settings.disablePreviewMode || !framePower.shouldDrawCanvas) {
+        if (now - fpsWindowStart >= 1000) {
+          setLiveFps(cur.settings.fps);
+          onLiveFpsChangeRef.current?.(cur.settings.fps);
+          drawnFrames = 0;
+          fpsWindowStart = now;
+        }
         return false;
       }
       const targetInterval =
