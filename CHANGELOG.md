@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.17.0] - 2026-12-25
+
+### Added
+- **OBS Studio v30.2–v32 Engine Architecture Upgrades (`obsArchitecture.ts`)**:
+  - **4 Hardware NVENC Tuning Profiles**: Choose between **Safe Gaming (`P1/P2`, zero lookahead / zero B-frames / multipass disabled)**, **Balanced (`P3/P4` quarter-res 2-pass + Spatial AQ)**, **Max Quality (`P4/P5` 16-frame lookahead + Spatial/Temporal AQ)**, and **Dual-NVENC Split Encode (`-split_encode_mode forced` for RTX 4070 Ti+ / RTX 50)**.
+  - **OBS 30.2+ Hybrid MP4 Container Mode**: Records crash-safe fragmented `moof` segments (`frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets`) and automatically soft-finalizes to edit-ready `+faststart` MP4 on stop.
+  - **OBS Dynamic Bitrate (DBR) Hysteresis Controller**: Automatically steps stream bitrate down during upload congestion, holds steady through cooldowns, and recovers smoothly after 12 seconds of clean uplink telemetry.
+  - **Single-Line 3-Tier `R / E / N` Pipeline Telemetry Bar (`StudioStatsBar.tsx`)**: Separates **Rendering Lag (`R`)**, **Encoding Lag (`E`)**, and **Network Drops (`N`)** with live bottleneck diagnostics, alongside expanded OBS WebSocket v5.5 request handlers and audio `sync` offset (`ns` ↔ `ms`) collection import/export.
+- **Core Stability & Auto-Rescue Engine (`coreStability.ts`)**:
+  - **Mid-Session Crash File Rescue & Automatic Continuation**: Classifies unexpected mid-recording DXGI display mode switches (`0x887A0026`), GPU TDR resets (`0x887A0005`), and encoder interrupts—immediately rescuing the recorded footage to Library and auto-spawning a Safe Mode continuation segment.
+  - **Preflight & Live `<300 MB` SSD Free-Space Protection**: Estimates remaining recording minutes before start and auto-finalizes recordings cleanly before a drive runs out of space.
+  - **Adaptive Marathon Remux Timeouts & Self-Healing `.bak` Settings Vault**: Scales lossless MKV→MP4 / Hybrid MP4 finalization timeouts up to 10 minutes for 50 GB+ marathon files and maintains a rolling `kexo-studio-storage.json.bak` backup with automatic corruption recovery and USB mic hot-plug reconnection.
+- **Dedicated Off-Main-Thread `AudioWorklet` WASAPI PCM Engine**: Upgraded `NativeWasapiAudioPipe` from main-thread `ScriptProcessorNode` to a real-time `AudioWorkletNode` (with automatic fallback) so UI renders and V8 garbage collection never delay audio packets during multi-hour sessions.
+
+### Fixed
+- **Recorded Video Lagging / Stuttering After the First Few Minutes**:
+  - Aligned raw headerless WASAPI TCP `s16le` audio streams to real system arrival timestamps (`-use_wallclock_as_timestamps 1 -fflags +nobuffer+genpts -thread_queue_size 4096`) and added OBS-grade asynchronous clock drift compensation (`-af aresample=async=1000:min_hard_comp=0.100000:first_pts=0`) so soundcard-vs-GPU crystal clock skew never stalls FFmpeg's muxer or drops video frames after 2–5 minutes.
+  - Expanded D3D11VA/NVENC VRAM surface headroom (`-extra_hw_frames 16`) and muxer interleave buffers (`-max_muxing_queue_size 4096`), bounded Safe Gaming CQP burst ceilings (`1.35×` maxrate), enforced strict 4-byte stereo `s16le` PCM frame alignment (`384 KB` socket buffer), and raised comfort-silence injection to a disconnect-only `950 ms` threshold so minor DX12 load-screen jitter never injects extra audio samples.
+- **Periodic In-Game Lag Spikes While Recording (Even on Recommended Preset)**:
+  - Replaced Windows verbose `tasklist /V` polling (which locked Win32 window stations for 400–900 ms every 2.5 s) with lightweight non-verbose `tasklist /FO CSV /NH` (`<12 ms`), throttled background game polling to 12 s while recording/streaming, and disabled `desktopCapturer.getSources` DWM window thumbnail scans during active capture.
+  - Cached and throttled `nvidia-smi` GPU telemetry spawns (`12 s` TTL during capture, `4 s` renderer poll) to prevent 1.5 s NVML driver spikes, deduplicated HUD `setBounds` calls to eliminate DWM composition stalls, and switched Studio preview to a true `0 Hz` idle sleep (`750 ms` timer instead of 144–240 Hz `requestAnimationFrame`) while Native GPU capture is active.
+  - Re-tuned **Optimal for Your PC (Recommended)**, Auto-Config Wizard, and default Studio settings (`Safe Gaming P1/P2`, `CQ 21–22`, `24 Mbps` balanced ceiling, `bilinear`/`bicubic` scaling, and `autoPausePreviewWhileGaming: true`).
+- **Game Crashes & GPU Encoder Overload Errors**: Removed unsafe Chromium GPU flags (`ignore-gpu-blocklist`, `enable-zero-copy`, `AllowWgc*`), removed `PRIORITY_ABOVE_NORMAL` thread starvation on Electron/FFmpeg processes, switched `scale_cuda` from heavy `lanczos` to `bilinear`, enforced 8-bit `nv12` on SDR recordings, and added automatic 1-click Safe Mode (`gdigrab` + `h264-8bit`) fallback.
+- **GitHub Actions macOS Universal `.dmg` Packaging Failure**: Added `package:mac:dir` script in `desktop/package.json` with explicit `--publish never` and updated `.github/workflows/build-native-apps.yml` so `electron-builder.yml` resolves cleanly from `desktop/` on macOS runners.
+
+---
+
 ## [2.16.0] - 2026-12-25
 
 ### Added

@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.16.0';
+const APP_VERSION = '2.17.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -468,8 +468,27 @@ function sampleCpuPercent() {
   return Math.max(0, Math.min(100, Math.round((1 - diffIdle / diffTotal) * 100)));
 }
 
+let cachedNvidiaTelemetry = null;
+let lastNvidiaTelemetryTs = 0;
+let inFlightNvidiaPromise = null;
+
 function queryNvidiaGpuTelemetry() {
-  return new Promise((resolve) => {
+  const now = Date.now();
+  // Throttle nvidia-smi spawns aggressively while recording/streaming (12s TTL vs 5s idle)
+  // because spawning nvidia-smi.exe every 1.5s wakes NVML kernel locks and causes DX12 micro-stutters!
+  const isCapturingNow = Boolean(
+    activeGpuCaptureStats.active ||
+      activeGpuStreamStats.active ||
+      (typeof liveState === 'object' && liveState && (liveState.isRecording || liveState.isLive))
+  );
+  const minIntervalMs = isCapturingNow ? 12000 : 5000;
+  if (lastNvidiaTelemetryTs > 0 && now - lastNvidiaTelemetryTs < minIntervalMs) {
+    return Promise.resolve(cachedNvidiaTelemetry);
+  }
+  if (inFlightNvidiaPromise) {
+    return inFlightNvidiaPromise;
+  }
+  inFlightNvidiaPromise = new Promise((resolve) => {
     execFile(
       'nvidia-smi',
       [
@@ -478,14 +497,16 @@ function queryNvidiaGpuTelemetry() {
       ],
       { windowsHide: true, timeout: 1200 },
       (err, stdout) => {
+        lastNvidiaTelemetryTs = Date.now();
+        inFlightNvidiaPromise = null;
         if (err || !stdout) {
-          resolve(null);
+          resolve(cachedNvidiaTelemetry);
           return;
         }
         const firstLine = stdout.trim().split(/\r?\n/)[0] || '';
         const parts = firstLine.split(',').map((s) => s.trim());
         if (parts.length < 5) {
-          resolve(null);
+          resolve(cachedNvidiaTelemetry);
           return;
         }
         const gpuName = parts[0] || '';
@@ -493,16 +514,18 @@ function queryNvidiaGpuTelemetry() {
         const gpuTempC = Number(parts[2]);
         const vramUsedMb = Number(parts[3]);
         const vramTotalMb = Number(parts[4]);
-        resolve({
+        cachedNvidiaTelemetry = {
           gpuName,
           gpuLoadPct: Number.isFinite(gpuLoadPct) ? Math.round(gpuLoadPct) : null,
           gpuTempC: Number.isFinite(gpuTempC) ? Math.round(gpuTempC) : null,
           vramUsedGb: Number.isFinite(vramUsedMb) ? Math.round((vramUsedMb / 1024) * 10) / 10 : null,
           vramTotalGb: Number.isFinite(vramTotalMb) ? Math.round((vramTotalMb / 1024) * 10) / 10 : null,
-        });
+        };
+        resolve(cachedNvidiaTelemetry);
       }
     );
   });
+  return inFlightNvidiaPromise;
 }
 
 function isAllowedFfmpegUrl(rawUrl) {
@@ -1564,6 +1587,8 @@ function sendHotkeyToStudio(action) {
   }
 }
 
+let lastHudBoundsKey = '';
+
 function positionHudWindow() {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const display = screen.getPrimaryDisplay();
@@ -1579,6 +1604,10 @@ function positionHudWindow() {
   const corner = String(liveState.hudCorner || 'top-right');
   const targetX = corner.includes('left') ? x + margin : x + width - hudW - margin;
   const targetY = corner.includes('bottom') ? y + height - hudH - margin : y + margin;
+  const nextBoundsKey = `${targetX},${targetY},${hudW},${hudH}`;
+  // Avoid calling setBounds every second when timer ticks — redundant setBounds triggers DWM composition stalls
+  if (nextBoundsKey === lastHudBoundsKey) return;
+  lastHudBoundsKey = nextBoundsKey;
   hudWindow.setBounds({ x: targetX, y: targetY, width: hudW, height: hudH });
 }
 
@@ -1587,9 +1616,9 @@ function startHudTopmostHeartbeat() {
   hudTopmostTimer = setInterval(() => {
     if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
       hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-      hudWindow.setIgnoreMouseEvents(true);
+      hudWindow.setIgnoreMouseEvents(true, { forward: true });
     }
-  }, 4000);
+  }, 15000);
 }
 
 function stopHudTopmostHeartbeat() {
@@ -1601,6 +1630,7 @@ function stopHudTopmostHeartbeat() {
 
 function destroyHudWindow() {
   stopHudTopmostHeartbeat();
+  lastHudBoundsKey = '';
   if (hudWindow && !hudWindow.isDestroyed()) {
     try {
       hudWindow.hide();
@@ -1632,6 +1662,19 @@ function emitDetectedGameUpdate() {
 function startGameDetectionLoop() {
   if (gameDetectTimer) return;
   let lastSignature = '';
+  let scanInFlight = false;
+
+  const scheduleNextScan = () => {
+    if (isQuitting) return;
+    const isCapturingNow = Boolean(
+      activeGpuCaptureStats.active ||
+        activeGpuStreamStats.active ||
+        (liveState && (liveState.isRecording || liveState.isLive))
+    );
+    // Slow background process polling to 12s while recording/streaming so games experience zero OS polling jitter
+    const nextDelayMs = isCapturingNow ? 12000 : 3500;
+    gameDetectTimer = setTimeout(scan, nextDelayMs);
+  };
 
   const applyDetectedList = (foundGames) => {
     const primary = foundGames[0] || null;
@@ -1651,11 +1694,24 @@ function startGameDetectionLoop() {
 
   const scan = () => {
     if (isQuitting) return;
+    if (scanInFlight) {
+      scheduleNextScan();
+      return;
+    }
+    const isCapturingNow = Boolean(
+      activeGpuCaptureStats.active ||
+        activeGpuStreamStats.active ||
+        (liveState && (liveState.isRecording || liveState.isLive))
+    );
+    scanInFlight = true;
+
     if (IS_WIN) {
+      // CRITICAL: Never pass `/V` (verbose) to `tasklist`! `/V` queries Win32 window stations across all
+      // processes via RPC (~400-900ms kernel stall causing periodic game stutters). Non-verbose `/FO CSV /NH` finishes in <12ms!
       execFile(
         'tasklist',
-        ['/V', '/FO', 'CSV', '/NH'],
-        { windowsHide: true, timeout: 4000, maxBuffer: 4 * 1024 * 1024 },
+        ['/FO', 'CSV', '/NH'],
+        { windowsHide: true, timeout: 2500, maxBuffer: 2 * 1024 * 1024 },
         (err, stdout) => {
           const foundMap = new Map();
           if (!err && stdout) {
@@ -1665,19 +1721,19 @@ function startGameDetectionLoop() {
               if (!line) continue;
               const cols = parseCsvLine(line);
               const proc = (cols[0] || '').trim();
-              const winTitle = (cols[8] || '').trim();
-              const inferred = inferDesktopGameFromProcess(proc, winTitle);
+              const inferred = inferDesktopGameFromProcess(proc, '');
               if (inferred && !foundMap.has(inferred.toLowerCase())) {
                 foundMap.set(inferred.toLowerCase(), {
                   title: inferred,
                   processName: proc,
-                  windowTitle: cleanDesktopWindowTitle(winTitle) || null,
+                  windowTitle: null,
                 });
               }
             }
           }
-          // Fallback: also check open window titles via desktopCapturer if tasklist missed a custom launcher game
-          if (foundMap.size === 0) {
+          // Fallback: ONLY check window titles via desktopCapturer when NOT recording/streaming
+          // (desktopCapturer.getSources enumerates DWM window thumbnails and can micro-stutter active DX12 games).
+          if (foundMap.size === 0 && !isCapturingNow) {
             desktopCapturer
               .getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } })
               .then((sources) => {
@@ -1693,16 +1749,28 @@ function startGameDetectionLoop() {
                 }
                 applyDetectedList(Array.from(foundMap.values()));
               })
-              .catch(() => applyDetectedList(Array.from(foundMap.values())));
+              .catch(() => applyDetectedList(Array.from(foundMap.values())))
+              .finally(() => {
+                scanInFlight = false;
+                scheduleNextScan();
+              });
           } else {
             applyDetectedList(Array.from(foundMap.values()));
+            scanInFlight = false;
+            scheduleNextScan();
           }
         }
       );
       return;
     }
 
-    // macOS & Linux: scan visible window titles for running games
+    if (isCapturingNow) {
+      scanInFlight = false;
+      scheduleNextScan();
+      return;
+    }
+
+    // macOS & Linux: scan visible window titles for running games when idle
     desktopCapturer
       .getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } })
       .then((sources) => {
@@ -1719,16 +1787,19 @@ function startGameDetectionLoop() {
         }
         applyDetectedList(Array.from(foundMap.values()));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        scanInFlight = false;
+        scheduleNextScan();
+      });
   };
 
   scan();
-  gameDetectTimer = setInterval(scan, 2500);
 }
 
 function stopGameDetectionLoop() {
   if (gameDetectTimer) {
-    clearInterval(gameDetectTimer);
+    clearTimeout(gameDetectTimer);
     gameDetectTimer = null;
   }
 }
@@ -2810,11 +2881,13 @@ function setupIpcHandlers() {
         });
       });
       entry.server = server;
+      // Disconnect-only comfort silence (>= 950ms without audio packets): prevents false extra-sample
+      // injection during brief DX12 jitter while keeping FFmpeg alive if a USB headset/mic unplugs!
       entry.keepaliveTimer = setInterval(() => {
         try {
           if (!entry.socket || entry.socket.destroyed) return;
           const now = Date.now();
-          if (now - entry.lastPcmTs >= 140 && entry.socket.writableLength <= 32 * 1024) {
+          if (now - entry.lastPcmTs >= 950 && entry.socket.writableLength <= 64 * 1024) {
             entry.socket.write(COMFORT_SILENCE_20MS_48K_STEREO);
           }
         } catch {
@@ -2850,20 +2923,24 @@ function setupIpcHandlers() {
     const entry = nativeAudioPipes.get(channel === 'mic' ? 'mic' : 'game');
     if (!entry || !bytes) return;
     try {
-      const buf = Buffer.isBuffer(bytes)
+      const rawBuf = Buffer.isBuffer(bytes)
         ? bytes
         : ArrayBuffer.isView(bytes)
           ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
           : Buffer.from(bytes);
-      if (buf.length === 0) return;
+      // Enforce strict 4-byte stereo s16le frame alignment (2ch * 2 bytes/sample)
+      const alignedLen = rawBuf.length - (rawBuf.length % 4);
+      if (alignedLen <= 0) return;
+      const buf = alignedLen === rawBuf.length ? rawBuf : rawBuf.subarray(0, alignedLen);
       entry.lastPcmTs = Date.now();
       if (entry.socket && !entry.socket.destroyed) {
-        if (entry.socket.writableLength > 96 * 1024) return;
+        // 384 KB = ~2.0s of 48kHz stereo PCM headroom so transient SSD/OS stalls never drop audio packets
+        if (entry.socket.writableLength > 384 * 1024) return;
         entry.socket.write(buf);
       } else {
         entry.pendingChunks.push(buf);
         entry.pendingBytes += buf.length;
-        while (entry.pendingBytes > 64 * 1024 && entry.pendingChunks.length > 1) {
+        while (entry.pendingBytes > 128 * 1024 && entry.pendingChunks.length > 1) {
           const dropped = entry.pendingChunks.shift();
           entry.pendingBytes -= dropped ? dropped.length : 0;
         }

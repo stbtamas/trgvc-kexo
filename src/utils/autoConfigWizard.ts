@@ -320,9 +320,12 @@ export function computeAutoConfigRecommendation(
     nativeGpuDirectCapture: captureMode === 'native-gpu-ffmpeg',
     nativeGpuCaptureCodec: hasAv1Gpu ? 'av1-8bit' : 'h264-8bit',
     hardwareEncoder: vendor,
+    nvencProfile: 'safe-gaming',
     rateControl: input.goal === 'live-streaming' ? 'CBR' : 'CQP',
-    cqLevel: tier === 'flagship' ? 18 : 20,
+    cqLevel: tier === 'flagship' ? 21 : 22,
+    downscaleFilter: 'bilinear',
     lowOverheadPreviewWhileRecording: true,
+    autoPausePreviewWhileGaming: true,
     replayBufferSeconds,
     recordSystemAudio: true,
   };

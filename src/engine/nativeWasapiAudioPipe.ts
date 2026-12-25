@@ -7,16 +7,58 @@ interface ActivePipeStream {
   mediaStream: MediaStream;
   audioCtx: AudioContext;
   sourceNode: MediaStreamAudioSourceNode;
-  processorNode: ScriptProcessorNode;
+  pumpNode: AudioNode;
+  workletNode: AudioWorkletNode | null;
+  legacyProcessorNode: ScriptProcessorNode | null;
+  workletBlobUrl: string | null;
   silentGain: GainNode;
   ownsMediaStream: boolean;
 }
+
+const KEXO_PCM_WORKLET_NAME = 'kexo-wasapi-pcm-worklet';
+const KEXO_PCM_WORKLET_SOURCE = `
+class KexoWasapiPcmWorklet extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.targetFrames = 1024;
+    this.writeIndex = 0;
+    this.ring = new Int16Array(this.targetFrames * 2);
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || input.length === 0 || !input[0]) {
+      return true;
+    }
+    const ch0 = input[0];
+    const ch1 = input.length > 1 && input[1] ? input[1] : ch0;
+    const frames = ch0.length;
+    for (let i = 0; i < frames; i++) {
+      const rawL = ch0[i];
+      const rawR = ch1[i];
+      const l = rawL === rawL ? (rawL < -1 ? -1 : rawL > 1 ? 1 : rawL) : 0;
+      const r = rawR === rawR ? (rawR < -1 ? -1 : rawR > 1 ? 1 : rawR) : 0;
+      this.ring[this.writeIndex++] = l < 0 ? l * 0x8000 : l * 0x7fff;
+      this.ring[this.writeIndex++] = r < 0 ? r * 0x8000 : r * 0x7fff;
+      if (this.writeIndex >= this.ring.length) {
+        const out = new Int16Array(this.ring);
+        this.port.postMessage(out.buffer, [out.buffer]);
+        this.writeIndex = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('${KEXO_PCM_WORKLET_NAME}', KexoWasapiPcmWorklet);
+`;
 
 /**
  * Streams untouched, bit-exact 48 kHz Stereo 16-bit PCM (`s16le`) from Electron's native
  * OS WASAPI desktop loopback (and optional microphone) directly into the native Electron
  * local TCP loopback socket feeding FFmpeg — giving Windows/macOS Native GPU Capture & Streaming
  * crystal-clear native game sound with ZERO virtual audio cables (no VB-Cable / Stereo Mix needed).
+ *
+ * Uses a real-time `AudioWorkletNode` on the dedicated WebAudio rendering thread so main-thread
+ * UI renders or V8 GC cycles never introduce audio packet jitter or long-session A/V drift.
  */
 export class NativeWasapiAudioPipe {
   private pipes = new Map<NativeAudioPipeChannel, ActivePipeStream>();
@@ -161,39 +203,83 @@ export class NativeWasapiAudioPipe {
     let currentStream = mediaStream;
     let currentOwnsStream = ownsMediaStream;
     let sourceNode = audioCtx.createMediaStreamSource(currentStream);
-    // 1024 frames @ 48 kHz = ~21.3 ms per packet (~4 KB IPC chunk, ultra-stable under DX12 load)
-    const processorNode = audioCtx.createScriptProcessor(1024, 2, 2);
     const silentGain = audioCtx.createGain();
     silentGain.gain.value = 0;
 
-    // Pre-allocate stereo s16le buffer once per channel to eliminate 47 allocs/sec GC jitter
-    let pcmInt16 = new Int16Array(1024 * 2);
-    let pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+    let workletNode: AudioWorkletNode | null = null;
+    let legacyProcessorNode: ScriptProcessorNode | null = null;
+    let workletBlobUrl: string | null = null;
+    let pumpNode: AudioNode;
 
-    processorNode.onaudioprocess = (event) => {
-      if (!this.running) return;
-      const input = event.inputBuffer;
-      const frames = input.length;
-      const neededSamples = frames * 2;
-      if (pcmInt16.length !== neededSamples) {
-        pcmInt16 = new Int16Array(neededSamples);
-        pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+    // Preferred path: dedicated off-main-thread AudioWorkletProcessor (~21.3ms 1024-frame chunks)
+    if (
+      typeof AudioWorkletNode !== 'undefined' &&
+      audioCtx.audioWorklet &&
+      typeof Blob !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      try {
+        const blob = new Blob([KEXO_PCM_WORKLET_SOURCE], { type: 'application/javascript' });
+        workletBlobUrl = URL.createObjectURL(blob);
+        await audioCtx.audioWorklet.addModule(workletBlobUrl);
+        workletNode = new AudioWorkletNode(audioCtx, KEXO_PCM_WORKLET_NAME, {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit',
+        });
+        workletNode.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
+          if (!this.running || !ev.data) return;
+          api.writeNativeAudioPcm?.(channel, new Uint8Array(ev.data));
+        };
+      } catch {
+        if (workletBlobUrl) {
+          try {
+            URL.revokeObjectURL(workletBlobUrl);
+          } catch {
+            // ignore
+          }
+          workletBlobUrl = null;
+        }
+        workletNode = null;
       }
-      const ch0 = input.getChannelData(0);
-      const ch1 = input.numberOfChannels > 1 ? input.getChannelData(1) : ch0;
-      for (let i = 0; i < frames; i++) {
-        const rawL = ch0[i];
-        const rawR = ch1[i];
-        const l = Number.isFinite(rawL) ? Math.max(-1, Math.min(1, rawL)) : 0;
-        const r = Number.isFinite(rawR) ? Math.max(-1, Math.min(1, rawR)) : 0;
-        pcmInt16[i * 2] = l < 0 ? l * 0x8000 : l * 0x7fff;
-        pcmInt16[i * 2 + 1] = r < 0 ? r * 0x8000 : r * 0x7fff;
-      }
-      api.writeNativeAudioPcm?.(channel, pcmBytes);
-    };
+    }
 
-    sourceNode.connect(processorNode);
-    processorNode.connect(silentGain);
+    if (workletNode) {
+      pumpNode = workletNode;
+    } else {
+      // Automatic fallback if AudioWorklet module loading is blocked by CSP or older runtime
+      legacyProcessorNode = audioCtx.createScriptProcessor(1024, 2, 2);
+      let pcmInt16 = new Int16Array(1024 * 2);
+      let pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+      legacyProcessorNode.onaudioprocess = (event) => {
+        if (!this.running) return;
+        const input = event.inputBuffer;
+        const frames = input.length;
+        const neededSamples = frames * 2;
+        if (pcmInt16.length !== neededSamples) {
+          pcmInt16 = new Int16Array(neededSamples);
+          pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+        }
+        const ch0 = input.getChannelData(0);
+        const ch1 = input.numberOfChannels > 1 ? input.getChannelData(1) : ch0;
+        for (let i = 0; i < frames; i++) {
+          const rawL = ch0[i];
+          const rawR = ch1[i];
+          const l = Number.isFinite(rawL) ? Math.max(-1, Math.min(1, rawL)) : 0;
+          const r = Number.isFinite(rawR) ? Math.max(-1, Math.min(1, rawR)) : 0;
+          pcmInt16[i * 2] = l < 0 ? l * 0x8000 : l * 0x7fff;
+          pcmInt16[i * 2 + 1] = r < 0 ? r * 0x8000 : r * 0x7fff;
+        }
+        api.writeNativeAudioPcm?.(channel, pcmBytes);
+      };
+      pumpNode = legacyProcessorNode;
+    }
+
+    sourceNode.connect(pumpNode);
+    pumpNode.connect(silentGain);
     silentGain.connect(audioCtx.destination);
 
     // Watchdog: auto-resume AudioContext if Windows suspends it on HDMI/DP audio endpoint switch
@@ -243,7 +329,7 @@ export class NativeWasapiAudioPipe {
                 currentStream = replacement;
                 currentOwnsStream = true;
                 sourceNode = audioCtx.createMediaStreamSource(currentStream);
-                sourceNode.connect(processorNode);
+                sourceNode.connect(pumpNode);
                 const pipeEntry = this.pipes.get(channel);
                 if (pipeEntry) {
                   pipeEntry.mediaStream = currentStream;
@@ -267,7 +353,10 @@ export class NativeWasapiAudioPipe {
       mediaStream: currentStream,
       audioCtx,
       sourceNode,
-      processorNode,
+      pumpNode,
+      workletNode,
+      legacyProcessorNode,
+      workletBlobUrl,
       silentGain,
       ownsMediaStream: currentOwnsStream,
     });
@@ -277,9 +366,21 @@ export class NativeWasapiAudioPipe {
     this.running = false;
     for (const pipe of this.pipes.values()) {
       try {
-        pipe.processorNode.onaudioprocess = null;
+        if (pipe.workletNode) {
+          pipe.workletNode.port.onmessage = null;
+        }
+        if (pipe.legacyProcessorNode) {
+          pipe.legacyProcessorNode.onaudioprocess = null;
+        }
+        if (pipe.workletBlobUrl) {
+          try {
+            URL.revokeObjectURL(pipe.workletBlobUrl);
+          } catch {
+            // ignore
+          }
+        }
         pipe.sourceNode.disconnect();
-        pipe.processorNode.disconnect();
+        pipe.pumpNode.disconnect();
         pipe.silentGain.disconnect();
         await pipe.audioCtx.close().catch(() => {});
         if (pipe.ownsMediaStream) {

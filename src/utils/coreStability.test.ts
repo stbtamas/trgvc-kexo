@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  alignPcmByteLengthForStereoS16le,
   buildComfortSilencePcmChunk,
   computeAdaptiveRemuxTimeoutMs,
   CRITICAL_DISK_FLOOR_MB,
@@ -107,15 +108,22 @@ test('computeAdaptiveRemuxTimeoutMs scales safely for 50GB+ marathon files and c
   assert.equal(computeAdaptiveRemuxTimeoutMs(500 * 1024 * 1024 * 1024), 600_000);
 });
 
-test('comfort-silence audio watchdog detects PCM stalls and builds frame-aligned s16le chunks', () => {
+test('comfort-silence audio watchdog uses disconnect-only 950ms default and enforces 4-byte stereo s16le alignment', () => {
+  // Default disconnect-only threshold (950ms) ignores minor 250ms DX12 load-screen jitter so no extra samples drift PTS
   assert.equal(
-    shouldInjectComfortSilence({ lastPcmTimestampMs: 1000, nowMs: 1080, stallThresholdMs: 140 }),
+    shouldInjectComfortSilence({ lastPcmTimestampMs: 1000, nowMs: 1350 }),
     false
   );
   assert.equal(
-    shouldInjectComfortSilence({ lastPcmTimestampMs: 1000, nowMs: 1150, stallThresholdMs: 140 }),
+    shouldInjectComfortSilence({ lastPcmTimestampMs: 1000, nowMs: 1960 }),
     true
   );
+
+  // 4-byte stereo s16le frame alignment trims trailing partial bytes cleanly
+  assert.equal(alignPcmByteLengthForStereoS16le(4096), 4096);
+  assert.equal(alignPcmByteLengthForStereoS16le(4099), 4096);
+  assert.equal(alignPcmByteLengthForStereoS16le(3), 0);
+  assert.equal(alignPcmByteLengthForStereoS16le(-12), 0);
 
   const silence = buildComfortSilencePcmChunk(48000, 2, 20);
   // 48000 * 0.020 = 960 frames * 2 channels * 2 bytes = 3840 bytes (divisible by 4-byte stereo frame)

@@ -181,8 +181,14 @@ export function useLiveInputAndTelemetry({
     let rafId = 0;
     let lastFrameTs = performance.now();
     let frameTimes: number[] = [...telemetryRef.current.frameTimesMs];
+    const needsFrameSampler =
+      hardwareTelemetry.showFrameTimeGraph !== false || Boolean(hardwareTelemetry.showOnStreamCanvas);
 
     const onFrame = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = 0;
+        return;
+      }
       const delta = now - lastFrameTs;
       lastFrameTs = now;
       if (delta >= 2 && delta <= 200) {
@@ -197,7 +203,31 @@ export function useLiveInputAndTelemetry({
       }
       rafId = window.requestAnimationFrame(onFrame);
     };
-    rafId = window.requestAnimationFrame(onFrame);
+
+    const startSamplerIfVisible = () => {
+      if (!needsFrameSampler) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!rafId) {
+        lastFrameTs = performance.now();
+        rafId = window.requestAnimationFrame(onFrame);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        startSamplerIfVisible();
+      }
+    };
+
+    startSamplerIfVisible();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     let cancelled = false;
     const pollHardware = async () => {
@@ -263,16 +293,26 @@ export function useLiveInputAndTelemetry({
     };
 
     void pollHardware();
+    // Poll every 4.0s instead of 1.5s to minimize background IPC & driver wakeups during gameplay
     const timer = window.setInterval(() => {
       void pollHardware();
-    }, 1500);
+    }, 4000);
 
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       window.clearInterval(timer);
     };
-  }, [hardwareTelemetry.enabled]);
+  }, [
+    hardwareTelemetry.enabled,
+    hardwareTelemetry.showFrameTimeGraph,
+    hardwareTelemetry.showOnStreamCanvas,
+  ]);
 
   const hardwareTelemetryLine = hardwareTelemetry.enabled
     ? formatHardwareTelemetryLine(telemetrySnap)

@@ -223,19 +223,37 @@ export function computeAdaptiveRemuxTimeoutMs(fileSizeBytes: number): number {
 
 /**
  * Determines whether the main-process TCP audio pipe watchdog should inject a
- * 20ms stereo s16le comfort-silence frame to prevent FFmpeg audio input starvation
- * when an audio device disconnects or the renderer briefly stalls during a DX12 load screen.
+ * 20ms stereo s16le comfort-silence frame to prevent FFmpeg audio input EOF/starvation
+ * ONLY when an audio device genuinely disconnects (>= 950ms without packets).
+ * Using a high disconnect-only threshold prevents false silence injection on brief
+ * DX12 jitter, avoiding cumulative audio PTS drift over multi-minute recordings.
  */
 export function shouldInjectComfortSilence(opts: {
   lastPcmTimestampMs: number;
   nowMs: number;
   stallThresholdMs?: number;
 }): boolean {
-  const threshold = Math.max(60, opts.stallThresholdMs ?? 140);
+  const threshold = Math.max(60, opts.stallThresholdMs ?? 950);
   if (!Number.isFinite(opts.lastPcmTimestampMs) || opts.lastPcmTimestampMs <= 0) {
     return false;
   }
   return opts.nowMs - opts.lastPcmTimestampMs >= threshold;
+}
+
+/**
+ * Ensures raw 16-bit stereo PCM (`s16le`, 4 bytes per stereo frame) writes or drops
+ * are strictly aligned to 4-byte frame boundaries so partial chunks can never swap
+ * Left/Right channels or corrupt byte endianness over long recordings.
+ */
+export function alignPcmByteLengthForStereoS16le(
+  byteLength: number,
+  channels = 2,
+  bytesPerSample = 2
+): number {
+  if (!Number.isFinite(byteLength) || byteLength <= 0) return 0;
+  const frameBytes = Math.max(2, Math.floor(channels) * Math.floor(bytesPerSample));
+  const safeLen = Math.floor(byteLength);
+  return safeLen - (safeLen % frameBytes);
 }
 
 /**

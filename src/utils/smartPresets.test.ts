@@ -54,6 +54,10 @@ test('buildHardwareSmartPresets builds 4 hardware-tailored presets with Optimal 
   assert.equal(presets[0].recordingPreset.settings.resolution, '2560x1440');
   assert.equal(presets[0].recordingPreset.settings.format, 'av1-webm');
   assert.equal(presets[0].recordingPreset.settings.recordingCaptureMode, 'native-gpu-ffmpeg');
+  assert.equal(presets[0].recordingPreset.settings.nvencProfile, 'safe-gaming');
+  assert.equal(presets[0].recordingPreset.settings.autoPausePreviewWhileGaming, true);
+  assert.equal(presets[0].recordingPreset.settings.downscaleFilter, 'bilinear');
+  assert.equal(presets[0].recordingPreset.settings.cqLevel, 22);
   assert.equal(presets[1].id, 'smart-competitive');
   assert.equal(presets[1].fps, 120);
   assert.equal(presets[3].id, 'smart-compact');

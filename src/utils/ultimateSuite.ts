@@ -218,7 +218,9 @@ export function buildNativeGpuCapturePlan(opts: {
   } else if (captureBackend === 'gdigrab') {
     args.push(
       '-thread_queue_size',
-      '512',
+      '2048',
+      '-rtbufsize',
+      '256M',
       '-f',
       'gdigrab',
       '-framerate',
@@ -239,7 +241,7 @@ export function buildNativeGpuCapturePlan(opts: {
   } else if (captureBackend === 'avfoundation') {
     args.push(
       '-thread_queue_size',
-      '512',
+      '2048',
       '-f',
       'avfoundation',
       '-framerate',
@@ -254,7 +256,7 @@ export function buildNativeGpuCapturePlan(opts: {
   } else {
     args.push(
       '-thread_queue_size',
-      '512',
+      '2048',
       '-f',
       'x11grab',
       '-framerate',
@@ -267,10 +269,28 @@ export function buildNativeGpuCapturePlan(opts: {
   }
 
   if (audioPlan.trackCount > 0 || captureBackend === 'avfoundation') {
-    args.push('-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2');
+    // OBS-grade asynchronous audio resampling absorbs soundcard-vs-GPU crystal clock drift over multi-hour
+    // sessions so FFmpeg's A/V interleaver NEVER blocks ddagrab or stutters video after 2-5 minutes!
+    args.push(
+      '-af',
+      'aresample=async=1000:min_hard_comp=0.100000:first_pts=0',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '320k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2'
+    );
     if (audioPlan.metadataArgs.length > 0) {
       args.push(...audioPlan.metadataArgs);
     }
+  }
+
+  if (captureBackend === 'ddagrab') {
+    // Expand D3D11VA/NVENC VRAM surface pool so high-motion scenes never exhaust GPU surfaces mid-recording
+    args.push('-extra_hw_frames', '16');
   }
 
   args.push('-c:v', encoder);
@@ -390,6 +410,9 @@ export function buildNativeGpuCapturePlan(opts: {
     opts.containerMode === 'mkv-auto-remux' ||
     opts.outputPath.toLowerCase().endsWith('.mkv');
   const containerExt: 'mkv' | 'mp4' = useMkv ? 'mkv' : 'mp4';
+
+  // Deep muxing interleave buffer prevents video frame drops during transient NVMe flush spikes
+  args.push('-max_muxing_queue_size', '4096');
 
   if (useMkv) {
     args.push('-f', 'matroska', opts.outputPath);

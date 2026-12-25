@@ -180,16 +180,19 @@ export function buildWasapiLoopbackAudioInputs(opts: {
   const pushPcmTcpInput = (port: number, title: string) => {
     const idx = labels.length;
     usesWasapiPipe = true;
-    // nobuffer + probesize 32 + analyzeduration 0 stops FFmpeg from stalling for seconds probing raw PCM
+    // -use_wallclock_as_timestamps 1 aligns raw headerless s16le arrival PTS with DXGI ddagrab
+    // hardware wallclock timestamps so FFmpeg's muxer never stalls or drops video frames after 2-5 minutes!
     inputArgs.push(
       '-fflags',
-      'nobuffer',
+      '+nobuffer+genpts',
+      '-use_wallclock_as_timestamps',
+      '1',
       '-probesize',
       '32',
       '-analyzeduration',
       '0',
       '-thread_queue_size',
-      '1024',
+      '4096',
       '-f',
       's16le',
       '-ar',
@@ -420,11 +423,15 @@ export function buildNativeGpuStreamPlan(opts: {
     filterSegments.push(`[${vIdx}:v]scale=${safeW}:${safeH}:flags=fast_bilinear,format=${pixelFormat}[vout]`);
   }
 
-  // For live stream, mix game + mic cleanly into a single broadcast stereo audio bus (`[amix_live]`)
+  // For live stream, mix game + mic cleanly and apply OBS-grade async clock drift compensation (`aresample=async=1000`)
   if (hasMultipleAudioInputs) {
     const mixInputs = Array.from({ length: audioPlan.trackCount }, (_, i) => `[${i}:a]`).join('');
     filterSegments.push(
-      `${mixInputs}amix=inputs=${audioPlan.trackCount}:duration=longest:dropout_transition=0:normalize=0[amix_live]`
+      `${mixInputs}amix=inputs=${audioPlan.trackCount}:duration=longest:dropout_transition=0:normalize=0,aresample=async=1000:min_hard_comp=0.100000:first_pts=0[amix_live]`
+    );
+  } else if (audioPlan.trackCount === 1) {
+    filterSegments.push(
+      `[0:a:0]aresample=async=1000:min_hard_comp=0.100000:first_pts=0[async_a0]`
     );
   }
 
@@ -434,6 +441,9 @@ export function buildNativeGpuStreamPlan(opts: {
 
   const includesLocalMaster = Boolean(opts.localMasterMkvPath && opts.localMasterMkvPath.trim());
   const pushEncoderArgs = (bitrateKbps: number, isCbr: boolean) => {
+    if (captureBackend === 'ddagrab') {
+      args.push('-extra_hw_frames', '16');
+    }
     args.push('-c:v', encoder);
     if (encoder.endsWith('_nvenc')) {
       args.push(
@@ -502,12 +512,12 @@ export function buildNativeGpuStreamPlan(opts: {
     args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
   };
 
-  // Map video + live audio mix
+  // Map video + clock-synced live audio mix
   args.push('-map', '[vout]');
   if (hasMultipleAudioInputs) {
     args.push('-map', '[amix_live]');
   } else if (audioPlan.trackCount === 1) {
-    args.push('-map', '0:a:0');
+    args.push('-map', '[async_a0]');
   } else if (captureBackend === 'avfoundation') {
     args.push('-map', '0:a:0?');
   }
@@ -517,6 +527,8 @@ export function buildNativeGpuStreamPlan(opts: {
   if (audioPlan.trackCount > 0 || captureBackend === 'avfoundation') {
     args.push('-c:a', 'aac', '-b:a', `${safeAudioBitrate}k`, '-ar', '48000', '-ac', '2');
   }
+
+  args.push('-max_muxing_queue_size', '4096');
 
   const streamMuxer = opts.protocol === 'srt' ? 'mpegts' : 'flv';
   const usesEnhancedRtmp = opts.protocol === 'rtmps' && (resolvedCodec === 'hevc' || resolvedCodec === 'av1');

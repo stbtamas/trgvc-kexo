@@ -153,6 +153,10 @@ export function buildObsNvencArgs(opts: {
       `${safeBitrate * 2}k`
     );
   } else if (opts.rateControl === 'cqp') {
+    // Bound CQP burst ceiling tightly in Safe Gaming mode (1.35x vs 1.65x) so multi-minute
+    // foliage/particle combat never saturates NVENC surface pools or SSD flush buffers.
+    const burstMult = spec.id === 'safe-gaming' ? 1.35 : 1.65;
+    const bufMult = spec.id === 'safe-gaming' ? 2.0 : 2.4;
     args.push(
       '-rc',
       'vbr',
@@ -161,9 +165,9 @@ export function buildObsNvencArgs(opts: {
       '-b:v',
       '0',
       '-maxrate',
-      `${Math.round(safeBitrate * 1.8)}k`,
+      `${Math.round(safeBitrate * burstMult)}k`,
       '-bufsize',
-      `${Math.round(safeBitrate * 2.4)}k`
+      `${Math.round(safeBitrate * bufMult)}k`
     );
   } else if (opts.rateControl === 'vbr_tq') {
     args.push(

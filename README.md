@@ -5,10 +5,10 @@
     <strong>TRGVC Native Broadcast Suite · 8K 120 FPS GPU Gameplay Recorder, 2K60 Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.16.0-E11D48?style=flat-square" alt="Version v2.16.0" />
-    <img src="https://img.shields.io/badge/Engine-Native_GPU_DXGI_%7C_scale__cuda_%7C_WASAPI-10B981?style=flat-square" alt="Native GPU Capture Engine" />
+    <img src="https://img.shields.io/badge/Version-v2.17.0-E11D48?style=flat-square" alt="Version v2.17.0" />
+    <img src="https://img.shields.io/badge/Engine-Native_GPU_DXGI_%7C_OBS_NVENC_%7C_AudioWorklet_WASAPI-10B981?style=flat-square" alt="Native GPU Capture Engine" />
     <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
-    <img src="https://img.shields.io/badge/Docs-Full_User_Guide-A78BFA?style=flat-square" alt="Full User Documentation" />
+    <img src="https://img.shields.io/badge/Tests-200_Passing-A78BFA?style=flat-square" alt="200 Unit Tests Passing" />
   </p>
   <p>
     <a href="./DOCS.md"><strong>Documentation (DOCS.md)</strong></a> ·
@@ -27,31 +27,31 @@ For complete setup guides, hardware encoder tuning, hotkeys, and troubleshooting
 
 ---
 
-## Core Platform Capabilities (v2.16.0)
+## Core Platform Capabilities (v2.17.0)
 
-### 1. Native-Only Full-Hardware PC Capture Engine
-- **Zero-Overhead GPU Pipeline**: Bypasses browser canvas and MediaRecorder bottlenecks completely on Desktop, capturing directly via Windows **DXGI (`ddagrab`)**, **NVIDIA NVENC**, **AMD AMF**, **Intel QSV**, **Apple VideoToolbox**, and **VA-API / AV1** up to **8K 120 FPS**.
-- **Multi-Monitor `output_idx` + GPU VRAM Scaling (`scale_cuda`)**: Select any connected monitor by index and downscale high-resolution gameplay inside GPU VRAM—preventing CPU frame copies and encoder overload warnings.
-- **Crash-Proof MKV + Instant Lossless Auto-Remux to MP4**: Writes long recordings safely to resilient `.mkv` containers and automatically remuxes losslessly (`-c copy`) into edit-ready `.mp4` the moment recording stops.
-- **1-Click Disable Preview (`0% GPU`) & Auto-Pause in Games**: Kill live canvas preview in one click (or let Kexo sleep preview rendering automatically in-game) so 100% of GPU headroom stays on your game.
-- **Smart CQP/ICQ, HDR10 Tone-Mapping & Low-RAM Rolling Replay**: 4 hardware-tuned Smart Presets (+ Custom), True 10-Bit HDR10 or Auto HDR→SDR tone-mapping, per-game auto-detection profiles, and disk-backed rolling replay rings.
+### 1. Native-Only Full-Hardware PC Capture & OBS v32 Engine Architecture
+- **Zero-Overhead GPU Pipeline**: Bypasses browser canvas and MediaRecorder bottlenecks completely on Desktop, capturing directly via Windows **DXGI (`ddagrab`)**, **NVIDIA NVENC**, **AMD AMF**, **Intel QSV**, **Apple VideoToolbox**, and **VA-API / AV1** up to **8K 120 FPS** with expanded **`-extra_hw_frames 16`** VRAM surface pools.
+- **4 OBS NVENC Tuning Profiles**: Select **Safe Gaming (`P1/P2`, zero lookahead/B-frames — zero encoder overload)**, **Balanced (`P3/P4` qres 2-pass + Spatial AQ)**, **Max Quality (`P4/P5` 16-frame lookahead + Spatial/Temporal AQ)**, or **Dual-NVENC Split Encode (RTX 4070 Ti+ / RTX 50)**.
+- **Multi-Monitor `output_idx` + Bilinear GPU VRAM Scaling (`scale_cuda`)**: Target any display by index and downscale inside GPU VRAM with lightweight bilinear CUDA interpolation and automatic **Safe Mode (`gdigrab` + `h264-8bit`)** fallback.
+- **Crash-Proof MKV Auto-Remux & OBS 30.2+ Hybrid MP4**: Record to resilient `.mkv` (with adaptive marathon lossless remuxing for 50 GB+ files) or **Hybrid MP4** (`frag_keyframe+negative_cts_offsets` → automatic `+faststart` finalization), backed by mid-session DXGI/GPU crash file rescue and `<300 MB` SSD low-space protection.
+- **True `0 Hz` Preview Sleep & Zero Background Polling Jitter**: Completely halts `requestAnimationFrame` compositor wakeups, `desktopCapturer` DWM scans, verbose `tasklist` RPC locks, and frequent `nvidia-smi` driver wakeups while recording so in-game frame pacing stays completely flat.
 
 ### 2. Direct GPU 2K 60 FPS Live Broadcast Suite
 - **Enhanced RTMP (`HEVC` & `AV1`) + SRT Low-Latency (`srt://`)**: Deliver crisp 2K 60 FPS streams to YouTube, Twitch, Kick, TikTok Live, X, and SRT with configurable latency (`120 / 200 / 400 ms`) and RAM-only AES encryption.
-- **1-Click Pre-Stream Upload Bandwidth Test**: Built-in probe (`/api/stream/bandwidth-probe`) measures live upload Mbps and jitter before going live and applies optimal 2K60 bitrates in one click.
-- **Simultaneous Dual-Encode & Auto-Reconnect + Congestion Guard**: Stream clean platform CBR while archiving a high-detail local CQP master, with automatic exponential-backoff reconnect, congestion protection, and **Auto-Freeze on Alt+Tab** privacy protection.
-- **Animated Scenes, OBS `.json` Import & Vertical Side-Monitor Layout**: Import existing OBS Studio collections, dock live multi-platform chat vertically, invite squad mates via **WebRTC Guest Cam**, and trigger scenes from any smartphone via **Zero-Login Phone QR Remote Deck**.
+- **OBS Dynamic Bitrate (DBR) Hysteresis & 3-Tier `R / E / N` Telemetry**: Automatically steps bitrate down on upload congestion and recovers smoothly once stable, while a live single-line **`R / E / N` stats bar** separates **Rendering Lag**, **Encoding Lag**, and **Network Drops**.
+- **1-Click Pre-Stream Upload Bandwidth Test & Dual-Encode**: Measure live upload Mbps and jitter before going live, stream platform CBR while archiving a local CQP master, and protect privacy with **Auto-Freeze on Alt+Tab**.
+- **Animated Scenes, OBS `.json` Sync Import & Vertical Side-Monitor Layout**: Import/export OBS Studio collections (including nanosecond audio `sync` offsets and OBS WebSocket v5.5 controls), dock live multi-platform chat vertically, invite squad mates via **WebRTC Guest Cam**, and control scenes via **Zero-Login Phone QR Remote Deck**.
 
-### 3. Zero-Setup Native WASAPI Audio & Studio DSP
-- **Bit-Perfect Native System Audio (`0.0 dB`)**: Automatically pipes native Windows WASAPI loopback audio straight from your playback device with zero Stereo Mix or virtual audio cable setup.
-- **3-Track Per-App MP4 Isolation**: Records **Track 1: Game Audio**, **Track 2: Discord & Voice**, and **Track 3: Microphone** inside a single NLE-ready MP4 for Premiere Pro and DaVinci Resolve.
+### 3. Drift-Free `AudioWorklet` Native WASAPI Audio & Studio DSP
+- **Off-Main-Thread `AudioWorklet` WASAPI Loopback (`0.0 dB`)**: Streams 4-byte-aligned `48 kHz / 320 kbps` stereo PCM from a dedicated real-time WebAudio worklet thread over local TCP with **wallclock timestamp locking (`-use_wallclock_as_timestamps 1`)** and **asynchronous clock drift compensation (`aresample=async=1000`)**—keeping multi-hour recordings 100% stutter-free and lip-synced with zero virtual audio cables.
+- **USB Mic Hot-Plug Recovery & 3-Track Per-App MP4 Isolation**: Automatically reconnects unplugged USB headsets mid-session and isolates **Track 1: Game Audio**, **Track 2: Discord & Voice**, and **Track 3: Microphone** inside a single NLE-ready MP4.
 - **Real-Time Voice DSP & VOD Exclusion**: Per-channel RNNoise AI suppression, Noise Gate, Voice Compressor, Brickwall Limiter, Auto Voice Ducking, and DMCA-safe Twitch VOD music exclusion.
 
-### 4. Invisible HUD, Macros, Instant Post-Production & Permanent Vault
-- **Capture-Excluded Click-Through In-Game HUD (`WDA_EXCLUDEFROMCAPTURE`)**: Displays recording state, FPS, CPU/GPU temps, and P99 frame-time sparkline privately on-screen while remaining completely invisible to viewers.
+### 4. Invisible HUD, Macros, Instant Post-Production & Self-Healing Vault
+- **Capture-Excluded Click-Through In-Game HUD (`WDA_EXCLUDEFROMCAPTURE`)**: Displays recording state, FPS, CPU/GPU temps, and P99 frame-time sparkline privately on-screen with deduplicated DWM bounds updates while remaining invisible in recordings.
 - **Live Input Overlay, Auto-Clipper & Multi-Action Macros**: Render real-time WASD/Mouse/Xbox/PS5 inputs, stamp Kill/Clutch/Victory markers for batch clipping, and chain multi-step macros on global hotkeys (`Ctrl+Alt+1..4`).
 - **~1s Lossless Trimmer, Thumbnail Studio & Smart SSD Quota**: Slice recordings in ~1 second via `-c copy`, design `16:9` / `9:16` thumbnails, compress clips under `<10 MB` for Discord, and auto-prune unstarred raw sessions while protecting starred highlights.
-- **Permanent Login & Atomic Disk Settings Vault**: Desktop pins `userData` (`Kexo Studio`) and a deterministic local origin (`127.0.0.1:41731`) while mirroring all studio state atomically to `kexo-studio-storage.json`—ensuring your account, scenes, audio mixer, and presets survive every restart and update.
+- **Permanent Login & Self-Healing `.bak` Disk Settings Vault**: Desktop pins `userData` (`Kexo Studio`) and port `41731` while mirroring all studio state atomically to `kexo-studio-storage.json` + rolling `.bak` fallback—ensuring your account, scenes, audio mixer, and presets survive every restart, crash, and update.
 
 ---
 
@@ -89,7 +89,7 @@ npm --prefix desktop install && npm --prefix desktop run build:linux
 # TypeScript type-check
 npm run lint
 
-# Run all unit test suites (188 tests)
+# Run all unit test suites (200 tests)
 npx tsx --test src/utils/*.test.ts
 
 # Production build & start
@@ -103,7 +103,7 @@ NODE_ENV=production npm start
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Kexo Studio v2.16.0 Full-App Promo Page |
+| `GET /` | Kexo Studio v2.17.0 Full-App Promo Page |
 | `GET /docs.html` | Interactive Kexo Studio Documentation Hub |
 | `POST /api/stream/bandwidth-probe` | Local capped upload probe for 2K60 pre-stream bandwidth testing |
 | `GET /setup.exe` | Single-file 64-bit Windows PE32+ Web Launcher + Companion |
@@ -118,10 +118,10 @@ NODE_ENV=production npm start
 
 ```text
 .
-├── index.html                           # Full-app promo landing page (SEO, OpenGraph, Schema.org v2.16.0)
-├── DOCS.md                              # Complete user & creator documentation (v2.16.0)
-├── README.md                            # Project overview & developer quick start
-├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.16.0)
+├── index.html                           # Full-app promo landing page (SEO, OpenGraph, Schema.org)
+├── DOCS.md                              # Complete user & creator documentation
+├── README.md                            # Project overview & developer quick start (v2.17.0)
+├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.17.0)
 ├── public/
 │   ├── docs.html                        # Standalone searchable documentation web page
 │   ├── promo-hero.jpg                   # Flagship dual-monitor broadcast desk photography
@@ -130,31 +130,33 @@ NODE_ENV=production npm start
 │   └── promo-desk.jpg                   # Creator desktop rig photography
 ├── server.ts                            # Express server (Vite dev, /setup.exe, bandwidth probe, SSE Phone Deck)
 ├── desktop/                             # Standalone Electron desktop app (Windows, macOS, Linux)
-│   ├── package.json                     # v2.16.0 electron-builder scripts (NSIS, Portable, DMG, AppImage, DEB)
+│   ├── package.json                     # v2.17.0 electron-builder scripts (NSIS, Portable, Universal DMG, AppImage, DEB)
 │   ├── electron-builder.yml             # Fast normal compression & unsigned UDZO DMG config
-│   ├── main.cjs                         # Native-only GPU capture, WASAPI loopback, MKV auto-remux, port 41731 & atomic disk vault
+│   ├── main.cjs                         # Zero-stutter DXGI GPU capture, wallclock WASAPI pipe, Hybrid MP4/MKV rescue & .bak vault
 │   ├── preload.cjs                      # Secure contextBridge (window.kexoDesktop + sync storage vault bridge)
 │   └── hud.html                         # Transparent click-through capture-excluded In-Game HUD
 ├── .github/workflows/
 │   └── build-native-apps.yml            # 3-OS GitHub Actions native build & Releases auto-publisher
 ├── src/
 │   ├── main.tsx                         # Native storage vault hydration/mirror bootstrap + React root
-│   ├── App.tsx                          # Promo/Studio router, native engine controller, macros & Firebase sync
+│   ├── App.tsx                          # Promo/Studio router, native engine controller, DBR, crash rescue & Firebase sync
 │   ├── engine/
-│   │   └── canvasCompositor.ts          # 60–120 FPS compositor, Input Overlay & Frame-Time Benchmark
+│   │   ├── canvasCompositor.ts          # 60–120 FPS compositor, Input Overlay & Frame-Time Benchmark
+│   │   └── nativeWasapiAudioPipe.ts     # Off-main-thread AudioWorklet 48 kHz s16le WASAPI PCM pump + mic hot-plug recovery
 │   ├── hooks/
 │   │   ├── useNativeDesktopBridge.ts    # Desktop IPC bridge (FFmpeg, WASAPI, telemetry, SSD cleanup, HUD)
-│   │   └── useLiveInputAndTelemetry.ts  # Zero-rerender KBM/Gamepad listener & rAF frame-time sampler
+│   │   └── useLiveInputAndTelemetry.ts  # Zero-rerender KBM/Gamepad listener & visibility-aware frame-time sampler
 │   ├── components/
 │   │   ├── PromoLandingPage.tsx         # Full-app promo landing page with interactive 4-pillar suite explorer
-│   │   ├── StudioView.tsx               # Main studio workspace with 1-click Preview Off & organized menus
+│   │   ├── StudioView.tsx               # Main studio workspace with 0 Hz preview sleep & organized menus
+│   │   ├── StudioStatsBar.tsx           # OBS 3-Tier Rendering / Encoding / Network (R/E/N) live diagnostics strip
 │   │   ├── LiveStreamView.tsx           # Direct GPU 2K60 Enhanced RTMP/SRT, Bandwidth Test & Reconnect Guard
 │   │   ├── MacrosAndOverlaysDock.tsx    # Multi-Action Macros, Auto-Clipper, Input Overlay & Telemetry
 │   │   ├── RecordingsView.tsx           # Vault, Auto-Clipper queue, Discord <10 MB & Star protection
 │   │   ├── ThumbnailStudioModal.tsx     # 16:9 YouTube & 9:16 TikTok Thumbnail Studio
 │   │   ├── ClipTrimmerModal.tsx         # Interactive waveform trimmer & Auto-Cut Dead Air
-│   │   └── SettingsView.tsx             # Categorized settings, Multi-Monitor, SSD Quota & 1-Click FFmpeg Installer
-│   └── utils/                           # Pure TypeScript logic modules & node:test unit suites (188 tests)
+│   │   └── SettingsView.tsx             # Categorized settings, OBS NVENC Profiles, Hybrid MP4 & 1-Click FFmpeg Installer
+│   └── utils/                           # Pure TypeScript logic modules & node:test unit suites (200 tests)
 └── firestore.rules                      # Hardened Firestore RBAC & user isolation rules
 ```
 
@@ -169,5 +171,5 @@ NODE_ENV=production npm start
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.16.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.17.0
 </div>

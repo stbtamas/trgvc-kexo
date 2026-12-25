@@ -749,14 +749,8 @@ export function StudioView({
           !manualPreviewWake && cur.settings.autoPausePreviewWhileGaming !== false,
         lowOverheadPreview: lowOverheadPreviewRef.current,
       });
-      if (cur.settings.disablePreviewMode) {
-        return;
-      }
-      if (cur.settings.disablePreviewMode) {
-        return;
-      }
-      if (!framePower.shouldDrawCanvas) {
-        return;
+      if (cur.settings.disablePreviewMode || !framePower.shouldDrawCanvas) {
+        return false;
       }
       const targetInterval =
         directPassthroughActive || nativeGpuModeActive
@@ -786,7 +780,7 @@ export function StudioView({
             });
 
       // Use 0.78 tolerance so 60Hz/120Hz VSync jitter (e.g. 15.8ms vs 16ms) NEVER double-skips frames down to 30fps
-      if (now - lastDraw < targetInterval * 0.78) return;
+      if (now - lastDraw < targetInterval * 0.78) return true;
       lastDraw = now;
       drawnFrames += 1;
 
@@ -915,11 +909,25 @@ export function StudioView({
           });
         }
       }
+      return true;
     };
 
+    let sleepTimerId = 0;
     const tick = (now: number) => {
+      if (disposed) return;
+      const shouldKeepRaf = renderFrame(now);
+      if (shouldKeepRaf === false) {
+        // True 0Hz compositor sleep: stop 144-240Hz rAF wakeups completely while Native GPU recording
+        // or Preview Off is active, re-checking gently every 750ms in case user wakes preview!
+        rafId = 0;
+        sleepTimerId = window.setTimeout(() => {
+          if (!disposed) {
+            rafId = requestAnimationFrame(tick);
+          }
+        }, 750);
+        return;
+      }
       rafId = requestAnimationFrame(tick);
-      renderFrame(now);
     };
 
     rafId = requestAnimationFrame(tick);
@@ -955,7 +963,8 @@ export function StudioView({
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (sleepTimerId) window.clearTimeout(sleepTimerId);
       if (bgWorker) {
         try {
           bgWorker.postMessage('stop');

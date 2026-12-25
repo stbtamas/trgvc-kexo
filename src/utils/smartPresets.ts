@@ -164,8 +164,8 @@ export function buildHardwareSmartPresets(
   optRes = capResolutionToDisplay(optRes, hw.screenWidth);
   const optFps = 60;
   let optBitrateMbps =
-    optRes === '2560x1440' ? 28 : optRes === '1920x1080' ? 18 : 10;
-  if (slowDisk) optBitrateMbps = Math.min(optBitrateMbps, 18);
+    optRes === '2560x1440' ? 24 : optRes === '1920x1080' ? 16 : 10;
+  if (slowDisk) optBitrateMbps = Math.min(optBitrateMbps, 16);
 
   // 2. Max FPS Competitive
   let compRes: ResolutionId =
@@ -246,12 +246,20 @@ export function buildHardwareSmartPresets(
         storagePreset: opts.storagePreset,
         rateControl: opts.rateControl,
         cqLevel: opts.cqLevel,
-        downscaleFilter: opts.id === 'smart-competitive' ? 'bicubic' : 'lanczos',
+        downscaleFilter:
+          opts.id === 'smart-quality'
+            ? 'lanczos'
+            : opts.id === 'smart-optimal' || opts.id === 'smart-competitive'
+              ? 'bilinear'
+              : 'bicubic',
         hardwareEncoder: codec.encoderTarget,
+        nvencProfile: opts.id === 'smart-quality' ? 'balanced' : 'safe-gaming',
         recordingCaptureMode: captureMode,
         nativeGpuDirectCapture: useNativeGpu,
-        nativeGpuCaptureCodec: codec.nativeCodec,
+        nativeGpuCaptureCodec:
+          opts.id === 'smart-compact' ? 'h264-8bit' : codec.nativeCodec,
         lowOverheadPreviewWhileRecording: true,
+        autoPausePreviewWhileGaming: true,
         zeroCopyCapture: true,
         gameModePriority: true,
         recordSystemAudio: true,
@@ -304,7 +312,7 @@ export function buildHardwareSmartPresets(
       format: codec.format,
       codecShortLabel: codec.shortLabel,
       rateControl: 'CQP',
-      cqLevel: 20,
+      cqLevel: 22,
       storagePreset: 'balanced',
       category: 'gameplay',
     }),
@@ -325,7 +333,7 @@ export function buildHardwareSmartPresets(
       format: codec.format,
       codecShortLabel: codec.shortLabel,
       rateControl: 'CQP',
-      cqLevel: 21,
+      cqLevel: 23,
       storagePreset: 'balanced',
       category: 'gameplay',
     }),

@@ -136,6 +136,11 @@ test('buildNativeGpuCapturePlan places Windows dshow audio input before filter_c
   assert.ok(plan.ffmpegArgs.includes('audio=Stereo Mix (Realtek)'));
   assert.ok(plan.ffmpegArgs.includes('0:a:0'));
   assert.ok(plan.ffmpegArgs.includes('aac'));
+  assert.ok(plan.ffmpegArgs.includes('-extra_hw_frames'));
+  assert.ok(plan.ffmpegArgs.includes('16'));
+  assert.ok(plan.ffmpegArgs.includes('-max_muxing_queue_size'));
+  assert.ok(plan.ffmpegArgs.includes('4096'));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1000')));
 });
 
 test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network congestion, warmup grace, and healthy states', () => {

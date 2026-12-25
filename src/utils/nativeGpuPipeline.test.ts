@@ -69,7 +69,7 @@ test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monit
   assert.ok(safeCpu.filterGraph.includes('fast_bilinear'));
 });
 
-test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with nobuffer flags', () => {
+test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with wallclock timestamps and deep queues', () => {
   const audio = buildWasapiLoopbackAudioInputs({
     gameAudioPort: 49201,
     micAudioPort: 49202,
@@ -80,7 +80,9 @@ test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with n
   assert.equal(audio.trackCount, 2);
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49201'));
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49202'));
-  assert.ok(audio.inputArgs.includes('nobuffer'));
+  assert.ok(audio.inputArgs.includes('+nobuffer+genpts'));
+  assert.ok(audio.inputArgs.includes('-use_wallclock_as_timestamps'));
+  assert.ok(audio.inputArgs.includes('4096'));
   assert.ok(audio.inputArgs.includes('-probesize'));
   assert.ok(audio.inputArgs.includes('32'));
   assert.ok(audio.inputArgs.includes('-analyzeduration'));
@@ -98,7 +100,7 @@ test('buildLosslessMkvToMp4RemuxArgs creates instant zero-reencode copy remux wi
   assert.equal(args[args.length - 1], 'C:/Videos/match.mp4');
 });
 
-test('buildNativeGpuStreamPlan supports Enhanced RTMP HEVC 2K60 + simultaneous local MKV master', () => {
+test('buildNativeGpuStreamPlan supports Enhanced RTMP HEVC 2K60 + async audio sync + simultaneous local MKV master', () => {
   const plan = buildNativeGpuStreamPlan({
     platform: 'win32',
     availableEncoders: ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
@@ -123,7 +125,10 @@ test('buildNativeGpuStreamPlan supports Enhanced RTMP HEVC 2K60 + simultaneous l
   assert.equal(plan.usesGpuVramScaling, true);
   assert.equal(plan.includesLocalMaster, true);
   assert.ok(plan.ffmpegArgs.includes('tee'));
+  assert.ok(plan.ffmpegArgs.includes('-extra_hw_frames'));
+  assert.ok(plan.ffmpegArgs.includes('-max_muxing_queue_size'));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('amix=inputs=2')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('aresample=async=1000')));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('scale_cuda=w=2560:h=1440')));
   assert.ok(plan.ffmpegArgs.some((a) => a.includes('[f=matroska:onfail=ignore]C:/Videos/live_master.mkv')));
 });
