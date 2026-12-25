@@ -40,10 +40,10 @@ export const DEFAULT_UPDATER_PREFERENCES: UpdaterPreferences = {
 };
 
 export const KEXO_RELEASE_HIGHLIGHTS: string[] = [
-  '1-Click Built-In FFmpeg GPU Engine Installer: automatically downloads & verifies static FFmpeg into Kexo Desktop with zero manual PATH setup for 60–120 FPS NVENC/AMF/QSV/AV1 Direct Capture, RTMPS Multi-Streaming, and Discord <10 MB compression',
-  'Auto-Clipper for Kills, Clutches & Match Events + Multi-Action Macro Sequencer: stamp Kill/Clutch/Victory markers live, auto-merge multi-kill combos into 1-click SSD clips, and chain scene switches, mic mute, SFX, alerts & timers on one hotkey',
-  'Live Controller & Mouse/Keyboard Input Overlay + Live Hardware Telemetry & Frame-Time Graph: real-time WASD/mouse/Xbox/PS5 controller visualization plus live CPU/GPU/RAM/temp & P99 frame-time sparkline on your HUD or stream canvas',
-  '1-Click YouTube (16:9) & TikTok (9:16) Thumbnail Studio + Smart SSD Quota Auto-Cleanup: scrub any frame to export pro covers and automatically prune old unstarred recordings while protecting starred highlights and clips',
+  'Native-Only Full-Hardware PC Engine: Direct DXGI Multi-Monitor capture (output_idx) + GPU VRAM scaling (scale_cuda) + zero-setup native Windows WASAPI system audio loopback at bit-perfect 0.0 dB',
+  'Direct GPU 2K 60 FPS Live Streaming: Enhanced RTMP (HEVC & AV1), SRT, Simultaneous Dual-Encode, 1-Click Upload Bandwidth Test, and Automatic Exponential Reconnect + Upload Congestion Guard',
+  'Crash-Proof MKV Recording + Instant Lossless Auto-Remux to MP4 & 1-Click Disable Preview (0% GPU): never lose long recordings to power drops and reclaim 100% GPU headroom in-game',
+  'Permanent Login & Disk Settings Vault: pinned local desktop origin (port 41731) + atomic userData JSON vault keeps your account, scenes, audio mixer, and presets intact across restarts and updates',
 ];
 
 export function parseSemverTuple(version: string): [number, number, number] {

@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.16.0] - 2026-12-25
+
+### Added
+- **Native-Only Full-Hardware PC Capture Engine**: Removed sluggish browser-based recording/streaming fallbacks in favor of direct native desktop hardware pipelines utilizing 100% of PC GPU/NVMe performance across Windows, macOS, and Linux.
+- **Zero-Setup Native Windows WASAPI Audio Pipe (`0.0 dB`)**: Automatically captures bit-perfect `48 kHz / 320 kbps` native game audio straight from your default Windows playback device without Stereo Mix or virtual audio cables.
+- **Direct GPU Live Streaming + Enhanced RTMP (`HEVC` & `AV1`)**: Pipes GPU-encoded frames directly to YouTube, Twitch, Kick, TikTok Live, and SRT at native `2560×1440 @ 60 FPS` with hardware `HEVC`/`AV1` Enhanced RTMP support.
+- **Multi-Monitor `output_idx` Selector & GPU VRAM Scaling (`scale_cuda`)**: Pick any display by monitor index and perform resolution downscaling directly inside GPU VRAM to eliminate CPU frame-copy overhead and encoder overload warnings.
+- **Crash-Proof MKV Recording + Instant Lossless Auto-Remux to MP4**: Writes long recording sessions into resilient `.mkv` files and automatically remuxes losslessly (`ffmpeg -c copy`) into edit-ready `.mp4` on stop.
+- **Automatic Exponential Reconnect & Upload Congestion Guard**: Monitors live upload congestion and automatically recovers from ISP drops using exponential backoff.
+- **1-Click Disable Preview (`0% GPU`)**: Added a dedicated 1-click **Preview Off** toggle in Studio so you can shut off live canvas preview completely for maximum in-game FPS.
+- **Permanent Login & Atomic Disk Settings Vault**: Pinned Electron `app.setName('Kexo Studio')` + `userData`, bound Desktop's local origin deterministically to port `41731` (`41731–41735`), and added an atomic `%APPDATA%\Kexo Studio\kexo-studio-storage.json` disk mirror with pre-mount hydration and quit flushing so updates and restarts never log you out or erase settings.
+- **Ultimate Full-App Promo Landing Page & v2.16.0 Documentation Refresh**: Rebuilt `PromoLandingPage.tsx` and `index.html` with flagship custom photography, an interactive 4-pillar full-suite explorer, architecture comparison, and synchronized `README.md`, `DOCS.md`, and `public/docs.html`.
+
+### Fixed
+- **Vite 8 Preview Host Blocking (`403 Forbidden`)**: Added `allowedHosts: true` in `vite.config.ts` and `server.ts` so the dev server starts cleanly behind reverse proxies.
+- **Duplicate Prop Declaration in Studio Workspace**: Removed duplicate `onToggleDisablePreview` binding in `StudioView.tsx` and `App.tsx`.
+
+---
+
 ## [2.15.0] - 2026-12-24
 
 ### Added

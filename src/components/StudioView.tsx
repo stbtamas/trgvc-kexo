@@ -170,7 +170,6 @@ interface StudioViewProps {
   onStatusNotice: (msg: string) => void;
   onChangeStudioLayout: (pref: StudioLayoutPref) => void;
   onToggleDisablePreview?: () => void;
-  onToggleDisablePreview?: () => void;
   onSelectScene: (sceneId: string) => void;
   onAddScene: (name: string) => void;
   onAddTrgvcScene: (variant: TrgvcMotionVariant) => void;
@@ -348,7 +347,6 @@ export function StudioView({
   onPinChat,
   onStatusNotice,
   onChangeStudioLayout,
-  onToggleDisablePreview,
   onToggleDisablePreview,
   onSelectScene,
   onAddScene,

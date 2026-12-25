@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>Documentation — Kexo Studio v2.15.0</title>
+    <title>Documentation — Kexo Studio v2.16.0</title>
     <meta
       name="description"
-      content="Complete documentation for Kexo Studio v2.15.0: Native 2K 60fps Live Streaming, SRT Low-Latency, Pre-Stream Bandwidth Test, Simultaneous Dual-Encode (CBR + CQP), Auto-Freeze on Alt+Tab, HDR10 / SDR Tone-Mapping, and 3-Track Audio Isolation."
+      content="Complete documentation for Kexo Studio v2.16.0: Native-Only GPU Capture Engine, Multi-Monitor DXGI + scale_cuda, Zero-Setup WASAPI 3-Track Audio, Crash-Proof MKV Auto-Remux, 2K 60 FPS Enhanced RTMP/SRT Streaming, and Permanent Settings Vault."
     />
     <meta name="theme-color" content="#09090B" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -236,7 +236,7 @@
 
       .docs-hero .lead {
         margin: 14px 0 0;
-        max-width: 64ch;
+        max-width: 66ch;
         color: var(--muted);
         font-size: 0.98rem;
       }
@@ -516,7 +516,8 @@
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="/">Overview</a>
-          <a href="/#features">Capabilities</a>
+          <a href="/#suite">Suite</a>
+          <a href="/#compare">Compare</a>
           <a href="/docs.html" aria-current="page">Docs</a>
           <a href="/#download">Download</a>
         </nav>
@@ -530,15 +531,15 @@
           id="docs-search"
           type="search"
           class="search-box"
-          placeholder="Filter topics (e.g. FFmpeg, HUD, SSD)..."
+          placeholder="Search docs (WASAPI, MKV)..."
           aria-label="Filter documentation sections"
         />
         <p class="toc-group-label">Getting Started</p>
         <ul class="toc-list">
-          <li><a href="#install">01. Install &amp; Setup</a></li>
-          <li><a href="#workspace">02. Resizable 2027 Workspace &amp; Ctrl+K</a></li>
-          <li><a href="#ffmpeg">03. FFmpeg Engine &amp; 0% GPU Preview</a></li>
-          <li><a href="#recording">04. Smart Presets, CQP &amp; Direct SSD</a></li>
+          <li><a href="#install">01. Native Desktop Install</a></li>
+          <li><a href="#workspace">02. Resizable Workspace &amp; Ctrl+K</a></li>
+          <li><a href="#ffmpeg">03. Native GPU Engine &amp; Preview Off</a></li>
+          <li><a href="#recording">04. Multi-Monitor, CQP &amp; MKV Remux</a></li>
           <li><a href="#replay">05. Low-RAM Native Replay Buffer</a></li>
         </ul>
 
@@ -552,36 +553,37 @@
 
         <p class="toc-group-label">Audio, Live &amp; Finishing</p>
         <ul class="toc-list">
-          <li><a href="#audio">10. Multi-Track Audio &amp; DSP</a></li>
-          <li><a href="#broadcast">11. Multi-RTMP &amp; Phone Deck</a></li>
+          <li><a href="#audio">10. Zero-Setup WASAPI &amp; 3-Track Audio</a></li>
+          <li><a href="#broadcast">11. 2K60 Enhanced RTMP, SRT &amp; Reconnect</a></li>
           <li><a href="#vault">12. ~1s Lossless Cut &amp; Thumbnails</a></li>
           <li><a href="#ssd-quota">13. Smart SSD Auto-Cleanup</a></li>
-          <li><a href="#sync">14. Cloud Sync &amp; OBS Import</a></li>
+          <li><a href="#sync">14. Permanent Vault, Cloud Sync &amp; OBS</a></li>
           <li><a href="#faq">15. Troubleshooting</a></li>
         </ul>
       </aside>
 
       <main class="docs-main">
         <div class="docs-hero">
-          <p class="kicker">Kexo Studio 2.15.0 · Official Documentation</p>
-          <h1>Zero-overhead recording, native 2K 60fps streaming, instant lossless clips.</h1>
+          <p class="kicker">Kexo Studio v2.16.0 · Official Documentation</p>
+          <h1>Full-hardware native capture, 2K 60 FPS streaming, and instant lossless clipping.</h1>
           <p class="lead">
-            Setup guides for 2K 60fps YouTube &amp; SRT streaming, Pre-Stream Upload Bandwidth Check,
-            Simultaneous Dual-Encode (CBR + CQP), Auto-Freeze on Alt+Tab, HDR10 / SDR tone-mapping,
-            3-track Game/Discord/Mic audio, and 4 hardware Smart Presets across Windows, macOS, Linux, and Web Studio.
+            Complete reference for the Native-Only GPU Engine, Multi-Monitor DXGI + <code>scale_cuda</code>,
+            zero-setup WASAPI 3-track audio, crash-proof MKV auto-remux, 2K 60 FPS Enhanced RTMP / SRT live streaming,
+            1-click Preview Off, and the permanent disk settings vault across Windows, macOS, and Linux.
           </p>
           <div class="quick-actions">
-            <a href="/?studio=1" class="btn-primary">Open Web Studio</a>
-            <a href="/#download" class="btn-secondary">Download Desktop App</a>
+            <a href="/#download" class="btn-primary">Download Desktop App</a>
+            <a href="/?studio=1" class="btn-secondary">Open Studio Workspace</a>
           </div>
         </div>
 
         <section id="install" class="doc-section" data-doc-section>
           <p class="section-num">01</p>
-          <h2>Installation &amp; First Launch</h2>
+          <h2>Installation &amp; Native-Only Full-Hardware Mode</h2>
           <p>
-            Kexo Studio ships as a standalone offline desktop application for Windows, macOS, and Linux,
-            plus a code-split fast-boot Web Studio in Chromium browsers.
+            Kexo Studio v2.16.0 operates in <strong>Native-Only Full-Hardware Mode</strong> for active recording
+            and live broadcasting—connecting directly to your GPU encoder, native Windows WASAPI audio pipe, and
+            NVMe SSD with zero browser overhead.
           </p>
           <div class="table-wrap">
             <table>
@@ -595,18 +597,18 @@
               <tbody>
                 <tr>
                   <td><strong>Windows 10 / 11</strong></td>
-                  <td><code>Kexo-Studio-Setup-2.15.0.exe</code> or <code>Portable</code></td>
-                  <td>Direct GPU NVENC/AMF/QSV/AV1 CQP + HDR10 capture, 2K60 SRT/RTMPS &amp; Dual-Encode, 3-Track MP4, Auto-Freeze Alt+Tab, transparent capture-excluded HUD, auto-updates</td>
+                  <td><code>Kexo-Studio-Setup-2.16.0.exe</code> or <code>Portable</code></td>
+                  <td>Direct DXGI Multi-Monitor + <code>scale_cuda</code>, NVENC/AMF/QSV/AV1 CQP + HDR10, zero-setup WASAPI 3-track audio, crash-proof MKV auto-remux, 2K60 Enhanced RTMP/SRT, capture-excluded HUD, permanent settings vault</td>
                 </tr>
                 <tr>
                   <td><strong>macOS</strong></td>
-                  <td><code>Kexo-Studio-2.15.0-macOS-universal.dmg</code></td>
-                  <td>Apple Silicon (M1–M4) &amp; Intel Universal, VideoToolbox hardware CQP capture, 2K60 SRT/RTMPS streaming, ScreenCaptureKit</td>
+                  <td><code>Kexo-Studio-2.16.0-macOS-universal.dmg</code></td>
+                  <td>Apple Silicon (M1–M4) &amp; Intel Universal, VideoToolbox hardware CQP capture, 2K60 Enhanced RTMP/SRT streaming, ScreenCaptureKit, permanent settings vault</td>
                 </tr>
                 <tr>
                   <td><strong>Linux x64</strong></td>
                   <td><code>.AppImage</code> or <code>.deb</code></td>
-                  <td>Ubuntu, Fedora, Arch, SteamOS; PipeWire / X11 capture, VA-API &amp; NVENC, 2K60 SRT/RTMPS, static FFmpeg setup</td>
+                  <td>Ubuntu, Fedora, Arch, SteamOS; PipeWire / X11 capture, VA-API &amp; NVENC, 2K60 Enhanced RTMP/SRT, static FFmpeg setup, permanent settings vault</td>
                 </tr>
               </tbody>
             </table>
@@ -615,7 +617,7 @@
 
         <section id="workspace" class="doc-section" data-doc-section>
           <p class="section-num">02</p>
-          <h2>2027 Resizable Workspace, Menus &amp; Quick Jump (Ctrl+K)</h2>
+          <h2>Resizable 2027 Workspace, Menus &amp; Quick Jump (Ctrl+K)</h2>
           <p>
             Every control is organized into 4 calm top-bar menus (<strong>Studio</strong>, <strong>Record</strong>,
             <strong>Broadcast</strong>, <strong>Settings</strong>) with a single primary <strong>Start Recording</strong> action.
@@ -624,7 +626,7 @@
             <div class="info-card">
               <h3>Freely Resizable &amp; Split-Pane Docks</h3>
               <p>
-                Resize the Desktop window down to <code>420×540</code> for side monitors or half-screen splits.
+                Resize the Desktop window down to <code>420×540</code> for vertical side monitors or half-screen splits.
                 Drag dock splitters to resize Scenes and Mixer panels, collapse either dock for a full-bleed stage,
                 and persist window geometry automatically.
               </p>
@@ -633,8 +635,8 @@
               <h3>Ctrl+K Quick Jump &amp; Simple/Advanced Settings</h3>
               <p>
                 Press <kbd>Ctrl + K</kbd> (<kbd>⌘ + K</kbd>) to jump to any action, preset, or modal instantly.
-                Use <strong>Simple Mode</strong> for clean everyday toggles or flip to <strong>Advanced Mode</strong>
-                for granular encoder &amp; DSP controls.
+                Use <strong>Simple Mode</strong> for everyday hardware controls or switch to <strong>Advanced Mode</strong>
+                for granular encoder, EQ, and macro tuning.
               </p>
             </div>
           </div>
@@ -642,28 +644,27 @@
 
         <section id="ffmpeg" class="doc-section" data-doc-section>
           <p class="section-num">03</p>
-          <h2>1-Click FFmpeg GPU Engine &amp; Auto-Pause Preview (0% GPU)</h2>
+          <h2>Native GPU Engine Installer &amp; 1-Click Preview Off (0% GPU)</h2>
           <p>
             Install the verified static FFmpeg engine in one click under <strong>Settings → Desktop App &amp; Builds</strong>
-            (zero manual PATH edits) to unlock Direct GPU CQP capture, Multi-Track MP4 muxing, Low-RAM Rolling Replay,
-            and <code>~1s</code> lossless clip trimming.
+            (zero manual PATH edits) to unlock Direct GPU CQP capture, <code>scale_cuda</code> VRAM downscaling,
+            zero-setup WASAPI loopback, crash-proof MKV auto-remux, Enhanced RTMP/SRT, and <code>~1s</code> lossless trimming.
           </p>
           <div class="callout">
-            <strong>Auto-Pause Preview While Gaming (0% Background GPU):</strong> Enabled by default in
-            <strong>View → Auto-Pause Preview in Games</strong> and <strong>Settings → Recording &amp; Quality</strong>.
-            When Kexo is minimized, behind a fullscreen game, or capturing via Native GPU / Direct Game passthrough,
-            it pauses live canvas drawing and audio meters so your game keeps 100% GPU FPS. Click
-            <strong>Wake Live Preview</strong> anytime to monitor visually.
+            <strong>1-Click Preview Off (0% GPU) &amp; Auto-Pause In-Game:</strong> Click <strong>Preview Off</strong> in the
+            Studio toolbar (or <strong>View → Disable Preview</strong>) to stop live canvas compositing completely while gaming.
+            <strong>Auto-Pause Preview While Gaming</strong> is also enabled by default so Kexo sleeps background preview rendering
+            whenever it is minimized or behind a fullscreen game.
           </div>
         </section>
 
         <section id="recording" class="doc-section" data-doc-section>
           <p class="section-num">04</p>
-          <h2>4 Hardware Smart Presets, CQP &amp; Direct-to-SSD 120 FPS</h2>
+          <h2>Multi-Monitor Capture, GPU VRAM Scaling, Smart Presets &amp; Crash-Proof MKV</h2>
           <p>
-            Choose an NVMe/SSD folder in <strong>Settings → Storage &amp; SSD</strong>, then pick one of 4 profiles
-            automatically tuned for your GPU encoder (<code>NVENC</code>, <code>AMF</code>, <code>QSV</code>,
-            <code>VideoToolbox</code>, <code>VA-API</code>) — or open <strong>Custom</strong> for manual tuning up to <code>8K 120 FPS</code>.
+            Pick your NVMe/SSD folder in <strong>Settings → Storage &amp; SSD</strong>, select any display by monitor index
+            (<code>output_idx</code>), and let Kexo handle GPU VRAM scaling (<code>scale_cuda</code>) plus crash-proof
+            <code>.mkv</code> recording with automatic lossless <code>-c copy</code> remux to <code>.mp4</code> on stop.
           </p>
           <div class="table-wrap">
             <table>
@@ -678,17 +679,17 @@
                 <tr>
                   <td><strong>Optimal (Recommended)</strong></td>
                   <td>Everyday 60 FPS gameplay with zero stutter</td>
-                  <td>Auto-matched resolution · Hardware <code>CQP 18</code></td>
+                  <td>Auto-matched resolution · Hardware <code>CQP 18</code> · MKV→MP4</td>
                 </tr>
                 <tr>
                   <td><strong>Competitive Max FPS</strong></td>
                   <td>Esports &amp; 120 FPS shooters (<code>1080p 60–120 FPS</code>)</td>
-                  <td>Lowest GPU overhead · Zero frame-pacing impact</td>
+                  <td>Lowest GPU overhead · <code>scale_cuda</code> VRAM scaling</td>
                 </tr>
                 <tr>
                   <td><strong>Crisp YouTube Master</strong></td>
                   <td>High-detail <code>1440p / 4K</code> uploads</td>
-                  <td><code>HEVC / AV1 · CQP 16–18</code> razor-sharp motion</td>
+                  <td><code>HEVC / AV1 · CQP 16–18</code> · HDR10 / SDR tone-map</td>
                 </tr>
                 <tr>
                   <td><strong>Compact Disk Saver</strong></td>
@@ -697,10 +698,6 @@
                 </tr>
               </tbody>
             </table>
-          </div>
-          <div class="callout">
-            <strong>Smart Constant Quality (CQP / ICQ):</strong> Toggle in Simple Settings to dynamically spend minimal
-            disk space on menus/lobbies while automatically bursting higher bitrate during intense combat.
           </div>
         </section>
 
@@ -733,8 +730,8 @@
           <p class="section-num">07</p>
           <h2>Global Keyboard Shortcuts</h2>
           <p>
-            All shortcuts work system-wide inside fullscreen games on the Desktop App and can be
-            customized in <strong>Settings → HUD &amp; Hotkeys</strong>.
+            All shortcuts work system-wide inside fullscreen games on the Desktop App and persist across updates.
+            Customize any keybinding in <strong>Settings → HUD &amp; Hotkeys</strong>.
           </p>
           <div class="table-wrap">
             <table>
@@ -794,28 +791,28 @@
             Enable either overlay inside <strong>FX &amp; Alerts → Macros &amp; HUD</strong>:
           </p>
           <ul>
-            <li><strong>Live Input Overlay:</strong> Renders WASD, Shift, Space, Mouse LMB/RMB, and auto-detected Xbox/PS5 controller sticks, triggers, and buttons directly onto the 60 FPS compositor canvas.</li>
+            <li><strong>Live Input Overlay:</strong> Renders WASD, Shift, Space, Mouse LMB/RMB, and auto-detected Xbox/PS5 controller sticks, triggers, and buttons directly onto the compositor canvas.</li>
             <li><strong>Live Hardware Telemetry &amp; Frame-Time Graph:</strong> Streams real CPU, RAM, NVIDIA GPU load/temp/VRAM, and <code>avgFrameMs</code> / <code>p99FrameMs</code> sparkline graphs to your Private HUD and optional on-canvas benchmark badge.</li>
           </ul>
         </section>
 
         <section id="audio" class="doc-section" data-doc-section>
           <p class="section-num">10</p>
-          <h2>3-Track Per-App Audio Isolation, DSP Chain &amp; VOD Track</h2>
+          <h2>Zero-Setup Native WASAPI Audio, 3-Track Isolation &amp; DSP Chain</h2>
           <ul>
-            <li><strong>3-Track Native MP4 Audio (Game / Discord / Mic):</strong> Enable <strong>3-Track Per-App Audio Isolation</strong> in <strong>Settings → Audio &amp; Voice</strong> to save <code>Track 1: Game Audio</code>, <code>Track 2: Discord &amp; Voice</code>, and <code>Track 3: Microphone</code> inside one MP4 while keeping browser/music excluded (DMCA-safe).</li>
-            <li><strong>Studio DSP Filters:</strong> Per-channel Noise Gate, RNNoise Suppression, Voice Compressor, and Brickwall Limiter in the <strong>Mixer</strong> tab.</li>
-            <li><strong>Voice Ducking &amp; VOD Exclusion:</strong> Automatically dips game audio while you speak, and keeps live music off saved VODs.</li>
+            <li><strong>Zero-Setup Native Windows WASAPI Loopback (<code>0.0 dB</code>):</strong> Automatically captures pristine <code>48 kHz / 320 kbps</code> native game audio straight from your speakers or gaming headset—no Stereo Mix or virtual audio cable required.</li>
+            <li><strong>3-Track Native MP4 Isolation (Game / Discord / Mic):</strong> Save <code>Track 1: Game Audio</code>, <code>Track 2: Discord &amp; Voice</code>, and <code>Track 3: Microphone</code> inside one MP4 while keeping browser/music excluded (DMCA-safe) for Premiere Pro or DaVinci Resolve.</li>
+            <li><strong>Studio DSP Filters &amp; Auto-Ducking:</strong> Per-channel Noise Gate, RNNoise AI Noise Suppression, Voice Compressor, Brickwall Limiter, Auto Voice Ducking, and Twitch VOD music exclusion.</li>
           </ul>
         </section>
 
         <section id="broadcast" class="doc-section" data-doc-section>
           <p class="section-num">11</p>
-          <h2>2K 60fps Streaming, SRT Low-Latency, Dual-Encode &amp; Bandwidth Test</h2>
+          <h2>Direct GPU 2K 60 FPS Streaming, Enhanced RTMP, SRT &amp; Reconnect Guard</h2>
           <ul>
-            <li><strong>1-Click 2K 60fps Upload Bandwidth Check:</strong> Measure real upload Mbps, latency jitter, and headroom in <strong>Broadcast → Go Live</strong> before streaming to verify <code>2560×1440 @ 60fps</code> readiness and apply optimal settings in one click.</li>
-            <li><strong>SRT Low-Latency &amp; Simultaneous Dual-Encode:</strong> Stream 2K60 over encrypted <code>srt://</code> (with 120–400 ms latency and RAM-only AES passphrase) or YouTube/Twitch/Kick RTMPS while simultaneously recording a 2K/4K CQP master straight to SSD.</li>
-            <li><strong>ABR, Auto-Reconnect, Alt+Tab Freeze &amp; HDR10:</strong> Dynamic Adaptive Bitrate + exponential auto-reconnect protect live uptime, while <strong>Auto-Freeze on Alt+Tab</strong> and <strong>Auto HDR → SDR / True 10-Bit HDR10</strong> keep streams private and vivid.</li>
+            <li><strong>Enhanced RTMP (<code>HEVC</code> / <code>AV1</code>) &amp; 1-Click Bandwidth Check:</strong> Verify real upload Mbps and jitter in <strong>Broadcast → Go Live</strong> and stream native <code>2560×1440 @ 60fps</code> over YouTube Enhanced RTMP HEVC/AV1, Twitch, Kick, TikTok Live, or encrypted <code>srt://</code>.</li>
+            <li><strong>Simultaneous Dual-Encode:</strong> Push a clean 2K60 CBR stream to viewers while recording a crisp 2K/4K CQP master straight to SSD.</li>
+            <li><strong>Automatic Exponential Reconnect &amp; Upload Congestion Guard:</strong> Protects live uptime through network spikes, recovers automatically from ISP drops with exponential backoff, and freezes or swaps to BRB on <code>Alt+Tab</code>.</li>
             <li><strong>Guest Cam &amp; Zero-Login Phone QR Remote Deck:</strong> Invite squad mates via WebRTC or scan the local Wi-Fi QR code from any phone to switch scenes, fire macros, and control recording.</li>
           </ul>
         </section>
@@ -824,8 +821,8 @@
           <p class="section-num">12</p>
           <h2>Post-Production Vault: ~1s Lossless Trimmer, Thumbnails &amp; Discord &lt;10 MB</h2>
           <ul>
-            <li><strong>Instant Lossless Clip Trimming (No Re-Encoding):</strong> Slice clips in <code>~1 second</code> using native FFmpeg <code>-c copy</code> stream-copy with 0% quality loss while preserving all audio tracks.</li>
-            <li><strong>1-Click 16:9 &amp; 9:16 Thumbnail Studio:</strong> Scrub any recording frame, switch between YouTube (<code>1280×720</code>) and TikTok (<code>1080×1920</code>), apply pro presets, export PNG, or save back to your Recordings gallery.</li>
+            <li><strong>Instant Lossless Clip Trimming (No Re-Encoding):</strong> Slice clips in <code>~1 second</code> using native FFmpeg <code>-c copy</code> stream-copy with 0% quality loss while preserving all 3 audio tracks.</li>
+            <li><strong>1-Click 16:9 &amp; 9:16 Thumbnail Studio:</strong> Scrub any recording frame, switch between YouTube (<code>1280×720</code>) and TikTok (<code>1080×1920</code>), apply 4 pro presets, export PNG, or save back to your Recordings gallery.</li>
             <li><strong>1-Click Discord &lt;10 MB Compressor &amp; Auto-Cut Dead Air:</strong> Automatically fit clips under Discord's 10 MB limit, strip silent pauses, stitch montages, and generate timestamped <code>0:00</code> YouTube chapters.</li>
           </ul>
         </section>
@@ -842,9 +839,10 @@
 
         <section id="sync" class="doc-section" data-doc-section>
           <p class="section-num">14</p>
-          <h2>Cloud Settings Sync &amp; OBS Studio Migration</h2>
+          <h2>Permanent Login, Disk Settings Vault, Cloud Sync &amp; OBS Migration</h2>
           <ul>
-            <li><strong>Cloud Sync:</strong> Sign in under <strong>Settings → Account &amp; Cloud Sync</strong> to automatically back up and restore your shortcuts, presets, scenes, audio mixer, and macros across devices and reinstalls.</li>
+            <li><strong>Zero-Reset Updates &amp; Restarts:</strong> Desktop pins <code>userData</code> (<code>Kexo Studio</code>) and binds its local server deterministically to port <code>41731</code>, mirroring all account, scene, hotkey, and encoder state atomically to <code>kexo-studio-storage.json</code>.</li>
+            <li><strong>Cloud Sync &amp; JSON Backup:</strong> Sign in under <strong>Settings → Account &amp; Cloud Sync</strong> to sync settings across devices via Firebase Firestore, or export/import a full offline <code>.json</code> studio backup anytime.</li>
             <li><strong>OBS Scene Import &amp; WebSocket v5:</strong> Click <strong>OBS</strong> in the Scenes panel to import OBS <code>.json</code> collections or connect to OBS WebSocket v5.</li>
           </ul>
         </section>
@@ -862,10 +860,15 @@
             Right-click <code>Kexo Studio.app</code> in Applications, select <strong>Open</strong>, and
             confirm — or allow it once in <strong>System Settings → Privacy &amp; Security</strong>.
           </p>
+          <h3>Will updating Kexo Studio log me out or erase my settings?</h3>
+          <p>
+            No. Since <strong>v2.16.0</strong>, Kexo Desktop pins port <code>41731</code> and persists your session,
+            scenes, audio mixer, and presets atomically inside <code>kexo-studio-storage.json</code> in your OS userData folder.
+          </p>
           <h3>Phone QR Deck cannot reach PC</h3>
           <p>
             Confirm both devices share the same Wi-Fi network and allow private-network access through
-            your firewall for port <code>4468</code> (Desktop) or <code>3000</code> (Web dev server).
+            your firewall for port <code>41731</code> (Desktop) or <code>3000</code> (Web dev server).
           </p>
         </section>
       </main>
@@ -873,10 +876,11 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span>Kexo Studio v2.15.0 · TRGVC</span>
+        <span>Kexo Studio v2.16.0 · TRGVC</span>
         <div class="footer-links">
           <a href="/">Overview</a>
-          <a href="/#features">Capabilities</a>
+          <a href="/#suite">Suite</a>
+          <a href="/#compare">Compare</a>
           <a href="/#download">Download</a>
           <a href="/?studio=1">Open Studio</a>
         </div>

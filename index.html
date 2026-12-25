@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>Kexo Studio — Native 8K 120 FPS Gameplay Recorder &amp; Broadcast Studio</title>
+    <title>Kexo Studio — Native 8K 120 FPS Gameplay Recorder &amp; 2K60 Broadcast Studio</title>
     <meta
       name="description"
-      content="Zero-overhead 8K 120 FPS GPU recording and native 2K 60 FPS live streaming with Simultaneous Dual-Encode (CBR + CQP), SRT low-latency + Bandwidth Test, Auto-Freeze on Alt+Tab, HDR10 / SDR tone-mapping, and 3-track Game/Discord/Mic audio."
+      content="Native desktop broadcast studio for Windows, macOS &amp; Linux. Record 8K 120 FPS GPU gameplay, stream 2K 60 FPS Enhanced RTMP/SRT, mix 3-track WASAPI audio, and trim clips in ~1s."
     />
     <meta name="author" content="TRGVC" />
     <meta name="application-name" content="Kexo Studio" />
@@ -17,23 +17,23 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Kexo Studio" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Kexo Studio — Record at 120 FPS. Stream in Native 2K 60 FPS." />
+    <meta property="og:title" content="Kexo Studio — The Native Broadcast Studio Built for Full-Speed PC Gaming" />
     <meta
       property="og:description"
-      content="Direct-to-SSD CQP GPU recording, 2K 60fps YouTube & SRT live streaming, Simultaneous Dual-Encode, 1-click Bandwidth Test, Auto-Freeze on Alt+Tab, True 10-bit HDR10, and 3-track Game/Discord/Mic audio."
+      content="Capture 8K 120 FPS directly from GPU VRAM, stream 2K 60 FPS via Enhanced RTMP (HEVC/AV1) or SRT, mix zero-setup 3-track WASAPI audio, control via Phone QR Deck, and trim clips losslessly in ~1 second."
     />
     <meta property="og:image" content="/promo-hero.jpg" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1376" />
     <meta property="og:image:height" content="768" />
-    <meta property="og:image:alt" content="Kexo Studio dual-monitor gameplay recording and broadcast workspace" />
+    <meta property="og:image:alt" content="Kexo Studio flagship dual-monitor gameplay recording and 2K60 live broadcast workspace" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Kexo Studio — Record at 120 FPS. Stream in Native 2K 60 FPS." />
+    <meta name="twitter:title" content="Kexo Studio — Native 8K 120 FPS Recorder &amp; 2K60 Broadcast Studio" />
     <meta
       name="twitter:description"
-      content="8K 120 FPS CQP GPU recording, native 2K 60fps live streaming with SRT & Dual-Encode, Auto-Freeze on Alt+Tab, HDR10 tone-mapping, and 3-track audio isolation."
+      content="Native-only GPU capture (NVENC/AMF/QSV/AV1 + scale_cuda), 2K 60 FPS Enhanced RTMP &amp; SRT streaming, zero-setup 3-track WASAPI audio, Phone QR Deck, and ~1s lossless clipping."
     />
     <meta name="twitter:image" content="/promo-hero.jpg" />
 
@@ -67,9 +67,23 @@
         "@type": "SoftwareApplication",
         "name": "Kexo Studio",
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Windows 10, Windows 11, macOS, Linux, Web",
-        "softwareVersion": "2.15.0",
-        "description": "Zero-overhead 8K 120 FPS GPU gameplay recorder and native 2K 60 FPS live broadcast studio with Simultaneous Dual-Encode (CBR + CQP), SRT low-latency transport, Pre-Stream Bandwidth Test, Auto-Freeze on Alt+Tab, HDR10/SDR tone-mapping, 3-track Game/Discord/Mic audio isolation, and a freely resizable Obsidian workspace.",
+        "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
+        "softwareVersion": "2.16.0",
+        "description": "Native desktop broadcast studio and hardware GPU gameplay recorder for Windows, macOS, and Linux. Capture up to 8K 120 FPS with DXGI multi-monitor GPU scaling (scale_cuda), crash-proof MKV auto-remuxing, 2K 60 FPS Enhanced RTMP (HEVC/AV1) and SRT live streaming, zero-setup 3-track native WASAPI audio, capture-excluded in-game HUD, Phone QR Stream Deck, ~1s lossless clipping, and permanent local settings persistence.",
+        "featureList": [
+          "Native-Only Full-Hardware GPU Capture up to 8K 120 FPS (NVENC, AMD AMF, Intel QSV, VideoToolbox, AV1)",
+          "Multi-Monitor DXGI Selector (output_idx) with GPU VRAM Scaling (scale_cuda)",
+          "Crash-Proof MKV Recording with Automatic Lossless Remux to MP4",
+          "Direct GPU 2K 60 FPS Live Streaming via Enhanced RTMP (HEVC/AV1), SRT, and Simultaneous Dual-Encode",
+          "1-Click Pre-Stream Upload Bandwidth Test, Exponential Auto-Reconnect, and Upload Congestion Guard",
+          "Zero-Setup Native Windows WASAPI System Audio Loopback (0.0 dB) and 3-Track Game/Discord/Mic MP4 Isolation",
+          "RNNoise AI Noise Suppression, Noise Gate, Compressor, Auto-Ducking, and Twitch VOD Music Exclusion",
+          "1-Click Disable Preview (0% GPU) and In-Game Auto-Pause Preview",
+          "Capture-Excluded Click-Through Windows In-Game HUD, Live WASD/Controller Input Overlay, and P99 Frame-Time Telemetry",
+          "Zero-Login Phone QR Wireless Stream Deck and Peer-to-Peer WebRTC Co-Stream Guest Cam",
+          "Auto-Clipper, Multi-Action Macro Sequencer, ~1s Lossless FFmpeg Trimming, 16:9/9:16 Thumbnail Studio, and Discord <10 MB Compressor",
+          "Permanent Login and Atomic Disk Settings Vault Across Restarts and Updates"
+        ],
         "publisher": {
           "@type": "Organization",
           "name": "TRGVC"
@@ -84,16 +98,17 @@
   </head>
   <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-[#E11D48]/30 selection:text-white">
     <div id="root">
-      <!-- Pre-Hydration Professional Promo Page (Instant First Paint & Crawler Ready) -->
+      <!-- Pre-Hydration Full-App Promo Page (Instant First Paint & Crawler Ready) -->
       <header class="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/95 backdrop-blur-md">
-        <div class="mx-auto grid h-16 max-w-6xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-8 px-4 sm:px-6">
+        <div class="mx-auto grid h-16 max-w-6xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-6 px-4 sm:px-6">
           <a href="#top" class="justify-self-start inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             <img src="/icon.svg" alt="" width="24" height="24" />
             <span>Kexo Studio</span>
           </a>
           <nav aria-label="Primary" class="hidden md:flex items-center justify-center gap-7 text-sm font-medium text-[#A1A1AA]">
-            <a href="#features" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Capabilities</a>
-            <a href="#workflow" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Workflow</a>
+            <a href="#suite" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Suite</a>
+            <a href="#studio" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Audio &amp; Deck</a>
+            <a href="#compare" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Compare</a>
             <a href="/docs.html" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Docs</a>
             <a href="#download" class="hover:text-white transition-colors whitespace-nowrap shrink-0">Download</a>
           </nav>
@@ -110,17 +125,18 @@
 
       <main id="top">
         <!-- Hero -->
-        <section class="mx-auto max-w-6xl px-4 sm:px-6 pt-14 pb-16 sm:pt-20 sm:pb-24">
+        <section class="mx-auto max-w-6xl px-4 sm:px-6 pt-12 pb-16 sm:pt-18 sm:pb-20">
           <div class="mx-auto flex max-w-3xl flex-col items-center text-center">
             <p class="text-xs font-medium tracking-wide text-[#A1A1AA]">
-              Kexo Studio 2.15.0 · Windows, macOS &amp; Linux
+              Kexo Studio v2.16.0 · Native Broadcast Suite for Windows, macOS &amp; Linux
             </p>
-            <h1 class="mt-4 text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-white leading-[1.05] text-balance">
-              Record at 120 FPS. Stream in native 2K 60 FPS.
+            <h1 class="mt-3.5 text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight text-white leading-[1.04] text-balance">
+              The native studio built for <span class="whitespace-nowrap">full-speed</span> PC gaming.
             </h1>
-            <p class="mt-5 max-w-xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-              Zero-overhead CQP GPU recording, 2K 60fps YouTube &amp; SRT streaming with Simultaneous Dual-Encode,
-              Auto-Freeze on Alt+Tab, HDR10 tone-mapping, and 3-track Game/Discord/Mic audio in one native app.
+            <p class="mt-5 max-w-2xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
+              Capture up to 8K 120 FPS straight from GPU VRAM, broadcast razor-sharp 2K 60 FPS via
+              Enhanced RTMP or SRT, mix zero-setup 3-track WASAPI audio, and trim clips losslessly
+              in ~1 second—all inside one lightweight desktop app.
             </p>
             <div class="mt-8 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
               <a
@@ -133,11 +149,11 @@
                 href="/?studio=1"
                 class="inline-flex items-center justify-center rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.12] px-6 py-3 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
               >
-                Open Web Studio
+                Open Studio Workspace
               </a>
             </div>
             <p class="mt-4 text-xs text-[#A1A1AA]">
-              Free for Windows, macOS &amp; Linux ·
+              Free &amp; offline-ready · 1-click FFmpeg GPU installer ·
               <a href="/docs.html" class="text-[#FAFAFA] underline-offset-4 hover:underline">Read Documentation</a>
             </p>
           </div>
@@ -146,7 +162,7 @@
             <div class="aspect-[16/9] w-full bg-[#111114]">
               <img
                 src="/promo-hero.jpg"
-                alt="Kexo Studio dual-monitor gameplay recording and broadcast workspace"
+                alt="Kexo Studio flagship dual-monitor broadcast desk running 2K60 gameplay capture and live mixer"
                 class="h-full w-full object-cover"
               />
             </div>
@@ -154,130 +170,93 @@
 
           <div class="mt-10 sm:mt-12 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/[0.08] py-8 text-center">
             <div>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">8K · 120 FPS</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Direct NVENC, AMF, QSV &amp; AV1 capture</p>
+            </div>
+            <div>
               <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">2K · 60 FPS Live</p>
-              <p class="mt-1.5 text-xs text-[#A1A1AA]">YouTube, SRT &amp; Dual-Encode CQP</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Enhanced RTMP HEVC/AV1, SRT &amp; Dual-Encode</p>
             </div>
             <div>
-              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">Alt+Tab Guard</p>
-              <p class="mt-1.5 text-xs text-[#A1A1AA]">Auto-freeze &amp; HDR10 tone-mapping</p>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">0% Preview GPU</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">1-click preview kill &amp; in-game auto-pause</p>
             </div>
             <div>
-              <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">3-Track Audio</p>
-              <p class="mt-1.5 text-xs text-[#A1A1AA]">Game, Discord &amp; Mic · ~1s lossless cut</p>
-            </div>
-            <div>
-              <p class="font-mono text-lg sm:text-2xl font-semibold text-white whitespace-nowrap">0% Preview GPU</p>
-              <p class="mt-1.5 text-xs text-[#A1A1AA]">Auto-pause preview &amp; 4 Smart Presets</p>
+              <p class="font-mono text-lg sm:text-2xl font-semibold text-white tabular-nums whitespace-nowrap">3-Track · 48 kHz</p>
+              <p class="mt-1.5 text-xs text-[#A1A1AA]">Native WASAPI Game, Discord &amp; Mic tracks</p>
             </div>
           </div>
         </section>
 
-        <!-- Core Capabilities -->
-        <section id="features" class="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
+        <!-- Full Platform Overview -->
+        <section id="suite" class="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
           <div class="mx-auto max-w-2xl text-center">
-            <p class="text-xs font-medium text-[#E11D48]">Engineered for Gameplay</p>
+            <p class="text-xs font-medium text-[#E11D48]">Complete Broadcast Suite</p>
             <h2 class="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-white text-balance">
-              Every tool built in. Nothing slowing your frames.
+              Everything you need to capture, stream, mix, and ship.
             </h2>
           </div>
 
-          <div class="mt-10 sm:mt-12 grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6">
-            <article class="md:col-span-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
-              <div>
-                <p class="font-mono text-xs text-[#71717A]">01</p>
-                <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Zero-Overhead CQP GPU Capture &amp; Auto-Pause Preview</h3>
-                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Hardware CQP/ICQ encoding (NVENC, AMF, QSV, VideoToolbox, AV1) cuts SSD file sizes by 30–50% while
-                  keeping action crisp, and Auto-Pause Preview sleeps background rendering so your game keeps 100% GPU FPS.
-                </p>
-              </div>
-              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                4 Hardware Smart Presets · Low-RAM Disk Replay Ring · Smart SSD Quota
+          <div class="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <article class="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8">
+              <p class="font-mono text-xs text-[#E11D48]">01 · NATIVE GPU CAPTURE</p>
+              <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Multi-Monitor DXGI, GPU VRAM Scaling &amp; Crash-Proof MKV</h3>
+              <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                Capture any monitor by index with GPU-accelerated scale_cuda downscaling, CQP/ICQ constant quality, HDR10 tone-mapping,
+                low-RAM rolling replay rings, and crash-proof MKV writing that auto-remuxes losslessly to MP4 on stop.
               </p>
             </article>
 
-            <article class="md:col-span-5 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-6">
-              <div>
-                <p class="font-mono text-xs text-[#71717A]">02</p>
-                <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Resizable 2027 Workspace &amp; Invisible HUD</h3>
-                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Resize freely down to side-monitor or split-screen widths with draggable collapsible docks,
-                  clean menus, Ctrl+K Quick Jump, Simple/Advanced settings, and an invisible click-through in-game HUD.
-                </p>
-              </div>
-              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                Ctrl+K Command Palette · Code-Split Fast Boot · WDA HUD
+            <article class="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8">
+              <p class="font-mono text-xs text-[#E11D48]">02 · 2K60 LIVE BROADCAST</p>
+              <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Enhanced RTMP (HEVC / AV1), SRT &amp; Auto-Reconnect</h3>
+              <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                Stream crisp 2K 60 FPS across YouTube, Twitch, Kick, TikTok Live, and SRT with a 1-click upload bandwidth probe,
+                Simultaneous Dual-Encode, automatic exponential reconnect + congestion guard, Alt+Tab privacy freeze, and OBS scene import.
               </p>
             </article>
 
-            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
-              <div>
-                <p class="font-mono text-xs text-[#71717A]">03</p>
-                <h3 class="mt-2 text-lg font-bold text-white">Instant Lossless Trimming &amp; Auto-Clipper</h3>
-                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Trim clips in ~1 second with native FFmpeg stream-copy (0% quality loss), auto-merge tagged kills
-                  and clutches, and fire chained Multi-Action Macros from one hotkey.
-                </p>
-              </div>
-              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                FFmpeg -c copy · Ctrl+Alt+1–4 · Batch Auto-Clipper
+            <article class="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8">
+              <p class="font-mono text-xs text-[#E11D48]">03 · STUDIO AUDIO &amp; MIXING</p>
+              <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Zero-Setup Native WASAPI &amp; 3-Track Isolation</h3>
+              <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                Record bit-perfect native game audio directly from your playback device at 0.0 dB—no virtual cables or Stereo Mix.
+                Isolate Game, Discord, and Mic onto separate MP4 tracks with RNNoise, gate, compressor, auto-ducking, and VOD exclusion.
               </p>
             </article>
 
-            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
-              <div>
-                <p class="font-mono text-xs text-[#71717A]">04</p>
-                <h3 class="mt-2 text-lg font-bold text-white">3-Track Audio Isolation &amp; HDR10 Pipeline</h3>
-                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Split Game Audio (Track 1), Discord Voice (Track 2), and Microphone (Track 3) cleanly inside one MP4,
-                  while Auto HDR→SDR tone-mapping and True 10-Bit HDR10 keep OLED colors vivid.
-                </p>
-              </div>
-              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                3-Track MP4 · Auto-Freeze Alt+Tab · PQ HDR10
-              </p>
-            </article>
-
-            <article class="md:col-span-4 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between gap-5">
-              <div>
-                <p class="font-mono text-xs text-[#71717A]">05</p>
-                <h3 class="mt-2 text-lg font-bold text-white">2K60 SRT Streaming, Dual-Encode &amp; Bandwidth Check</h3>
-                <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Test real upload Mbps before going live, stream native 2K 60fps via YouTube RTMPS or encrypted SRT with
-                  ABR + Auto-Reconnect, and record a 2K/4K CQP SSD master at the same time.
-                </p>
-              </div>
-              <p class="border-t border-white/[0.06] pt-4 text-xs font-mono text-[#D4D4D8]">
-                2K60 SRT · Dual-Encode CBR+CQP · ABR Guard
+            <article class="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8">
+              <p class="font-mono text-xs text-[#E11D48]">04 · STUDIO, HUD &amp; VAULT</p>
+              <h3 class="mt-2 text-lg sm:text-xl font-bold text-white">Invisible HUD, Phone QR Deck &amp; ~1s Lossless Clipping</h3>
+              <p class="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
+                Monitor live FPS and P99 frame-times on a capture-excluded click-through HUD, control scenes from your phone over Wi-Fi QR,
+                trim recordings in ~1 second via FFmpeg stream-copy, render 16:9/9:16 thumbnails, compress Discord &lt;10 MB clips, and keep your login and settings permanently safe across updates.
               </p>
             </article>
           </div>
         </section>
 
-        <!-- Workflow -->
-        <section id="workflow" class="mx-auto max-w-6xl px-4 sm:px-6 py-12 sm:py-16 border-t border-white/[0.08]">
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div>
-              <p class="font-mono text-xs text-[#E11D48]">01 · Capture</p>
-              <h3 class="mt-2 text-base font-semibold text-white">Launch and play</h3>
-              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Kexo detects your game, reveals the invisible click-through HUD, and writes crisp hardware-encoded video straight to your SSD.
-              </p>
-            </div>
-            <div>
-              <p class="font-mono text-xs text-[#E11D48]">02 · Broadcast</p>
-              <h3 class="mt-2 text-base font-semibold text-white">Go live anywhere</h3>
-              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Control scenes from your phone over local Wi-Fi QR, invite squad mates via WebRTC, and push multi-platform streams simultaneously.
-              </p>
-            </div>
-            <div>
-              <p class="font-mono text-xs text-[#E11D48]">03 · Publish</p>
-              <h3 class="mt-2 text-base font-semibold text-white">Ship in minutes</h3>
-              <p class="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Auto-trim tagged clutches, render 16:9 or 9:16 thumbnails, compress for Discord, and copy timestamped YouTube chapters in one click.
-              </p>
-            </div>
+        <!-- Audio & Remote Deck Visual Showcase -->
+        <section id="studio" class="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 border-t border-white/[0.08]">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+            <article class="md:col-span-7 overflow-hidden rounded-2xl bg-[#111114] border border-white/[0.08]">
+              <div class="aspect-[16/9] w-full bg-[#0D0D10] border-b border-white/[0.06]">
+                <img src="/promo-audio.jpg" alt="Broadcast XLR microphone, anodized audio interface, and studio headphones" class="h-full w-full object-cover" />
+              </div>
+              <div class="p-6">
+                <h3 class="text-lg font-bold text-white">Zero-Setup Native WASAPI &amp; 3-Track Isolation</h3>
+                <p class="mt-2 text-sm text-[#A1A1AA]">Bit-perfect 48 kHz native game sound at 0.0 dB plus discrete Game, Discord, and Mic streams ready for Premiere Pro or DaVinci Resolve.</p>
+              </div>
+            </article>
+            <article class="md:col-span-5 overflow-hidden rounded-2xl bg-[#111114] border border-white/[0.08]">
+              <div class="aspect-[4/3] w-full bg-[#0D0D10] border-b border-white/[0.06]">
+                <img src="/promo-deck.jpg" alt="Smartphone running Kexo Studio tactile wireless QR remote stream deck" class="h-full w-full object-cover" />
+              </div>
+              <div class="p-6">
+                <h3 class="text-lg font-bold text-white">Phone QR Stream Deck &amp; WebRTC Guest Cam</h3>
+                <p class="mt-2 text-sm text-[#A1A1AA]">Turn any smartphone into a zero-login local Wi-Fi stream deck and invite teammates live via peer-to-peer WebRTC.</p>
+              </div>
+            </article>
           </div>
         </section>
 
@@ -287,12 +266,12 @@
             <div class="mx-auto max-w-xl text-center">
               <p class="text-xs font-medium text-[#E11D48]">Native Desktop App</p>
               <h2 class="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-white text-balance">
-                Ready on Windows, macOS &amp; Linux.
+                Built for Windows, macOS &amp; Linux.
               </h2>
             </div>
 
             <div class="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
-              <div class="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[340px]">
+              <div class="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[360px]">
                 <img
                   src="/promo-desk.jpg"
                   alt="Creator desk with vertical side monitor, camera, and audio interface"
@@ -302,11 +281,11 @@
 
               <div class="lg:col-span-5 flex flex-col items-center justify-between gap-6 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 text-center">
                 <div>
-                  <p class="font-mono text-xs text-[#D4D4D8]">v2.15.0 · Standalone Offline Installers</p>
+                  <p class="font-mono text-xs text-[#D4D4D8]">v2.16.0 · Standalone Native Desktop Installers</p>
                   <p class="mt-4 text-sm leading-relaxed text-[#A1A1AA]">
                     Windows 10/11 (.exe Setup &amp; Portable), macOS Apple Silicon + Intel Universal (.dmg),
-                    and Linux x64 (.AppImage &amp; .deb) — with 1-click FFmpeg GPU engine, CQP &amp; multi-track audio,
-                    lossless stream-copy trimming, resizable workspace, and automatic updates.
+                    and Linux x64 (.AppImage &amp; .deb) — featuring the Native-Only Full-Hardware GPU Engine,
+                    zero-setup WASAPI audio, 2K 60 FPS Enhanced RTMP/SRT, permanent disk settings vault, and auto-updates.
                   </p>
                 </div>
                 <div class="flex w-full flex-col gap-3 border-t border-white/[0.08] pt-6">
@@ -335,13 +314,13 @@
             <img src="/icon.svg" alt="" width="20" height="20" />
             <span class="text-sm font-bold text-white">Kexo Studio</span>
             <span aria-hidden="true">·</span>
-            <span>v2.15.0</span>
+            <span>v2.16.0</span>
             <span aria-hidden="true">·</span>
             <span>TRGVC</span>
           </div>
           <div class="flex flex-wrap items-center justify-center gap-6">
-            <a href="#features" class="hover:text-white transition-colors">Capabilities</a>
-            <a href="#workflow" class="hover:text-white transition-colors">Workflow</a>
+            <a href="#suite" class="hover:text-white transition-colors">Suite</a>
+            <a href="#studio" class="hover:text-white transition-colors">Audio &amp; Deck</a>
             <a href="/docs.html" class="hover:text-white transition-colors">Documentation</a>
             <a href="#download" class="hover:text-white transition-colors">Download</a>
             <a href="/?studio=1" class="text-white font-medium hover:underline">Open Studio</a>

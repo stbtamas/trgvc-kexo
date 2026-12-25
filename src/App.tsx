@@ -4961,20 +4961,6 @@ export default function App() {
               };
             });
           }}
-          onToggleDisablePreview={() => {
-            setState((prev) => {
-              const next = !prev.settings.disablePreviewMode;
-              flashStatus(
-                next
-                  ? 'Preview Disabled — 0% GPU compositor overhead (OBS Performance Mode)'
-                  : 'Live Preview re-enabled'
-              );
-              return {
-                ...prev,
-                settings: { ...prev.settings, disablePreviewMode: next },
-              };
-            });
-          }}
           onSelectScene={handleSelectScene}
           onAddScene={(name) => setState((prev) => addScene(prev, name))}
           onAddTrgvcScene={(variant) => {
