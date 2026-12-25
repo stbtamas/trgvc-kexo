@@ -129,7 +129,16 @@ export function buildNativeGpuCapturePlan(opts: {
         ? 'yuv420p'
         : 'nv12';
 
-  const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-y'];
+  const args: string[] = [
+    '-hide_banner',
+    '-loglevel',
+    'warning',
+    '-progress',
+    'pipe:1',
+    '-stats_period',
+    '0.5',
+    '-y',
+  ];
   const enableMulti = Boolean(opts.multiTrackAudio || opts.threeTrackAudio);
   const audioPlan = buildThreeTrackAudioPlan({
     gameDevice: isWin ? opts.audioInputDevice : undefined,
@@ -139,9 +148,23 @@ export function buildNativeGpuCapturePlan(opts: {
     excludeBrowserMusic: true,
   });
 
+  // Explicit D3D11VA hardware device keeps Windows DXGI ddagrab frames 100% inside GPU VRAM!
+  if (captureBackend === 'ddagrab') {
+    args.push('-init_hw_device', 'd3d11va=d3d', '-filter_hw_device', 'd3d');
+  }
+
   // Input streams MUST precede filter_complex and output mappings in FFmpeg
   for (const track of audioPlan.tracks) {
-    args.push('-thread_queue_size', '1024', '-f', 'dshow', '-i', `audio=${track.device}`);
+    args.push(
+      '-thread_queue_size',
+      '2048',
+      '-audio_buffer_size',
+      '20',
+      '-f',
+      'dshow',
+      '-i',
+      `audio=${track.device}`
+    );
   }
 
   const videoInputIndex = audioPlan.tracks.length;
@@ -150,13 +173,13 @@ export function buildNativeGpuCapturePlan(opts: {
   if (captureBackend === 'ddagrab') {
     const ddaFmt = effectiveBitDepth === 10 ? 'x2bgr10' : 'bgra';
     if (encoder.endsWith('_nvenc') && !hdrFilterSuffix) {
-      // Zero-copy VRAM-only path: DXGI Desktop Duplication -> D3D11 surface -> NVENC (no CPU hwdownload/lanczos!)
+      // Zero-copy VRAM-only path: DXGI Desktop Duplication -> D3D11 surface -> NVENC (0 CPU frame copies!)
       args.push(
         '-filter_complex',
         `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt}[vout]`
       );
     } else {
-      // Fast hardware-friendly conversion + optional HDR->SDR tone-mapping without slow CPU Lanczos
+      // Hardware-friendly conversion + optional HDR->SDR tone-mapping without slow CPU Lanczos
       args.push(
         '-filter_complex',
         `ddagrab=framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat}[vout]`
@@ -168,6 +191,8 @@ export function buildNativeGpuCapturePlan(opts: {
     }
   } else if (captureBackend === 'gdigrab') {
     args.push(
+      '-thread_queue_size',
+      '512',
       '-f',
       'gdigrab',
       '-framerate',
@@ -187,6 +212,8 @@ export function buildNativeGpuCapturePlan(opts: {
     }
   } else if (captureBackend === 'avfoundation') {
     args.push(
+      '-thread_queue_size',
+      '512',
       '-f',
       'avfoundation',
       '-framerate',
@@ -200,6 +227,8 @@ export function buildNativeGpuCapturePlan(opts: {
     );
   } else {
     args.push(
+      '-thread_queue_size',
+      '512',
       '-f',
       'x11grab',
       '-framerate',
@@ -221,17 +250,15 @@ export function buildNativeGpuCapturePlan(opts: {
   args.push('-c:v', encoder);
 
   if (encoder.endsWith('_nvenc')) {
+    // True OBS-grade NVENC local recording flags: async GPU queue + p4 (or p3 at 120fps) + HQ tune!
+    // Never force -zerolatency 1 on local recordings (it disables async NVENC lookahead & hurts efficiency).
+    const nvPreset = safeFps > 60 ? 'p3' : 'p4';
     if (useCqp) {
-      // True GPU Constant Quality (NVENC VBR-CQ with unconstrained target bitrate)
       args.push(
         '-preset',
-        'p4',
+        nvPreset,
         '-tune',
-        'll',
-        '-zerolatency',
-        '1',
-        '-bf',
-        '0',
+        'hq',
         '-rc',
         'vbr',
         '-cq',
@@ -246,13 +273,9 @@ export function buildNativeGpuCapturePlan(opts: {
     } else {
       args.push(
         '-preset',
-        'p4',
+        nvPreset,
         '-tune',
-        'll',
-        '-zerolatency',
-        '1',
-        '-bf',
-        '0',
+        'hq',
         '-rc',
         'vbr',
         '-cq',
@@ -269,9 +292,9 @@ export function buildNativeGpuCapturePlan(opts: {
     if (useCqp) {
       args.push(
         '-usage',
-        'lowlatency',
+        'transcoding',
         '-quality',
-        'speed',
+        'balanced',
         '-rc',
         'cqp',
         '-qp_i',
@@ -282,11 +305,11 @@ export function buildNativeGpuCapturePlan(opts: {
     } else {
       args.push(
         '-usage',
-        'lowlatency',
+        'transcoding',
         '-quality',
-        'speed',
+        'balanced',
         '-rc',
-        'vbr_latency',
+        'vbr_peak',
         '-b:v',
         `${safeBitrate}k`,
         '-maxrate',
@@ -341,7 +364,8 @@ export function buildNativeGpuCapturePlan(opts: {
     );
   }
 
-  args.push('-g', String(gop), '-keyint_min', String(gop), '-vsync', 'cfr', '-r', String(safeFps));
+  // Modern FFmpeg -fps_mode cfr replaces deprecated -vsync cfr for rock-solid constant frame pacing
+  args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
 
   if (hdrSpec.colorArgs.length > 0) {
     if (effectiveBitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
@@ -404,6 +428,7 @@ export interface SessionHealthInput {
   isLive: boolean;
   uploadPacketLossPct: number;
   uploadRttMs: number;
+  recordDurationSec?: number;
 }
 
 export interface SessionHealthReport {
@@ -427,9 +452,10 @@ export function evaluateSessionHealth(
   const safeTotalFrames = Math.max(1, input.totalFrames);
   const dropRatePct = Math.min(100, Math.max(0, (input.droppedFrames / safeTotalFrames) * 100));
   const fpsRatio = input.actualFps > 0 ? input.actualFps / safeTargetFps : 1;
+  const elapsedSec = input.recordDurationSec ?? 10;
 
-  // Priority 1: SSD write queue backing up (> 24 MB queued)
-  if (input.pendingDiskQueueBytes >= 24 * 1024 * 1024) {
+  // Priority 1: SSD write queue backing up (> 32 MB queued)
+  if (input.pendingDiskQueueBytes >= 32 * 1024 * 1024) {
     const queueMb = (input.pendingDiskQueueBytes / (1024 * 1024)).toFixed(1);
     const nextBitrate = Math.max(12000, Math.round(currentSettings.videoBitrateKbps * 0.72));
     return {
@@ -460,8 +486,10 @@ export function evaluateSessionHealth(
     };
   }
 
-  // Priority 3: GPU/Encoder overload (dropped frames >= 2.5% or FPS < 82% target)
-  if (dropRatePct >= 2.5 || (input.actualFps > 0 && fpsRatio < 0.82)) {
+  // Priority 3: Real sustained GPU/Encoder overload (ignore first 3s encoder warmup & tiny 1-5 frame startup hiccups)
+  const sustainedDrops = dropRatePct >= 3.5 && input.droppedFrames >= 6;
+  const sustainedLowFps = elapsedSec >= 3 && input.actualFps > 0 && fpsRatio < 0.78;
+  if (elapsedSec >= 3 && (sustainedDrops || sustainedLowFps)) {
     const nextBitrate = Math.max(14000, Math.round(currentSettings.videoBitrateKbps * 0.8));
     const nextFps = currentSettings.fps > 60 ? 60 : currentSettings.fps;
     const patch: Partial<StudioSettings> = {

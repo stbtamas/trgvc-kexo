@@ -175,6 +175,16 @@ export interface NativeDesktopBridgeApi {
     directoryPath?: string;
     ffmpegArgs: string[];
   }) => Promise<{ ok: boolean; filePath?: string; encoder?: string; error?: string }>;
+  getGpuCaptureStats?: () => Promise<{
+    ok: boolean;
+    active: boolean;
+    fps: number;
+    frames: number;
+    droppedFrames: number;
+    totalBytes: number;
+    speed: number;
+    bitrateKbps: number;
+  }>;
   stopGpuCapture?: () => Promise<{ ok: boolean; filePath?: string; totalBytes?: number }>;
   compressForDiscord?: (opts: {
     inputPath: string;

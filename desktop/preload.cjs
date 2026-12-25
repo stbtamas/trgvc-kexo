@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
     return () => ipcRenderer.removeListener('kexo:rtmp-status', handler);
   },
   startGpuCapture: (opts) => ipcRenderer.invoke('kexo:gpu-capture-start', opts),
+  getGpuCaptureStats: () => ipcRenderer.invoke('kexo:gpu-capture-stats'),
   stopGpuCapture: () => ipcRenderer.invoke('kexo:gpu-capture-stop'),
   compressForDiscord: (opts) => ipcRenderer.invoke('kexo:compress-discord', opts),
   listAudioApps: () => ipcRenderer.invoke('kexo:list-audio-apps'),

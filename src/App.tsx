@@ -219,6 +219,7 @@ import {
   evaluateAltTabPrivacyTransition,
   type AltTabPrivacyMode,
 } from './utils/captureStreamPro';
+import { resolveAuthoritativeRecordingFps } from './utils/captureStability';
 import {
   createMatchEventMarker,
   DEFAULT_DISK_QUOTA_CONFIG,
@@ -319,7 +320,9 @@ function loadInitialState(): StudioState {
           : DEFAULT_MULTI_MACROS,
       audioChannels:
         Array.isArray(parsed.audioChannels) && parsed.audioChannels.length > 0
-          ? parsed.audioChannels
+          ? parsed.audioChannels.map((ch) =>
+              ch.id === 'ch-desktop' && ch.volumeDb === -6.5 ? { ...ch, volumeDb: 0.0 } : ch
+            )
           : INITIAL_STUDIO_STATE.audioChannels,
       soundboardPads:
         Array.isArray(parsed.soundboardPads) && parsed.soundboardPads.length > 0
@@ -483,6 +486,12 @@ export default function App() {
     encoderLabel: string;
     filePath?: string;
   }>({ active: false, filename: '', encoderLabel: '' });
+  const [liveEncoderStats, setLiveEncoderStats] = useState<{
+    fps: number;
+    frames: number;
+    droppedFrames: number;
+    bitrateKbps: number;
+  }>({ fps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
   const nativeReplayActiveRef = useRef(false);
 
   // Show Promo Landing Page on clean root `/`; go directly into Studio on ?studio=1, ?companion=1, or native Electron shell
@@ -777,19 +786,86 @@ export default function App() {
     ]
   );
 
-  // Compute live Session Encoding Health & Bottleneck Guard score
+  // Poll authoritative hardware encoder telemetry at 1 Hz while recording (100% decoupled from throttled/paused preview!)
+  useEffect(() => {
+    if (!isRecording) {
+      setLiveEncoderStats({ fps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled) return;
+      const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      if (nativeGpuCaptureRef.current.active && desktopApi?.getGpuCaptureStats) {
+        try {
+          const st = await desktopApi.getGpuCaptureStats();
+          if (!cancelled && st?.ok) {
+            setLiveEncoderStats({
+              fps: st.fps || 0,
+              frames: st.frames || 0,
+              droppedFrames: st.droppedFrames || 0,
+              bitrateKbps: st.bitrateKbps || 0,
+            });
+            if (st.totalBytes > 0) {
+              setRecordedBytes(st.totalBytes);
+            }
+          }
+        } catch {
+          // ignore transient IPC error
+        }
+        return;
+      }
+      const wc = mediaEngineRef.current?.getActiveWebCodecsMetrics();
+      if (!cancelled && wc) {
+        setLiveEncoderStats({
+          fps: wc.encodedFps || 0,
+          frames: wc.encodedFrames || 0,
+          droppedFrames: wc.droppedFrames || 0,
+          bitrateKbps: 0,
+        });
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isRecording]);
+
+  // Compute live Session Encoding Health & Bottleneck Guard score using authoritative encoder metrics
   const sessionHealth = useMemo(() => {
     const engine = mediaEngineRef.current;
     const diskSnap = engine?.getDiskHealthSnapshot() || {
       pendingQueueBytes: 0,
       writeRateMBps: diskTelemetry?.writeRateMBps || 0,
     };
-    const droppedFrames = isRecording ? engine?.getActiveDroppedFrames() || 0 : 0;
-    const totalFrames = Math.max(1, recordDurationSec * Math.max(30, state.settings.fps));
+    const isDirectOrNative = Boolean(
+      nativeGpuCaptureRef.current.active || engine?.isUsingDirectPassthrough()
+    );
+    const authoritativeFps = resolveAuthoritativeRecordingFps({
+      isRecording,
+      targetFps: state.settings.fps,
+      webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
+      nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+      previewCanvasFps: studioLiveFps,
+      isDirectOrNativeCapture: isDirectOrNative,
+      recordDurationSec,
+    });
+    const droppedFrames = isRecording
+      ? Math.max(liveEncoderStats.droppedFrames, engine?.getActiveDroppedFrames() || 0)
+      : 0;
+    const totalFrames = Math.max(
+      1,
+      liveEncoderStats.frames + droppedFrames,
+      recordDurationSec * Math.max(30, state.settings.fps)
+    );
     return evaluateSessionHealth(
       {
         targetFps: state.settings.fps,
-        actualFps: isRecording ? studioLiveFps : state.settings.fps,
+        actualFps: authoritativeFps,
         droppedFrames,
         totalFrames,
         pendingDiskQueueBytes: diskSnap.pendingQueueBytes,
@@ -800,6 +876,7 @@ export default function App() {
             ? 3.5
             : Math.min(10, ((liveStats?.droppedFrames || 0) / Math.max(60, (liveDurationSec || 1) * 30)) * 100),
         uploadRttMs: liveStats?.rttMs || 0,
+        recordDurationSec,
       },
       {
         fps: state.settings.fps,
@@ -814,6 +891,9 @@ export default function App() {
     isLive,
     isRecording,
     liveDurationSec,
+    liveEncoderStats.droppedFrames,
+    liveEncoderStats.fps,
+    liveEncoderStats.frames,
     liveStats?.abrStatus,
     liveStats?.droppedFrames,
     liveStats?.rttMs,
@@ -1038,8 +1118,17 @@ export default function App() {
     }
 
     // Native Desktop GPU Direct Capture Engine (AV1 / HEVC / H.264 via DXGI ddagrab -> SSD fMP4)
+    // On Windows, FFmpeg DirectShow cannot capture native game audio unless the user selected a loopback/virtual cable device;
+    // when game audio is enabled without a DirectShow audio device, route cleanly to Zero-Copy GPU + Native WASAPI Loopback
+    // so game sound is ALWAYS crystal-clear native audio instead of silent or distorted Stereo Mix!
+    const windowsNeedsWasapiGameAudio =
+      desktopApi?.platform === 'win32' &&
+      state.settings.recordSystemAudio !== false &&
+      !state.settings.selectedNativeAudioDevice?.trim();
+
     if (
       (captureMode === 'native-gpu-ffmpeg' || state.settings.nativeGpuDirectCapture) &&
+      !windowsNeedsWasapiGameAudio &&
       desktopApi?.isNativeDesktop &&
       desktopApi.startGpuCapture &&
       desktopApi.checkRtmpEngine

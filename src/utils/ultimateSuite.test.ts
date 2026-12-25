@@ -53,8 +53,13 @@ test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args o
   assert.ok(plan.ffmpegArgs.includes('av1_nvenc'));
   assert.ok(plan.ffmpegArgs.includes('frag_keyframe+empty_moov+default_base_moof'));
   assert.ok(plan.ffmpegArgs.includes('bt2020'));
-  assert.ok(plan.ffmpegArgs.includes('-zerolatency'));
-  assert.ok(plan.ffmpegArgs.includes('-vsync'));
+  assert.ok(plan.ffmpegArgs.includes('-init_hw_device'));
+  assert.ok(plan.ffmpegArgs.includes('d3d11va=d3d'));
+  assert.ok(plan.ffmpegArgs.includes('-progress'));
+  assert.ok(plan.ffmpegArgs.includes('pipe:1'));
+  assert.ok(plan.ffmpegArgs.includes('-tune'));
+  assert.ok(plan.ffmpegArgs.includes('hq'));
+  assert.ok(plan.ffmpegArgs.includes('-fps_mode'));
   assert.ok(plan.ffmpegArgs.includes('cfr'));
   // Zero-copy VRAM path for ddagrab + NVENC must NOT perform CPU hwdownload or lanczos scaling
   const fcIdx = plan.ffmpegArgs.indexOf('-filter_complex');
@@ -88,7 +93,7 @@ test('buildNativeGpuCapturePlan places Windows dshow audio input before filter_c
   assert.ok(plan.ffmpegArgs.includes('aac'));
 });
 
-test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network congestion, and healthy states', () => {
+test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network congestion, warmup grace, and healthy states', () => {
   const baseSettings = {
     fps: 120,
     videoBitrateKbps: 32000,
@@ -96,6 +101,24 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
     zeroCopyCapture: false,
     resolution: '2560x1440' as const,
   };
+
+  // Warmup grace period (<3s): never false-trigger GPU overload on encoder startup!
+  const warmup = evaluateSessionHealth(
+    {
+      targetFps: 60,
+      actualFps: 15,
+      droppedFrames: 3,
+      totalFrames: 60,
+      pendingDiskQueueBytes: 0,
+      diskWriteRateMBps: 10,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 0,
+      recordDurationSec: 1,
+    },
+    baseSettings
+  );
+  assert.equal(warmup.status, 'healthy');
 
   const healthy = evaluateSessionHealth(
     {
@@ -108,6 +131,7 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
       isLive: false,
       uploadPacketLossPct: 0,
       uploadRttMs: 25,
+      recordDurationSec: 30,
     },
     baseSettings
   );
@@ -126,6 +150,7 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
       isLive: false,
       uploadPacketLossPct: 0,
       uploadRttMs: 0,
+      recordDurationSec: 30,
     },
     baseSettings
   );
@@ -143,6 +168,7 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
       isLive: false,
       uploadPacketLossPct: 0,
       uploadRttMs: 0,
+      recordDurationSec: 30,
     },
     baseSettings
   );

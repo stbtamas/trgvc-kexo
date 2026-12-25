@@ -795,7 +795,7 @@ export function StudioView({
         const measured =
           hwEncodedFps > 0
             ? hwEncodedFps
-            : isPowerSaveIdle
+            : directPassthroughActive || nativeGpuModeActive || isPowerSaveIdle
               ? cur.settings.fps
               : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
         const clamped = Math.min(cur.settings.fps, Math.max(1, measured));
@@ -2388,11 +2388,14 @@ export function StudioView({
                 : 'Zero-Copy GPU';
           const sysAudioOn = state.settings.recordSystemAudio !== false;
           const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
+          const rawBypass = isRecording && mediaEngine.isUsingRawGameAudioBypass();
           const audioStatusLabel =
             sysAudioOn && micAudioOn
               ? 'Game + Mic'
               : sysAudioOn
-                ? 'Game Audio'
+                ? rawBypass
+                  ? 'Native Game Audio'
+                  : 'Game Audio'
                 : micAudioOn
                   ? 'Mic Only'
                   : 'Audio Muted';

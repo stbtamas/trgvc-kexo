@@ -29,12 +29,17 @@ const DEV_URL = process.env.KEXO_DEV_URL || '';
 
 // Hardware video encoding, Windows Graphics Capture (WGC for DX12 60/120fps games), & anti-throttling flags
 try {
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  // Prevents Windows 10/11 from throttling Electron's capture/encode pipeline when covered by a fullscreen DX12 game
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   app.commandLine.appendSwitch(
     'enable-features',
-    'AllowWgcScreenCapturer,AllowWgcWindowCapturer,AllowWgcDesktopCapturer,MediaRecorderUseHardwareEncoder,PlatformHEVCEncoderSupport'
+    'AllowWgcScreenCapturer,AllowWgcWindowCapturer,AllowWgcDesktopCapturer,MediaRecorderUseHardwareEncoder,MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport'
   );
 } catch {
   // ignore if unsupported
@@ -330,6 +335,15 @@ let activeRtmpProcess = null;
 let activeRtmpBytesPiped = 0;
 let activeGpuCaptureProcess = null;
 let activeGpuCaptureFilePath = null;
+let activeGpuCaptureStats = {
+  active: false,
+  fps: 0,
+  frames: 0,
+  droppedFrames: 0,
+  totalBytes: 0,
+  speed: 0,
+  bitrateKbps: 0,
+};
 let activeReplayProcess = null;
 let activeReplayDir = null;
 let activeReplaySegmentSec = 5;
@@ -596,6 +610,15 @@ function stopActiveGpuCaptureProcess() {
   activeGpuCaptureProcess = null;
   const outPath = activeGpuCaptureFilePath;
   activeGpuCaptureFilePath = null;
+  activeGpuCaptureStats = {
+    active: false,
+    fps: 0,
+    frames: 0,
+    droppedFrames: 0,
+    totalBytes: 0,
+    speed: 0,
+    bitrateKbps: 0,
+  };
   if (!proc) return { ok: true, filePath: outPath };
   try {
     if (proc.stdin && !proc.stdin.destroyed) {
@@ -2678,10 +2701,11 @@ function setupIpcHandlers() {
           await entry.fh.write(buf);
           entry.totalBytes += buf.length;
         }
+        // Periodic crash-safety flush every 15s (never stalls hot NVMe writes every 5s!)
         const now = Date.now();
-        if (now - entry.lastSyncTs >= 5000) {
+        if (now - entry.lastSyncTs >= 15000) {
           entry.lastSyncTs = now;
-          await entry.fh.datasync().catch(() => {});
+          entry.fh.datasync().catch(() => {});
         }
       });
       entry.writeChain = task.catch(() => {});
@@ -2853,7 +2877,7 @@ function setupIpcHandlers() {
       const proc = spawn(probe.ffmpegPath, args, {
         shell: false,
         windowsHide: true,
-        stdio: ['pipe', 'ignore', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
       if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
         try {
@@ -2864,11 +2888,52 @@ function setupIpcHandlers() {
       }
       activeGpuCaptureProcess = proc;
       activeGpuCaptureFilePath = outPath;
+      activeGpuCaptureStats = {
+        active: true,
+        fps: 0,
+        frames: 0,
+        droppedFrames: 0,
+        totalBytes: 0,
+        speed: 0,
+        bitrateKbps: 0,
+      };
       recordedFilePaths.add(outPath);
 
       let stderrTail = '';
       let exitedEarlyCode = null;
       let spawnErrMsg = '';
+      if (proc.stdout) {
+        proc.stdout.on('data', (chunk) => {
+          if (activeGpuCaptureProcess !== proc) return;
+          const lines = String(chunk || '').split(/\r?\n/);
+          for (const rawLine of lines) {
+            const eq = rawLine.indexOf('=');
+            if (eq <= 0) continue;
+            const k = rawLine.slice(0, eq).trim();
+            const v = rawLine.slice(eq + 1).trim();
+            if (!v || v === 'N/A') continue;
+            if (k === 'fps') {
+              const n = Number.parseFloat(v);
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.fps = Math.round(n);
+            } else if (k === 'frame') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.frames = n;
+            } else if (k === 'drop_frames') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.droppedFrames = n;
+            } else if (k === 'total_size') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.totalBytes = n;
+            } else if (k === 'speed') {
+              const n = Number.parseFloat(v.replace(/x$/i, ''));
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.speed = Number(n.toFixed(2));
+            } else if (k === 'bitrate') {
+              const n = Number.parseFloat(v.replace(/kbits\/s$/i, ''));
+              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.bitrateKbps = Math.round(n);
+            }
+          }
+        });
+      }
       if (proc.stderr) {
         proc.stderr.on('data', (chunk) => {
           const text = String(chunk || '').trim();
@@ -2877,12 +2942,16 @@ function setupIpcHandlers() {
       }
       proc.on('error', (err) => {
         spawnErrMsg = err?.message || 'FFmpeg spawn failed';
-        if (activeGpuCaptureProcess === proc) activeGpuCaptureProcess = null;
+        if (activeGpuCaptureProcess === proc) {
+          activeGpuCaptureProcess = null;
+          activeGpuCaptureStats.active = false;
+        }
       });
       proc.on('exit', (code) => {
         exitedEarlyCode = code;
         if (activeGpuCaptureProcess === proc) {
           activeGpuCaptureProcess = null;
+          activeGpuCaptureStats.active = false;
         }
       });
 
@@ -2905,6 +2974,24 @@ function setupIpcHandlers() {
         error: err instanceof Error ? err.message : 'Unable to start Native GPU Direct Capture.',
       };
     }
+  });
+
+  ipcMain.handle('kexo:gpu-capture-stats', async () => {
+    let totalBytes = activeGpuCaptureStats.totalBytes;
+    if (activeGpuCaptureFilePath && totalBytes === 0) {
+      try {
+        if (fs.existsSync(activeGpuCaptureFilePath)) {
+          totalBytes = fs.statSync(activeGpuCaptureFilePath).size;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      ok: true,
+      ...activeGpuCaptureStats,
+      totalBytes,
+    };
   });
 
   ipcMain.handle('kexo:gpu-capture-stop', async () => {

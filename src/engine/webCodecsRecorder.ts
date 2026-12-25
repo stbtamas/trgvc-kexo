@@ -7,6 +7,11 @@ import {
   computeProVideoBitrateBps,
   Mp4MuxerVideoCodec,
 } from '../utils/recordingPipeline';
+import {
+  computeNextAudioTimestampUs,
+  evaluateEncodeBackpressure,
+  SampleAccurateAudioClockState,
+} from '../utils/captureStability';
 
 export interface PositionalDiskSink {
   writeAt: (data: Uint8Array, position: number) => Promise<void>;
@@ -37,6 +42,7 @@ export interface WebCodecsEncodingMetrics {
   droppedFrames: number;
   dropRatePct: number;
   encodeQueueSize: number;
+  pendingWriteBytes: number;
   codecLabel: string;
 }
 
@@ -57,16 +63,15 @@ interface WindowWithTrackProcessor extends Window {
 }
 
 const KEYFRAME_INTERVAL_US = 2_000_000; // Forced I-frame every 2.0 seconds (zero datamoshing/smearing)
-const MAX_VIDEO_ENCODE_QUEUE = 12; // Generous VRAM headroom so transient GPU spikes never drop gameplay frames
+const MAX_VIDEO_ENCODE_QUEUE = 24; // 400ms VRAM headroom at 60fps absorbs DX12 spikes cleanly without dropping
 
 /**
  * Hardware-accelerated WebCodecs + mp4-muxer recording engine.
  *
- * Unlike Chromium's MediaRecorder (which runs in WebRTC realtime mode with aggressive
- * downscaling, infinite GOPs, and broken fMP4 muxing under heavy DX12 game load),
- * this engine drives the OS GPU encoder (NVENC / AMD AMF / Intel QSV / VideoToolbox)
- * in zero-latency realtime mode with forced 2s I-frames, keyframe recovery on drop,
- * OBS-grade bitrate floors, and positional direct-to-SSD chunked streaming (0 MB RAM ceiling).
+ * Drives the OS GPU encoder (NVENC / AMD AMF / Intel QSV / VideoToolbox) in quality-priority
+ * hardware mode with generous 24-frame headroom (no keyframe cascade spirals), exact native
+ * resolution lock, sample-accurate continuous PCM-to-AAC audio timestamps (zero clicks/buzzing),
+ * and positional direct-to-SSD chunked streaming (0 MB RAM ceiling).
  */
 export class WebCodecsProRecorder {
   private muxer: Muxer<StreamTarget> | null = null;
@@ -78,9 +83,11 @@ export class WebCodecsProRecorder {
 
   private writeChain: Promise<void> = Promise.resolve();
   private totalBytesWritten = 0;
+  private pendingWriteBytes = 0;
   private maxFileOffset = 0;
   private encodedFrames = 0;
   private droppedFrames = 0;
+  private consecutiveDrops = 0;
   private forceNextKeyframe = false;
   private recentFrameTimestamps: number[] = [];
   private activeCodecLabel = 'H.264 GPU';
@@ -93,8 +100,12 @@ export class WebCodecsProRecorder {
   private firstVideoTsUs: number | null = null;
   private lastVideoOutTsUs = -1;
   private lastKeyframeTsUs = -KEYFRAME_INTERVAL_US;
-  private firstAudioTsUs: number | null = null;
-  private lastAudioOutTsUs = -1;
+  private audioClockState: SampleAccurateAudioClockState = {
+    totalFramesEncoded: 0,
+    sampleRate: 48000,
+  };
+  private resizeCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  private resizeCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
 
   private videoPumpPromise: Promise<void> | null = null;
   private audioPumpPromise: Promise<void> | null = null;
@@ -130,6 +141,7 @@ export class WebCodecsProRecorder {
       droppedFrames: this.droppedFrames,
       dropRatePct,
       encodeQueueSize: this.videoEncoder?.encodeQueueSize ?? 0,
+      pendingWriteBytes: this.pendingWriteBytes,
       codecLabel: this.activeCodecLabel,
     };
   }
@@ -180,7 +192,9 @@ export class WebCodecsProRecorder {
         storagePreset: opts.storagePreset,
       });
 
-      // Probe hardware GPU codecs in priority order
+      // Probe hardware GPU codecs in priority order.
+      // Try latencyMode: 'quality' first (unlocks Windows MediaFoundation / NVENC / AMF / QSV async GPU pipeline),
+      // then fall back to 'realtime' and 'constant' bitrateMode if a driver rejects VBR/quality.
       const candidates = buildVideoEncoderCodecCandidates(
         opts.formatId,
         aligned.width,
@@ -192,29 +206,37 @@ export class WebCodecsProRecorder {
       let chosenMuxerCodec: Mp4MuxerVideoCodec = 'avc';
       let chosenLabel = 'H.264 High GPU';
 
-      for (const cand of candidates) {
-        const cfg: VideoEncoderConfig = {
-          codec: cand.codec,
-          width: aligned.width,
-          height: aligned.height,
-          bitrate: targetBitrateBps,
-          framerate: targetFps,
-          bitrateMode: 'variable',
-          latencyMode: 'realtime',
-          hardwareAcceleration: cand.hardwareAcceleration,
-          ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
-          ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
-        };
-        try {
-          const support = await VideoEncoder.isConfigSupported(cfg);
-          if (support.supported) {
-            chosenVideoConfig = support.config || cfg;
-            chosenMuxerCodec = cand.muxerCodec;
-            chosenLabel = cand.label;
-            break;
+      const probeModes: Array<{ latencyMode: 'quality' | 'realtime'; bitrateMode: 'variable' | 'constant' }> = [
+        { latencyMode: 'quality', bitrateMode: 'variable' },
+        { latencyMode: 'realtime', bitrateMode: 'variable' },
+        { latencyMode: 'realtime', bitrateMode: 'constant' },
+      ];
+
+      outerProbe: for (const cand of candidates) {
+        for (const mode of probeModes) {
+          const cfg: VideoEncoderConfig = {
+            codec: cand.codec,
+            width: aligned.width,
+            height: aligned.height,
+            bitrate: targetBitrateBps,
+            framerate: targetFps,
+            bitrateMode: mode.bitrateMode,
+            latencyMode: mode.latencyMode,
+            hardwareAcceleration: cand.hardwareAcceleration,
+            ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
+            ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
+          };
+          try {
+            const support = await VideoEncoder.isConfigSupported(cfg);
+            if (support.supported) {
+              chosenVideoConfig = support.config || cfg;
+              chosenMuxerCodec = cand.muxerCodec;
+              chosenLabel = cand.label;
+              break outerProbe;
+            }
+          } catch {
+            // Try next mode / codec candidate
           }
-        } catch {
-          // Try next codec candidate
         }
       }
 
@@ -222,15 +244,19 @@ export class WebCodecsProRecorder {
         return { ok: false, error: 'No supported hardware WebCodecs video profile found.' };
       }
 
-      // Probe AudioEncoder (AAC-LC matching exact OS AudioContext sampleRate for universal MP4 VLC/Premiere/Windows playback; Opus fallback)
+      // Probe AudioEncoder matching exact OS hardware sampleRate & channelCount (48kHz / 44.1kHz stereo)
+      // for broadcast-grade, unprocessed native game audio inside MP4.
       let chosenAudioConfig: AudioEncoderConfig | null = null;
       let chosenAudioMuxerCodec: 'aac' | 'opus' | null = null;
+      let resolvedAudioSampleRate = 48000;
       if (opts.audioTrack && typeof AudioEncoder === 'function') {
-        const trackSettings = opts.audioTrack.getSettings?.() || {};
-        const sampleRate = Math.round(opts.audioSampleRate || trackSettings.sampleRate || 48000);
-        const numberOfChannels = Math.min(2, Math.max(1, trackSettings.channelCount || 2));
+        const audioTrackSettings = opts.audioTrack.getSettings?.() || {};
+        const sampleRate = Math.round(audioTrackSettings.sampleRate || opts.audioSampleRate || 48000);
+        resolvedAudioSampleRate = sampleRate;
+        const numberOfChannels = Math.min(2, Math.max(1, audioTrackSettings.channelCount || 2));
         const audioCandidates: Array<{ codec: string; muxer: 'aac' | 'opus'; bitrate: number }> = [
-          { codec: 'mp4a.40.2', muxer: 'aac', bitrate: Math.min(320_000, Math.max(128_000, opts.audioBitrateBps || 256_000)) },
+          { codec: 'mp4a.40.2', muxer: 'aac', bitrate: Math.min(320_000, Math.max(192_000, opts.audioBitrateBps || 320_000)) },
+          { codec: 'mp4a.40.2', muxer: 'aac', bitrate: 256_000 },
           { codec: 'mp4a.40.2', muxer: 'aac', bitrate: 192_000 },
           { codec: 'opus', muxer: 'opus', bitrate: 256_000 },
         ];
@@ -246,6 +272,7 @@ export class WebCodecsProRecorder {
             if (sup.supported) {
               chosenAudioConfig = sup.config || cfg;
               chosenAudioMuxerCodec = ac.muxer;
+              resolvedAudioSampleRate = chosenAudioConfig.sampleRate || sampleRate;
               break;
             }
           } catch {
@@ -257,16 +284,22 @@ export class WebCodecsProRecorder {
       this.sink = opts.sink;
       this.writeChain = Promise.resolve();
       this.totalBytesWritten = 0;
+      this.pendingWriteBytes = 0;
       this.maxFileOffset = 0;
       this.encodedFrames = 0;
       this.droppedFrames = 0;
+      this.consecutiveDrops = 0;
       this.forceNextKeyframe = false;
       this.recentFrameTimestamps = [];
       this.firstVideoTsUs = null;
       this.lastVideoOutTsUs = -1;
       this.lastKeyframeTsUs = -KEYFRAME_INTERVAL_US;
-      this.firstAudioTsUs = null;
-      this.lastAudioOutTsUs = -1;
+      this.audioClockState = {
+        totalFramesEncoded: 0,
+        sampleRate: resolvedAudioSampleRate,
+      };
+      this.resizeCanvas = null;
+      this.resizeCtx = null;
       this.paused = false;
       this.pauseStartedUs = null;
       this.pausedAccumulatedUs = 0;
@@ -281,16 +314,20 @@ export class WebCodecsProRecorder {
           // Copy slice immediately because mp4-muxer may reuse its internal chunk buffer
           const copy = new Uint8Array(data.byteLength);
           copy.set(data);
-          const endOffset = position + copy.byteLength;
+          const chunkLen = copy.byteLength;
+          const endOffset = position + chunkLen;
+          this.pendingWriteBytes += chunkLen;
           this.writeChain = this.writeChain
             .then(async () => {
               if (!this.sink) return;
               await this.sink.writeAt(copy, position);
+              this.pendingWriteBytes = Math.max(0, this.pendingWriteBytes - chunkLen);
               this.maxFileOffset = Math.max(this.maxFileOffset, endOffset);
               this.totalBytesWritten = this.maxFileOffset;
               opts.onBytesWritten?.(this.totalBytesWritten, this.getCurrentEncodedFps());
             })
             .catch((err) => {
+              this.pendingWriteBytes = Math.max(0, this.pendingWriteBytes - chunkLen);
               opts.onError?.(err instanceof Error ? err : new Error('SSD write failed'));
             });
         },
@@ -396,6 +433,37 @@ export class WebCodecsProRecorder {
     }
   }
 
+  private ensureResizeSurface(targetW: number, targetH: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+    if (
+      this.resizeCanvas &&
+      this.resizeCtx &&
+      this.resizeCanvas.width === targetW &&
+      this.resizeCanvas.height === targetH
+    ) {
+      return this.resizeCtx;
+    }
+    try {
+      if (typeof OffscreenCanvas === 'function') {
+        const oc = new OffscreenCanvas(targetW, targetH);
+        const ctx = oc.getContext('2d', { alpha: false });
+        if (ctx) {
+          this.resizeCanvas = oc;
+          this.resizeCtx = ctx;
+          return ctx;
+        }
+      }
+      const c = document.createElement('canvas');
+      c.width = targetW;
+      c.height = targetH;
+      const ctx = c.getContext('2d', { alpha: false });
+      this.resizeCanvas = c;
+      this.resizeCtx = ctx;
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
   private async pumpVideoTrackFrames(targetW: number, targetH: number): Promise<void> {
     const reader = this.videoReader;
     if (!reader) return;
@@ -415,10 +483,18 @@ export class WebCodecsProRecorder {
           continue;
         }
 
-        // Strict VRAM backpressure: never let GPU frames pile up and cause OOM crashes!
-        if (this.videoEncoder.encodeQueueSize > MAX_VIDEO_ENCODE_QUEUE) {
+        // OBS-grade backpressure: 24-frame VRAM headroom, never triggers cascading keyframe spirals on single drops!
+        const bp = evaluateEncodeBackpressure({
+          encodeQueueSize: this.videoEncoder.encodeQueueSize,
+          maxQueueSize: MAX_VIDEO_ENCODE_QUEUE,
+          consecutiveDrops: this.consecutiveDrops,
+        });
+        this.consecutiveDrops = bp.nextConsecutiveDrops;
+        if (bp.shouldDrop) {
           this.droppedFrames += 1;
-          this.forceNextKeyframe = true;
+          if (bp.shouldForceKeyframeNext) {
+            this.forceNextKeyframe = true;
+          }
           frame.close();
           continue;
         }
@@ -441,14 +517,27 @@ export class WebCodecsProRecorder {
           this.forceNextKeyframe = false;
         }
 
-        // Wrap frame with monotonic timestamp (zero pixel copy on GPU!)
         let frameToEncode: VideoFrame = frame;
         let cloned = false;
-        if (
-          frame.codedWidth !== targetW ||
-          frame.codedHeight !== targetH ||
-          frame.timestamp !== adjustedTsUs
-        ) {
+        const sizeMismatch = frame.codedWidth !== targetW || frame.codedHeight !== targetH;
+
+        if (sizeMismatch) {
+          // GPU-accelerated OffscreenCanvas blit prevents slow per-frame CPU scaling inside MediaFoundation
+          const rCtx = this.ensureResizeSurface(targetW, targetH);
+          if (rCtx && this.resizeCanvas) {
+            try {
+              rCtx.drawImage(frame, 0, 0, targetW, targetH);
+              frameToEncode = new VideoFrame(this.resizeCanvas, {
+                timestamp: adjustedTsUs,
+                ...(frame.duration ? { duration: frame.duration } : {}),
+              });
+              cloned = true;
+            } catch {
+              frameToEncode = frame;
+            }
+          }
+        } else if (frame.timestamp !== adjustedTsUs) {
+          // Zero pixel copy on GPU — metadata timestamp wrapper only!
           try {
             frameToEncode = new VideoFrame(frame, {
               timestamp: adjustedTsUs,
@@ -490,21 +579,19 @@ export class WebCodecsProRecorder {
           continue;
         }
 
-        if (this.audioEncoder.encodeQueueSize > 24) {
+        if (this.audioEncoder.encodeQueueSize > 32) {
           audioData.close();
           continue;
         }
 
-        const rawTsUs =
-          typeof audioData.timestamp === 'number' ? audioData.timestamp : performance.now() * 1000;
-        if (this.firstAudioTsUs === null) {
-          this.firstAudioTsUs = rawTsUs;
-        }
-        let adjustedTsUs = Math.max(0, Math.round(rawTsUs - this.firstAudioTsUs - this.pausedAccumulatedUs));
-        if (adjustedTsUs <= this.lastAudioOutTsUs) {
-          adjustedTsUs = this.lastAudioOutTsUs + 1000;
-        }
-        this.lastAudioOutTsUs = adjustedTsUs;
+        // Exact sample-accurate continuous audio clock: ZERO clicks, ZERO overlapping 1ms gaps, ZERO buzzing!
+        const tick = computeNextAudioTimestampUs(
+          this.audioClockState,
+          audioData.numberOfFrames,
+          audioData.sampleRate
+        );
+        this.audioClockState = tick.nextState;
+        const adjustedTsUs = tick.timestampUs;
 
         let toEncode: AudioData = audioData;
         let clonedAudio = false;

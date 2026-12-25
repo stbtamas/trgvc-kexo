@@ -250,7 +250,7 @@ export const DEFAULT_AUDIO_CHANNELS: AudioChannel[] = [
     id: 'ch-desktop',
     name: 'Desktop Audio',
     kind: 'desktop',
-    volumeDb: -6.5,
+    volumeDb: 0.0,
     muted: false,
     monitoring: false,
     syncOffsetMs: 0,

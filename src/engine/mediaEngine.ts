@@ -40,7 +40,11 @@ import {
 } from '../utils/recordingPipeline';
 import { dbToGain } from '../utils/studioLogic';
 import { clampSyncOffsetMs } from '../utils/sessionReport';
-import { PositionalDiskSink, WebCodecsProRecorder } from './webCodecsRecorder';
+import {
+  buildRawDesktopAudioConstraints,
+  shouldBypassWebAudioForGameTrack,
+} from '../utils/captureStability';
+import { PositionalDiskSink, WebCodecsEncodingMetrics, WebCodecsProRecorder } from './webCodecsRecorder';
 
 const ACTIVE_OPFS_MARKER_KEY = 'kexo_active_opfs_recording_v1';
 
@@ -195,6 +199,8 @@ export class StudioMediaEngine {
   private recorder: MediaRecorder | null = null;
   private webCodecsRecorder: WebCodecsProRecorder | null = null;
   private activeDirectPassthrough = false;
+  private activeRawGameAudioBypass = false;
+  private lastDesktopChannelState: AudioChannel | null = null;
   private activeEncoderLabel = 'H.264 GPU';
   private activePositionalSink: PositionalDiskSink | null = null;
   private micSplitRecorder: MediaRecorder | null = null;
@@ -373,8 +379,19 @@ export class StudioMediaEngine {
     return 0;
   }
 
+  public getActiveWebCodecsMetrics(): WebCodecsEncodingMetrics | null {
+    if (this.webCodecsRecorder) {
+      return this.webCodecsRecorder.getEncodingMetrics();
+    }
+    return null;
+  }
+
   public isUsingDirectPassthrough(): boolean {
     return this.activeDirectPassthrough;
+  }
+
+  public isUsingRawGameAudioBypass(): boolean {
+    return this.activeRawGameAudioBypass;
   }
 
   public async pickRecordingDirectory(): Promise<{ ok: boolean; name?: string; error?: string }> {
@@ -458,29 +475,31 @@ export class StudioMediaEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       try {
+        // Use 'playback' latencyHint so Windows WASAPI gives generous glitch-free buffers under heavy DX12 game load!
+        // ('interactive' forces tiny 128-sample buffers that crackle and underrun while gaming.)
         this.audioCtx = new Ctx({
           sampleRate: STUDIO_AUDIO_SAMPLE_RATE,
-          latencyHint: 'interactive',
+          latencyHint: 'playback',
         });
       } catch {
-        this.audioCtx = new Ctx();
+        this.audioCtx = new Ctx({ latencyHint: 'playback' });
       }
-      // Master brickwall broadcast limiter (-1.5 dBFS) prevents loud gameplay spikes from clipping
+      // Transparent true-peak safety ceiling (-0.3 dBFS): preserves full native game dynamics without pumping
       const limiter = this.audioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -1.5;
-      limiter.knee.value = 3;
-      limiter.ratio.value = 18;
-      limiter.attack.value = 0.002;
-      limiter.release.value = 0.08;
+      limiter.threshold.value = -0.3;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.05;
       this.masterLimiter = limiter;
 
       // Secondary VOD-Safe limiter (isolates Twitch/YouTube VOD mix from copyrighted ch-media music!)
       const vodLimiter = this.audioCtx.createDynamicsCompressor();
-      vodLimiter.threshold.value = -1.5;
-      vodLimiter.knee.value = 3;
-      vodLimiter.ratio.value = 18;
-      vodLimiter.attack.value = 0.002;
-      vodLimiter.release.value = 0.08;
+      vodLimiter.threshold.value = -0.3;
+      vodLimiter.knee.value = 0;
+      vodLimiter.ratio.value = 20;
+      vodLimiter.attack.value = 0.001;
+      vodLimiter.release.value = 0.05;
       this.vodSafeLimiter = vodLimiter;
 
       this.mixDest = this.audioCtx.createMediaStreamDestination();
@@ -673,8 +692,9 @@ export class StudioMediaEngine {
   }
 
   public getDiskHealthSnapshot(): { pendingQueueBytes: number; writeRateMBps: number } {
+    const wcPending = this.webCodecsRecorder?.getEncodingMetrics().pendingWriteBytes ?? 0;
     return {
-      pendingQueueBytes: this.pendingQueueBytes,
+      pendingQueueBytes: Math.max(this.pendingQueueBytes, wcPending),
       writeRateMBps: this.currentWriteRateMBps,
     };
   }
@@ -769,6 +789,9 @@ export class StudioMediaEngine {
 
   public syncAudioChannels(channels: AudioChannel[]) {
     for (const ch of channels) {
+      if (ch.id === 'ch-desktop') {
+        this.lastDesktopChannelState = ch;
+      }
       if (ch.id === 'ch-mic') {
         this.micMutedForDucking = ch.muted;
       }
@@ -1035,16 +1058,18 @@ export class StudioMediaEngine {
         }
       };
 
-      // On Electron Desktop (Windows WASAPI loopback), requesting `audio: true` avoids
-      // OverconstrainedError on sampleRate/channelCount constraints that silently stripped audio!
+      // CRITICAL AUDIO FIX: NEVER pass `audio: true` on Electron/Chromium!
+      // Passing `audio: true` enables WebRTC echoCancellation + noiseSuppression + AGC over Windows WASAPI
+      // loopback, destroying native stereo game audio into muffled, pumping voice-call sound.
       const isNativeDesktop = Boolean(desktopBridge?.isNativeDesktop);
+      const rawAudioConstraints = buildRawDesktopAudioConstraints(isNativeDesktop);
       const displayOpts = {
         video: {
           frameRate: { ideal: targetFps, max: Math.max(120, targetFps) },
           width: { ideal: targetW, max: Math.max(3840, targetW) },
           height: { ideal: targetH, max: Math.max(2160, targetH) },
         },
-        audio: isNativeDesktop ? true : buildStudioAudioConstraints('desktop'),
+        audio: rawAudioConstraints,
         surfaceSwitching: 'exclude',
         selfBrowserSurface: 'exclude',
         preferCurrentTab: false,
@@ -1059,12 +1084,12 @@ export class StudioMediaEngine {
         if (errName === 'NotAllowedError' || errName === 'AbortError') {
           throw firstErr;
         }
-        // Retry 1: Relax video constraints while STILL keeping audio: true!
+        // Retry 1: Relax video constraints while STILL keeping raw unprocessed stereo game audio!
         try {
           await selectDesktopSourceIfNeeded();
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: { frameRate: { ideal: targetFps } },
-            audio: true,
+            audio: rawAudioConstraints,
           });
         } catch (secondErr) {
           const secondName = secondErr instanceof DOMException ? secondErr.name : '';
@@ -1084,8 +1109,18 @@ export class StudioMediaEngine {
       this.displayVideo.srcObject = stream;
       await this.displayVideo.play().catch(() => {});
 
-      const hasAudio = stream.getAudioTracks().length > 0;
+      const audioTracks = stream.getAudioTracks();
+      const hasAudio = audioTracks.length > 0;
       if (hasAudio) {
+        // Reinforce APM bypass directly on the captured OS loopback track so game audio stays 100% native
+        for (const aTrack of audioTracks) {
+          if (typeof aTrack.applyConstraints === 'function') {
+            await aTrack.applyConstraints(rawAudioConstraints).catch(() => {});
+          }
+        }
+        if (desktopChannel) {
+          this.lastDesktopChannelState = desktopChannel;
+        }
         await this.resumeAudioContext();
         this.attachAudioStream('ch-desktop', stream, desktopChannel);
       }
@@ -1781,15 +1816,44 @@ export class StudioMediaEngine {
         if (videoTrack) {
           const wantAnyAudio =
             settings.recordSystemAudio !== false || Boolean(settings.recordMicAudio) || Boolean(this.micStream);
-          const audioTrack =
-            wantAnyAudio && this.mixDest && this.mixDest.stream.getAudioTracks().length > 0
-              ? this.mixDest.stream.getAudioTracks()[0]
-              : null;
+          const displayAudioTrack =
+            this.displayStream?.getAudioTracks().find((t) => t.readyState === 'live') || null;
+          const desktopState = this.lastDesktopChannelState;
+          const useRawGameAudio = shouldBypassWebAudioForGameTrack({
+            hasLiveDisplayAudioTrack: Boolean(displayAudioTrack),
+            recordSystemAudio: settings.recordSystemAudio !== false,
+            micActive: Boolean(this.micStream && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')),
+            recordMicAudio: Boolean(settings.recordMicAudio),
+            desktopMuted: Boolean(desktopState?.muted),
+            desktopVolumeDb: desktopState?.volumeDb ?? 0,
+            desktopHasFilters: Boolean(
+              desktopState?.filters?.compressor ||
+                desktopState?.filters?.highPassFilter ||
+                desktopState?.filters?.noiseSuppression
+            ),
+            desktopSyncOffsetMs: desktopState?.syncOffsetMs ?? 0,
+            mediaChannelActive: this.channelNodes.has('ch-media'),
+          });
+
+          // Direct Bit-Exact Native Game Audio Bypass: feeds raw OS WASAPI loopback directly into 320 kbps AAC
+          // with ZERO Web Audio resampling, ZERO compressor pumping, and ZERO AudioContext buffer underruns!
+          const audioTrack = !wantAnyAudio
+            ? null
+            : useRawGameAudio && displayAudioTrack
+              ? displayAudioTrack
+              : this.mixDest && this.mixDest.stream.getAudioTracks().length > 0
+                ? this.mixDest.stream.getAudioTracks()[0]
+                : displayAudioTrack;
+          const resolvedSampleRate =
+            useRawGameAudio && displayAudioTrack
+              ? displayAudioTrack.getSettings?.().sampleRate || audioCtx?.sampleRate || 48000
+              : audioCtx?.sampleRate || 48000;
+
           const proRec = new WebCodecsProRecorder();
           const startRes = await proRec.start({
             videoTrack,
             audioTrack,
-            audioSampleRate: audioCtx?.sampleRate || 48000,
+            audioSampleRate: resolvedSampleRate,
             width: encW,
             height: encH,
             fps: settings.fps || 60,
@@ -1814,6 +1878,7 @@ export class StudioMediaEngine {
           if (startRes.ok) {
             this.webCodecsRecorder = proRec;
             this.activeDirectPassthrough = useDirect;
+            this.activeRawGameAudioBypass = Boolean(useRawGameAudio && displayAudioTrack);
             this.activeEncoderLabel = startRes.codecLabel || 'H.264 High GPU';
             this.currentMimeType = startRes.mimeType || 'video/mp4';
             startedWebCodecs = true;
