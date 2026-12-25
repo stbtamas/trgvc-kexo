@@ -209,9 +209,13 @@ export function buildObsNvencArgs(opts: {
   );
 
   if (spec.lookaheadFrames === 0 && spec.bframes === 0) {
-    // Low-overhead high-FPS gaming path: disable reorder queue, scene-cut macroblock pass,
-    // and bound NVENC VRAM pool to 8 surfaces (vs 32 default) to minimize D3D11 swapchain pressure.
-    args.push('-delay', '0', '-zerolatency', '1', '-no-scenecut', '1', '-surfaces', '8');
+    // Universal across h264_nvenc, hevc_nvenc, and av1_nvenc in FFmpeg 6.x/7.x:
+    // bound NVENC VRAM pool to 12 surfaces (vs 32 default) to cut D3D11 VRAM pressure by >60%.
+    // Scope `-delay 0` strictly to h264/hevc_nvenc because FFmpeg's `av1_nvenc` omits `-delay`, `-zerolatency`, and `-no-scenecut`.
+    args.push('-surfaces', '12', '-forced-idr', '1');
+    if (!opts.encoder.startsWith('av1_')) {
+      args.push('-delay', '0');
+    }
   }
 
   // OBS 31+ Dual-NVENC split encode (HEVC / AV1 on Ada Lovelace RTX 4070 Ti+ / Blackwell RTX 50)

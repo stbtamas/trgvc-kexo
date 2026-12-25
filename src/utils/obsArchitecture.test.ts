@@ -24,11 +24,25 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
   assert.ok(safe.includes('-rc-lookahead'));
   assert.equal(safe[safe.indexOf('-rc-lookahead') + 1], '0');
   assert.equal(safe[safe.indexOf('-bf') + 1], '0');
-  assert.equal(safe[safe.indexOf('-zerolatency') + 1], '1');
-  assert.equal(safe[safe.indexOf('-no-scenecut') + 1], '1');
-  assert.equal(safe[safe.indexOf('-surfaces') + 1], '8');
+  assert.equal(safe[safe.indexOf('-surfaces') + 1], '12');
+  assert.equal(safe[safe.indexOf('-forced-idr') + 1], '1');
+  assert.equal(safe[safe.indexOf('-delay') + 1], '0');
+  assert.equal(safe.includes('-zerolatency'), false);
+  assert.equal(safe.includes('-no-scenecut'), false);
   assert.equal(safe.includes('-multipass'), false);
   assert.equal(safe.includes('-split_encode_mode'), false);
+
+  const safeAv1 = buildObsNvencArgs({
+    profile: 'safe-gaming',
+    encoder: 'av1_nvenc',
+    fps: 60,
+    rateControl: 'vbr',
+    bitrateKbps: 28000,
+    cqLevel: 20,
+  });
+  assert.equal(safeAv1.includes('-delay'), false);
+  assert.equal(safeAv1.includes('-zerolatency'), false);
+  assert.equal(safeAv1.includes('-no-scenecut'), false);
 
   const split = buildObsNvencArgs({
     profile: 'dual-nvenc-split',

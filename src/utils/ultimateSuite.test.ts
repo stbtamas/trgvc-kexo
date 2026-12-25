@@ -328,9 +328,28 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
   const tagIdx = plan.ffmpegArgs.indexOf('-tag:v');
   assert.ok(tagIdx > 0, 'Expected -tag:v hvc1 flag for HEVC .mp4');
   assert.equal(plan.ffmpegArgs[tagIdx + 1], 'hvc1');
-  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-filter_complex_threads') + 1], '1');
-  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-surfaces') + 1], '8');
-  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-zerolatency') + 1], '1');
+  assert.equal(plan.ffmpegArgs.includes('-filter_complex_threads'), false);
+  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-surfaces') + 1], '12');
+  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-forced-idr') + 1], '1');
+  assert.equal(plan.ffmpegArgs.includes('-zerolatency'), false);
+
+  const safeFallbackPlan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    preferredCodec: 'hevc-8bit',
+    supportsDdagrab: true,
+    forceSafeCpuScale: true,
+    minimalSafeEncoderFlags: true,
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 28000,
+    cqLevel: 20,
+    outputPath: 'D:\\Captures\\SafeFallback_2K60.mp4',
+    crashSafeFragmented: true,
+  });
+  assert.equal(safeFallbackPlan.ffmpegArgs.includes('-surfaces'), false);
+  assert.equal(safeFallbackPlan.ffmpegArgs.includes('-delay'), false);
 
   const amfPlan = buildNativeGpuCapturePlan({
     platform: 'win32',
@@ -349,7 +368,7 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
   assert.equal(amfPlan.encoder, 'hevc_amf');
   assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-quality') + 1], 'speed');
   assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-aac_coder') + 1], 'fast');
-  assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-filter_complex_threads') + 1], '1');
+  assert.equal(amfPlan.ffmpegArgs.includes('-filter_complex_threads'), false);
 
   const qsvPlan = buildNativeGpuCapturePlan({
     platform: 'win32',
@@ -365,7 +384,7 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
     crashSafeFragmented: true,
   });
   assert.equal(qsvPlan.encoder, 'hevc_qsv');
-  assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-low_power') + 1], '1');
+  assert.equal(qsvPlan.ffmpegArgs.includes('-low_power'), false);
   assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-async_depth') + 1], '2');
   assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-bf') + 1], '0');
   assert.equal(qsvPlan.ffmpegArgs.includes('-global_quality'), false);

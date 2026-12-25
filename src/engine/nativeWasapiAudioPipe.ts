@@ -68,6 +68,7 @@ export class NativeWasapiAudioPipe {
     captureGameAudio: boolean;
     captureMicAudio: boolean;
     existingGameStream?: MediaStream | null;
+    ownsExistingGameStream?: boolean;
     existingMicStream?: MediaStream | null;
     micDeviceId?: string;
     primaryScreenSourceId?: string;
@@ -87,6 +88,20 @@ export class NativeWasapiAudioPipe {
     let micPort: number | null = null;
     this.running = true;
 
+    const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('Audio loopback timeout')), ms);
+        promise
+          .then((val) => {
+            window.clearTimeout(timer);
+            resolve(val);
+          })
+          .catch((err) => {
+            window.clearTimeout(timer);
+            reject(err);
+          });
+      });
+
     try {
       if (opts.captureGameAudio) {
         let gameStream: MediaStream | null = null;
@@ -94,30 +109,67 @@ export class NativeWasapiAudioPipe {
 
         if (opts.existingGameStream && opts.existingGameStream.getAudioTracks().length > 0) {
           gameStream = new MediaStream(opts.existingGameStream.getAudioTracks());
+          ownsGameStream = Boolean(opts.ownsExistingGameStream);
         } else {
-          // Acquire raw Windows WASAPI loopback audio directly via Electron display-media loopback
-          if (opts.primaryScreenSourceId && api.selectCaptureSource) {
-            await api.selectCaptureSource(opts.primaryScreenSourceId).catch(() => {});
-          }
+          // Acquire raw Windows WASAPI loopback audio via Electron display-media loopback,
+          // with automatic gesture-free `chromeMediaSource: 'desktop'` fallback when triggered
+          // via F9 in-game global hotkey or after async IPC checks expire userActivation!
           const rawAudioConstraints = buildRawDesktopAudioConstraints(true);
-          const grabbed = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: { ideal: 64 }, height: { ideal: 64 }, frameRate: { ideal: 1, max: 5 } },
-            audio: rawAudioConstraints,
-          });
-          // Immediately stop the tiny dummy video track — FFmpeg ddagrab captures video in GPU VRAM!
-          for (const vt of grabbed.getVideoTracks()) {
-            vt.stop();
-          }
-          if (grabbed.getAudioTracks().length > 0) {
-            for (const at of grabbed.getAudioTracks()) {
-              try {
-                await at.applyConstraints(rawAudioConstraints);
-              } catch {
-                // ignore if driver locks loopback constraints
-              }
+          let grabbed: MediaStream | null = null;
+          try {
+            if (opts.primaryScreenSourceId && api.selectCaptureSource) {
+              await api.selectCaptureSource(opts.primaryScreenSourceId).catch(() => {});
             }
-            gameStream = new MediaStream(grabbed.getAudioTracks());
-            ownsGameStream = true;
+            grabbed = await withTimeout(
+              navigator.mediaDevices.getDisplayMedia({
+                video: { width: { ideal: 64 }, height: { ideal: 64 }, frameRate: { ideal: 1, max: 5 } },
+                audio: rawAudioConstraints,
+              }),
+              2500
+            );
+          } catch {
+            // Fallback for F9 hotkey / expired transient userActivation in Electron
+            try {
+              const legacyDesktopConstraints = {
+                audio: {
+                  mandatory: {
+                    chromeMediaSource: 'desktop',
+                  },
+                },
+                video: {
+                  mandatory: {
+                    chromeMediaSource: 'desktop',
+                    maxWidth: 64,
+                    maxHeight: 64,
+                    maxFrameRate: 1,
+                  },
+                },
+              } as unknown as MediaStreamConstraints;
+              grabbed = await withTimeout(
+                navigator.mediaDevices.getUserMedia(legacyDesktopConstraints),
+                2500
+              );
+            } catch {
+              grabbed = null;
+            }
+          }
+
+          if (grabbed) {
+            // Immediately stop the tiny dummy video track — FFmpeg ddagrab captures video in GPU VRAM!
+            for (const vt of grabbed.getVideoTracks()) {
+              vt.stop();
+            }
+            if (grabbed.getAudioTracks().length > 0) {
+              for (const at of grabbed.getAudioTracks()) {
+                try {
+                  await at.applyConstraints(rawAudioConstraints);
+                } catch {
+                  // ignore if driver locks loopback constraints
+                }
+              }
+              gameStream = new MediaStream(grabbed.getAudioTracks());
+              ownsGameStream = true;
+            }
           }
         }
 

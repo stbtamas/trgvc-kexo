@@ -126,13 +126,12 @@ export function buildDdagrabFilterGraph(opts: {
   const hdrSuffix = opts.hdrFilterSuffix ? `,${opts.hdrFilterSuffix.replace(/^,/, '')}` : '';
   const isNvenc = opts.encoder.endsWith('_nvenc');
   const isAmf = opts.encoder.endsWith('_amf');
-  // Both NVIDIA NVENC (8/10-bit) and AMD AMF (8-bit D3D11 InitDX11) accept AV_PIX_FMT_D3D11 directly in VRAM
-  const supportsDirectD3d11 = isNvenc || (isAmf && opts.bitDepth === 8);
+  const supportsD3d11ScaleZeroCopy = isNvenc || (isAmf && opts.bitDepth === 8);
 
-  // Best case 1: Native resolution on NVENC or 8-bit AMF with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
+  // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
   // `setpts=PTS-STARTPTS` is metadata-only in FFmpeg (zero VRAM download!) and rebases
   // ddagrab's Windows QPC boot-uptime timestamps to 0.000s so video & PCM audio start in exact lockstep.
-  if (supportsDirectD3d11 && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
+  if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: false,
@@ -141,8 +140,8 @@ export function buildDdagrabFilterGraph(opts: {
     };
   }
 
-  // Best case 2: Resizing directly in D3D11 VRAM via `scale_d3d11` (zero CUDA context derivation or PCIe copy needed!)
-  if (supportsDirectD3d11 && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
+  // Best case 2: Resizing directly in D3D11 VRAM via `scale_d3d11` (NVENC and 8-bit AMF via D3D11 surfaces)
+  if (supportsD3d11ScaleZeroCopy && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},scale_d3d11=width=${safeW}:height=${safeH},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
@@ -466,15 +465,7 @@ export function buildNativeGpuStreamPlan(opts: {
   }
 
   if (filterSegments.length > 0) {
-    const filterThreads = staysInVram ? '1' : '2';
-    args.push(
-      '-filter_threads',
-      filterThreads,
-      '-filter_complex_threads',
-      filterThreads,
-      '-filter_complex',
-      filterSegments.join(';')
-    );
+    args.push('-filter_complex', filterSegments.join(';'));
   }
 
   const includesLocalMaster = Boolean(opts.localMasterMkvPath && opts.localMasterMkvPath.trim());
@@ -513,8 +504,6 @@ export function buildNativeGpuStreamPlan(opts: {
       args.push(
         '-preset',
         'veryfast',
-        '-low_power',
-        '1',
         '-async_depth',
         '2',
         '-bf',

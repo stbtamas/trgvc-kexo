@@ -117,6 +117,7 @@ export function buildNativeGpuCapturePlan(opts: {
   threeTrackAudio?: boolean;
   hdrMode?: HdrPipelineMode;
   nvencProfile?: ObsNvencProfileId;
+  minimalSafeEncoderFlags?: boolean;
 }): NativeGpuCapturePlan {
   const safeFps = Math.max(30, Math.min(240, Math.round(opts.fps || 60)));
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.width || 2560) & ~1));
@@ -222,15 +223,7 @@ export function buildNativeGpuCapturePlan(opts: {
   if (captureBackend === 'ddagrab' && ddagrabGraph) {
     usesGpuVramScaling = ddagrabGraph.usesGpuVramScaling;
     staysInVram = ddagrabGraph.staysInVram;
-    const filterThreads = staysInVram ? '1' : '2';
-    args.push(
-      '-filter_threads',
-      filterThreads,
-      '-filter_complex_threads',
-      filterThreads,
-      '-filter_complex',
-      ddagrabGraph.filterGraph
-    );
+    args.push('-filter_complex', ddagrabGraph.filterGraph);
     args.push('-map', '[vout]');
     for (let i = 0; i < audioPlan.trackCount; i++) {
       args.push('-map', `${i}:a:0`);
@@ -300,8 +293,7 @@ export function buildNativeGpuCapturePlan(opts: {
       'aresample=async=1',
       '-c:a',
       'aac',
-      '-aac_coder',
-      'fast',
+      ...(opts.minimalSafeEncoderFlags ? [] : ['-aac_coder', 'fast']),
       '-b:a',
       '320k',
       '-ar',
@@ -317,19 +309,36 @@ export function buildNativeGpuCapturePlan(opts: {
   args.push('-c:v', encoder);
 
   if (encoder.endsWith('_nvenc')) {
-    args.push(
-      ...buildObsNvencArgs({
-        profile: opts.nvencProfile || 'safe-gaming',
-        encoder,
-        fps: safeFps,
-        rateControl: useCqp ? 'cqp' : 'vbr',
-        bitrateKbps: safeBitrate,
-        cqLevel: safeCq,
-        isLiveStream: false,
-      })
-    );
+    if (opts.minimalSafeEncoderFlags) {
+      args.push(
+        '-preset',
+        'p2',
+        '-rc',
+        'vbr',
+        '-b:v',
+        `${safeBitrate}k`,
+        '-maxrate',
+        `${Math.round(safeBitrate * 1.35)}k`,
+        '-bufsize',
+        `${safeBitrate * 2}k`,
+        '-bf',
+        '0'
+      );
+    } else {
+      args.push(
+        ...buildObsNvencArgs({
+          profile: opts.nvencProfile || 'safe-gaming',
+          encoder,
+          fps: safeFps,
+          rateControl: useCqp ? 'cqp' : 'vbr',
+          bitrateKbps: safeBitrate,
+          cqLevel: safeCq,
+          isLiveStream: false,
+        })
+      );
+    }
   } else if (encoder.endsWith('_amf')) {
-    if (useCqp) {
+    if (useCqp && !opts.minimalSafeEncoderFlags) {
       args.push(
         '-usage',
         'transcoding',
@@ -358,16 +367,14 @@ export function buildNativeGpuCapturePlan(opts: {
         `${safeBitrate * 2}k`
       );
     }
-    if (encoder === 'h264_amf') {
+    if (encoder === 'h264_amf' && !opts.minimalSafeEncoderFlags) {
       args.push('-bf', '0');
     }
   } else if (encoder.endsWith('_qsv')) {
-    if (useCqp) {
+    if (useCqp && !opts.minimalSafeEncoderFlags) {
       args.push(
         '-preset',
         'veryfast',
-        '-low_power',
-        '1',
         '-async_depth',
         '2',
         '-bf',
@@ -381,8 +388,6 @@ export function buildNativeGpuCapturePlan(opts: {
       args.push(
         '-preset',
         'veryfast',
-        '-low_power',
-        '1',
         '-async_depth',
         '2',
         '-bf',

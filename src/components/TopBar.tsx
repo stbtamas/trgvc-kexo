@@ -49,6 +49,7 @@ interface TopBarProps {
   onOpenRecordingSetup?: () => void;
   onOpenGameProfiles?: () => void;
   isRecording: boolean;
+  isStartingRecord?: boolean;
   isPaused: boolean;
   isLive: boolean;
   recordDurationSec: number;
@@ -82,6 +83,7 @@ export function TopBar({
   onOpenRecordingSetup,
   onOpenGameProfiles,
   isRecording,
+  isStartingRecord = false,
   isPaused,
   isLive,
   recordDurationSec,
@@ -785,11 +787,14 @@ export function TopBar({
         <button
           type="button"
           onClick={onToggleRecord}
+          disabled={Boolean(isStartingRecord && !isRecording)}
           data-testid="primary-record-btn"
           className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#070709] ${
             isRecording
               ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white shadow-[0_0_24px_rgba(225,29,72,0.35)] focus-visible:ring-[#E11D48]'
-              : 'bg-[#FAFAFA] hover:bg-white text-[#09090B] shadow-sm focus-visible:ring-white'
+              : isStartingRecord
+                ? 'bg-[#E11D48]/85 text-white shadow-[0_0_20px_rgba(225,29,72,0.3)] cursor-wait'
+                : 'bg-[#FAFAFA] hover:bg-white text-[#09090B] shadow-sm focus-visible:ring-white'
           }`}
         >
           {isRecording ? (
@@ -799,6 +804,11 @@ export function TopBar({
               <span className="font-mono text-xs pl-1.5 border-l border-white/25 tabular-nums">
                 {formatTimecode(recordDurationSec)}
               </span>
+            </>
+          ) : isStartingRecord ? (
+            <>
+              <Circle className="w-3 h-3 fill-white text-white animate-pulse shrink-0" aria-hidden="true" />
+              <span>Starting…</span>
             </>
           ) : (
             <>

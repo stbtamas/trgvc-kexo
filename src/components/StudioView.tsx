@@ -142,6 +142,7 @@ interface StudioViewProps {
   programCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   isVisible: boolean;
   isRecording: boolean;
+  isNativeGpuRecording?: boolean;
   isPaused: boolean;
   recordDurationSec: number;
   recordedBytes: number;
@@ -320,6 +321,7 @@ export function StudioView({
   programCanvasRef,
   isVisible,
   isRecording,
+  isNativeGpuRecording = false,
   isPaused,
   recordDurationSec,
   recordedBytes,
@@ -598,11 +600,10 @@ export function StudioView({
     }
   }, [isRecording]);
 
+  const isNativeDesktopHost =
+    typeof window !== 'undefined' && Boolean(window.kexoDesktop?.isNativeDesktop);
   const isNativeOrDirectActive =
-    isRecording &&
-    (mediaEngine.isUsingDirectPassthrough() ||
-      state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
-      Boolean(state.settings.nativeGpuDirectCapture));
+    isRecording && (mediaEngine.isUsingDirectPassthrough() || isNativeGpuRecording);
 
   const previewPower = resolvePreviewPowerState({
     documentHidden,
@@ -646,6 +647,8 @@ export function StudioView({
   stateRef.current = state;
   const isRecordingRef = useRef(isRecording);
   isRecordingRef.current = isRecording;
+  const isNativeGpuRecordingRef = useRef(isNativeGpuRecording);
+  isNativeGpuRecordingRef.current = isNativeGpuRecording;
   const isLiveRef = useRef(isLive);
   isLiveRef.current = isLive;
   const displayLiveRef = useRef(displayLive);
@@ -735,9 +738,7 @@ export function StudioView({
       const hasAnimatedMotion =
         sceneHasMotionLayer(programScene) || (cur.studioMode && sceneHasMotionLayer(previewScene));
       const directPassthroughActive = isRecordingRef.current && mediaEngine.isUsingDirectPassthrough();
-      const nativeGpuModeActive =
-        isRecordingRef.current &&
-        (cur.settings.recordingCaptureMode === 'native-gpu-ffmpeg' || Boolean(cur.settings.nativeGpuDirectCapture));
+      const nativeGpuModeActive = isRecordingRef.current && isNativeGpuRecordingRef.current;
       const isWindowHidden = typeof document !== 'undefined' && document.hidden;
       const framePower = resolvePreviewPowerState({
         documentHidden: isWindowHidden,
@@ -749,7 +750,10 @@ export function StudioView({
           !manualPreviewWake && cur.settings.autoPausePreviewWhileGaming !== false,
         lowOverheadPreview: lowOverheadPreviewRef.current,
       });
-      if (cur.settings.disablePreviewMode || !framePower.shouldDrawCanvas) {
+      const canSkipCanvasForPreviewOff =
+        cur.settings.disablePreviewMode &&
+        (!isRecordingRef.current || directPassthroughActive || nativeGpuModeActive);
+      if (canSkipCanvasForPreviewOff || !framePower.shouldDrawCanvas) {
         if (now - fpsWindowStart >= 1000) {
           setLiveFps(cur.settings.fps);
           onLiveFpsChangeRef.current?.(cur.settings.fps);
@@ -946,8 +950,7 @@ export function StudioView({
       isLive ||
       (isRecording &&
         !mediaEngine.isUsingDirectPassthrough() &&
-        stateRef.current.settings.recordingCaptureMode !== 'native-gpu-ffmpeg' &&
-        !stateRef.current.settings.nativeGpuDirectCapture);
+        !isNativeGpuRecordingRef.current);
     if (canvasFeedsEncoder && typeof Worker !== 'undefined') {
       try {
         const targetMs = Math.max(8, Math.floor(1000 / Math.min(120, Math.max(30, stateRef.current.settings.fps || 60))));
@@ -955,12 +958,20 @@ export function StudioView({
         const blob = new Blob([workerSrc], { type: 'application/javascript' });
         bgWorkerUrl = URL.createObjectURL(blob);
         bgWorker = new Worker(bgWorkerUrl);
+        let lastWorkerEndMs = 0;
+        let lastWorkerDurationMs = 0;
         bgWorker.onmessage = () => {
-          if (mediaEngine.isUsingDirectPassthrough()) return;
-          // Only drive draw from worker if rAF fell behind (e.g. window minimized or behind fullscreen game)
-          if (performance.now() - lastDraw >= targetMs * 1.15) {
-            renderFrame(performance.now());
-          }
+          // Only drive canvas draws from the worker when the window is hidden/minimized (rAF paused).
+          // When visible, requestAnimationFrame already paces frames cleanly without main-thread queue pile-up.
+          if (typeof document === 'undefined' || !document.hidden) return;
+          if (mediaEngine.isUsingDirectPassthrough() || isNativeGpuRecordingRef.current) return;
+          const nowMs = performance.now();
+          const minGapMs = Math.max(targetMs, lastWorkerDurationMs * 1.25);
+          if (nowMs - lastWorkerEndMs < minGapMs || nowMs - lastDraw < targetMs) return;
+          renderFrame(nowMs);
+          const doneMs = performance.now();
+          lastWorkerDurationMs = doneMs - nowMs;
+          lastWorkerEndMs = doneMs;
         };
       } catch {
         bgWorker = null;
@@ -983,7 +994,7 @@ export function StudioView({
         URL.revokeObjectURL(bgWorkerUrl);
       }
     };
-  }, [addSourceOpen, isLive, isRecording, isVisible, mediaEngine, obsImportOpen, programCanvasRef, shouldRunLoop]);
+  }, [addSourceOpen, isLive, isNativeGpuRecording, isRecording, isVisible, mediaEngine, obsImportOpen, programCanvasRef, shouldRunLoop]);
 
   const editableSceneId = state.studioMode ? state.previewSceneId : state.activeSceneId;
   const editableScene = state.scenes.find((s) => s.id === editableSceneId) || state.scenes[0];
@@ -2457,13 +2468,19 @@ export function StudioView({
         {/* Bottom Broadcast Stats Strip */}
         {(() => {
           const recMetrics = mediaEngine.getRecordingMetrics();
-          const captureModeLabel =
-            state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
-            state.settings.nativeGpuDirectCapture
+          const captureModeLabel = isRecording
+            ? isNativeGpuRecording
+              ? 'Native FFmpeg GPU'
+              : recMetrics.isDirectPassthrough
+                ? 'Zero-Copy GPU'
+                : 'Hardware WebCodecs'
+            : isNativeDesktopHost &&
+                (state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+                  state.settings.nativeGpuDirectCapture)
               ? 'Native FFmpeg GPU'
               : state.settings.recordingCaptureMode === 'scene-compositor'
                 ? 'Studio Scene'
-                : 'Zero-Copy GPU';
+                : 'Hardware WebCodecs';
           const sysAudioOn = state.settings.recordSystemAudio !== false;
           const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
           const rawBypass = isRecording && mediaEngine.isUsingRawGameAudioBypass();
@@ -2651,13 +2668,19 @@ export function StudioView({
   // Reusable Live Performance Strip
   const renderStatsBar = () => {
     const recMetrics = mediaEngine.getRecordingMetrics();
-    const captureModeLabel =
-      state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
-      state.settings.nativeGpuDirectCapture
+    const captureModeLabel = isRecording
+      ? isNativeGpuRecording
+        ? 'Native FFmpeg GPU'
+        : recMetrics.isDirectPassthrough
+          ? 'Zero-Copy GPU'
+          : 'Hardware WebCodecs'
+      : isNativeDesktopHost &&
+          (state.settings.recordingCaptureMode === 'native-gpu-ffmpeg' ||
+            state.settings.nativeGpuDirectCapture)
         ? 'Native FFmpeg GPU'
         : state.settings.recordingCaptureMode === 'scene-compositor'
           ? 'Studio Scene'
-          : 'Zero-Copy GPU';
+          : 'Hardware WebCodecs';
     const sysAudioOn = state.settings.recordSystemAudio !== false;
     const micAudioOn = Boolean(state.settings.recordMicAudio || micLive);
     const audioStatusLabel =

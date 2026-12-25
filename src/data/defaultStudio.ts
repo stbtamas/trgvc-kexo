@@ -754,7 +754,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   githubReleaseRepo: '',
   zeroCopyCapture: true,
   recordingCaptureMode: 'native-gpu-ffmpeg',
-  nativeOnlyMode: true,
+  nativeOnlyMode: false,
   selectedMonitorIndex: 0,
   recordingContainerMode: 'hybrid-mp4',
   autoDeleteMkvAfterRemux: true,
