@@ -768,6 +768,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   autoPausePreviewWhileGaming: true,
   nativeGpuDirectCapture: true,
   nativeGpuCaptureCodec: 'h264-8bit',
+  nvencProfile: 'safe-gaming',
   crashSafeFragmentedMp4: true,
   hdrToneMapping: 'off',
   micNoiseGateEnabled: true,

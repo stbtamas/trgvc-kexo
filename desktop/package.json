@@ -14,9 +14,10 @@
     "build:win": "npm run prepare:web && electron-builder --win nsis portable --x64 --config electron-builder.yml",
     "build:mac": "npm run prepare:web && electron-builder --mac dmg --universal --config electron-builder.yml",
     "build:linux": "npm run prepare:web && electron-builder --linux AppImage deb --x64 --config electron-builder.yml",
-    "package:win": "electron-builder --win nsis portable --x64 --config electron-builder.yml",
-    "package:mac": "electron-builder --mac dmg --universal --config electron-builder.yml",
-    "package:linux": "electron-builder --linux AppImage deb --x64 --config electron-builder.yml",
+    "package:win": "electron-builder --win nsis portable --x64 --config electron-builder.yml --publish never",
+    "package:mac": "electron-builder --mac dmg --universal --config electron-builder.yml --publish never",
+    "package:mac:dir": "electron-builder --mac dir --universal --config electron-builder.yml --publish never",
+    "package:linux": "electron-builder --linux AppImage deb --x64 --config electron-builder.yml --publish never",
     "build:all": "npm run prepare:web && electron-builder -mwl --config electron-builder.yml"
   },
   "dependencies": {},

@@ -45,6 +45,7 @@ interface ObsSourceRaw {
   versioned_id?: string;
   volume?: number;
   muted?: boolean;
+  sync?: number; // OBS stores audio sync offset in nanoseconds
   filters?: ObsFilterRaw[];
   settings?: {
     items?: ObsSceneItemRaw[];
@@ -84,6 +85,7 @@ export interface ObsAudioImportPatch {
   sourceName: string;
   volumeDb: number;
   muted: boolean;
+  syncOffsetMs: number;
   filters: AudioFilters;
   obsFilters: ImportedObsFilterRecord[];
 }
@@ -553,11 +555,14 @@ export function importObsSceneCollection(rawJson: string): ObsImportResult {
     const parsedAudio = parseObsAudioFilters(src.filters);
     audioFilterCount += parsedAudio.records.length;
     mappedFilterCount += parsedAudio.mappedCount;
+    const rawSyncNs = asFiniteNumber(src.sync);
+    const syncOffsetMs = rawSyncNs !== null ? Math.round(clamp(rawSyncNs / 1_000_000, -500, 1000)) : 0;
     audioPatches.push({
       channelKind: detected,
       sourceName: src.name || (detected === 'microphone' ? 'Mic / Aux' : 'Desktop Audio'),
       volumeDb: obsLinearVolumeToDb(src.volume),
       muted: Boolean(src.muted),
+      syncOffsetMs,
       filters: parsedAudio.filters,
       obsFilters: parsedAudio.records,
     });
@@ -973,6 +978,9 @@ export function exportObsSceneCollection(
         id: ch.kind === 'microphone' ? 'wasapi_input_capture' : 'wasapi_output_capture',
         volume: dbToObsLinearVolume(ch.volumeDb),
         muted: ch.muted,
+        ...(typeof ch.syncOffsetMs === 'number' && Math.abs(ch.syncOffsetMs) >= 1
+          ? { sync: Math.round(ch.syncOffsetMs * 1_000_000) }
+          : {}),
         settings: {},
         ...(aFilters.length > 0 ? { filters: aFilters } : {}),
       });
@@ -998,11 +1006,37 @@ export function exportObsSceneCollection(
 
 export interface ObsDispatchActions {
   setActiveScene: (sceneId: string) => void;
+  setPreviewScene: (sceneId: string) => void;
+  triggerTransition: () => void;
   toggleChannelMute: (channelId: string) => void;
+  setChannelMute: (channelId: string, muted: boolean) => void;
+  setChannelVolumeDb: (channelId: string, volumeDb: number) => void;
   setSourceVisibility: (sceneId: string, sourceId: string, visible: boolean) => void;
   startRecording: () => void;
   stopRecording: () => void;
+  pauseRecording: () => void;
+  resumeRecording: () => void;
+  startStream: () => void;
+  stopStream: () => void;
+  saveReplayBuffer: () => void;
   takeScreenshot: () => void;
+}
+
+export interface ObsDispatchRuntime {
+  isRecording: boolean;
+  isPaused?: boolean;
+  recordDurationSec: number;
+  isLive?: boolean;
+  liveDurationSec?: number;
+  replayBufferActive?: boolean;
+  activeFps?: number;
+  renderSkippedFrames?: number;
+  renderTotalFrames?: number;
+  outputSkippedFrames?: number;
+  outputTotalFrames?: number;
+  availableDiskSpaceMb?: number;
+  memoryUsageMb?: number;
+  cpuUsagePct?: number;
 }
 
 export interface ObsDispatchResult {
@@ -1013,14 +1047,14 @@ export interface ObsDispatchResult {
 }
 
 /**
- * Local OBS WebSocket v5 compatible command dispatcher that executes real
+ * Local OBS WebSocket v5.5 compatible command dispatcher that executes real
  * studio mutations and queries against Kexo's live state.
  */
 export function dispatchObsWebSocketRequest(
   requestType: string,
   requestData: Record<string, unknown>,
   state: StudioState,
-  runtime: { isRecording: boolean; recordDurationSec: number },
+  runtime: ObsDispatchRuntime,
   actions?: Partial<ObsDispatchActions>
 ): ObsDispatchResult {
   const activeScene = state.scenes.find((s) => s.id === state.activeSceneId) || state.scenes[0];
@@ -1032,22 +1066,71 @@ export function dispatchObsWebSocketRequest(
         requestType,
         requestStatus: { result: true, code: 100 },
         responseData: {
-          obsVersion: '30.2.0-kexo-compat',
+          obsVersion: '31.0.0-kexo-compat',
           obsWebSocketVersion: '5.5.0',
           rpcVersion: 1,
           availableRequests: [
             'GetVersion',
+            'GetStats',
             'GetSceneList',
+            'GetCurrentProgramScene',
             'SetCurrentProgramScene',
+            'SetCurrentPreviewScene',
+            'TriggerStudioModeTransition',
             'GetSceneItemList',
             'SetSceneItemEnabled',
             'GetInputList',
             'ToggleInputMute',
+            'SetInputMute',
+            'SetInputVolume',
             'GetRecordStatus',
             'StartRecord',
             'StopRecord',
+            'PauseRecord',
+            'ResumeRecord',
+            'ToggleRecord',
+            'ToggleRecordPause',
+            'GetStreamStatus',
+            'StartStream',
+            'StopStream',
+            'GetReplayBufferStatus',
+            'SaveReplayBuffer',
             'GetSourceScreenshot',
           ],
+        },
+      };
+
+    case 'GetStats': {
+      const targetFps = state.settings.fps || 60;
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: {
+          cpuUsage: runtime.cpuUsagePct ?? 0,
+          memoryUsage: runtime.memoryUsageMb ?? 0,
+          availableDiskSpace: runtime.availableDiskSpaceMb ?? 0,
+          activeFps: runtime.activeFps ?? targetFps,
+          averageFrameRenderTime:
+            (runtime.activeFps ?? targetFps) > 0
+              ? Number((1000 / Math.max(1, runtime.activeFps ?? targetFps)).toFixed(2))
+              : 16.67,
+          renderSkippedFrames: runtime.renderSkippedFrames ?? 0,
+          renderTotalFrames: runtime.renderTotalFrames ?? 0,
+          outputSkippedFrames: runtime.outputSkippedFrames ?? 0,
+          outputTotalFrames: runtime.outputTotalFrames ?? 0,
+        },
+      };
+    }
+
+    case 'GetCurrentProgramScene':
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: {
+          currentProgramSceneName: activeScene?.name ?? '',
+          sceneName: activeScene?.name ?? '',
         },
       };
 
@@ -1174,6 +1257,83 @@ export function dispatchObsWebSocketRequest(
       };
     }
 
+    case 'SetCurrentPreviewScene': {
+      const targetName = typeof requestData.sceneName === 'string' ? requestData.sceneName : '';
+      const found = state.scenes.find((s) => s.name.toLowerCase() === targetName.toLowerCase());
+      if (!found) {
+        return {
+          ok: false,
+          requestType,
+          requestStatus: { result: false, code: 600, comment: `Scene "${targetName}" not found.` },
+          responseData: {},
+        };
+      }
+      actions?.setPreviewScene?.(found.id);
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { currentPreviewSceneName: found.name },
+      };
+    }
+
+    case 'TriggerStudioModeTransition':
+      actions?.triggerTransition?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: {},
+      };
+
+    case 'SetInputMute': {
+      const inputName = typeof requestData.inputName === 'string' ? requestData.inputName : state.audioChannels[0]?.name;
+      const channel = state.audioChannels.find((c) => c.name.toLowerCase() === (inputName || '').toLowerCase());
+      if (!channel) {
+        return {
+          ok: false,
+          requestType,
+          requestStatus: { result: false, code: 600, comment: `Input "${inputName}" not found.` },
+          responseData: {},
+        };
+      }
+      const muted = Boolean(requestData.inputMuted);
+      actions?.setChannelMute?.(channel.id, muted);
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { inputName: channel.name, inputMuted: muted },
+      };
+    }
+
+    case 'SetInputVolume': {
+      const inputName = typeof requestData.inputName === 'string' ? requestData.inputName : state.audioChannels[0]?.name;
+      const channel = state.audioChannels.find((c) => c.name.toLowerCase() === (inputName || '').toLowerCase());
+      if (!channel) {
+        return {
+          ok: false,
+          requestType,
+          requestStatus: { result: false, code: 600, comment: `Input "${inputName}" not found.` },
+          responseData: {},
+        };
+      }
+      const db = asFiniteNumber(requestData.inputVolumeDb);
+      const mul = asFiniteNumber(requestData.inputVolumeMul);
+      const volumeDb = db !== null ? clamp(db, -60, 6) : mul !== null ? obsLinearVolumeToDb(mul) : channel.volumeDb;
+      actions?.setChannelVolumeDb?.(channel.id, Math.round(volumeDb * 10) / 10);
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: {
+          inputName: channel.name,
+          inputVolumeDb: Math.round(volumeDb * 10) / 10,
+          inputVolumeMul: dbToObsLinearVolume(volumeDb),
+        },
+      };
+    }
+
     case 'GetRecordStatus':
       return {
         ok: true,
@@ -1181,6 +1341,7 @@ export function dispatchObsWebSocketRequest(
         requestStatus: { result: true, code: 100 },
         responseData: {
           outputActive: runtime.isRecording,
+          outputPaused: Boolean(runtime.isPaused),
           outputDuration: runtime.recordDurationSec * 1000,
           outputResolution: state.settings.resolution,
           outputFps: state.settings.fps,
@@ -1203,6 +1364,92 @@ export function dispatchObsWebSocketRequest(
         requestType,
         requestStatus: { result: true, code: 100 },
         responseData: { outputActive: false },
+      };
+
+    case 'PauseRecord':
+      actions?.pauseRecording?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputPaused: true },
+      };
+
+    case 'ResumeRecord':
+      actions?.resumeRecording?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputPaused: false },
+      };
+
+    case 'ToggleRecord':
+      if (runtime.isRecording) actions?.stopRecording?.();
+      else actions?.startRecording?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: !runtime.isRecording },
+      };
+
+    case 'ToggleRecordPause':
+      if (runtime.isPaused) actions?.resumeRecording?.();
+      else actions?.pauseRecording?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputPaused: !runtime.isPaused },
+      };
+
+    case 'GetStreamStatus':
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: {
+          outputActive: Boolean(runtime.isLive),
+          outputDuration: (runtime.liveDurationSec ?? 0) * 1000,
+          outputSkippedFrames: runtime.outputSkippedFrames ?? 0,
+          outputTotalFrames: runtime.outputTotalFrames ?? 0,
+        },
+      };
+
+    case 'StartStream':
+      actions?.startStream?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: true },
+      };
+
+    case 'StopStream':
+      actions?.stopStream?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: false },
+      };
+
+    case 'GetReplayBufferStatus':
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: Boolean(runtime.replayBufferActive) },
+      };
+
+    case 'SaveReplayBuffer':
+      actions?.saveReplayBuffer?.();
+      return {
+        ok: true,
+        requestType,
+        requestStatus: { result: true, code: 100 },
+        responseData: { saved: true },
       };
 
     case 'GetSourceScreenshot':

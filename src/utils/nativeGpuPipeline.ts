@@ -12,6 +12,10 @@ import {
   selectBestGpuCaptureEncoder,
   type NativeGpuEncoderId,
 } from './ultimateSuite';
+import {
+  buildObsNvencArgs,
+  type ObsNvencProfileId,
+} from './obsArchitecture';
 import type { StreamDestinationConfig } from './livestreamEngine';
 
 export interface NativeMonitorInfo {
@@ -26,7 +30,7 @@ export interface NativeMonitorInfo {
 }
 
 export type StreamVideoCodecId = 'h264' | 'hevc' | 'av1';
-export type RecordingContainerMode = 'mkv-auto-remux' | 'fmp4';
+export type RecordingContainerMode = 'mkv-auto-remux' | 'hybrid-mp4' | 'fmp4';
 
 export interface NativeGpuStreamPlan {
   encoder: NativeGpuEncoderId;
@@ -291,6 +295,7 @@ export function buildNativeGpuStreamPlan(opts: {
   dshowGameDevice?: string;
   dshowMicDevice?: string;
   hdrMode?: HdrPipelineMode;
+  nvencProfile?: ObsNvencProfileId;
   localMasterMkvPath?: string;
   localMasterCq?: number;
 }): NativeGpuStreamPlan {
@@ -432,30 +437,15 @@ export function buildNativeGpuStreamPlan(opts: {
     args.push('-c:v', encoder);
     if (encoder.endsWith('_nvenc')) {
       args.push(
-        '-preset',
-        safeFps > 60 ? 'p1' : 'p2',
-        '-tune',
-        isCbr ? 'll' : 'hq',
-        '-rc',
-        isCbr ? 'cbr' : 'vbr',
-        '-rc-lookahead',
-        '0',
-        '-bf',
-        '0',
-        '-spatial-aq',
-        '0',
-        '-temporal-aq',
-        '0',
-        '-b:v',
-        `${bitrateKbps}k`,
-        '-maxrate',
-        `${bitrateKbps}k`,
-        '-bufsize',
-        `${bitrateKbps * 2}k`
+        ...buildObsNvencArgs({
+          profile: opts.nvencProfile || 'safe-gaming',
+          encoder,
+          fps: safeFps,
+          rateControl: isCbr ? 'cbr' : 'vbr',
+          bitrateKbps,
+          isLiveStream: true,
+        })
       );
-      if (isCbr) {
-        args.push('-cbr', 'true');
-      }
     } else if (encoder.endsWith('_amf')) {
       args.push(
         '-usage',
@@ -690,7 +680,7 @@ export function evaluateNativeEngineAvailability(opts: {
 export function resolveNativeContainerExtension(
   mode: RecordingContainerMode | undefined
 ): 'mkv' | 'mp4' {
-  return mode === 'fmp4' ? 'mp4' : 'mkv';
+  return mode === 'fmp4' || mode === 'hybrid-mp4' ? 'mp4' : 'mkv';
 }
 
 export function getEffectiveStreamCodec(

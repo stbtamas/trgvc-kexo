@@ -246,4 +246,60 @@ test('OBS WebSocket v5 local dispatcher handles queries and mutations', () => {
   );
   assert.equal(muteRes.ok, true);
   assert.equal(mutedChannel, 'ch-mic');
+
+  const statsRes = dispatchObsWebSocketRequest(
+    'GetStats',
+    {},
+    INITIAL_STUDIO_STATE,
+    {
+      isRecording: true,
+      recordDurationSec: 120,
+      activeFps: 59,
+      renderSkippedFrames: 2,
+      renderTotalFrames: 7200,
+      outputSkippedFrames: 1,
+      outputTotalFrames: 7200,
+    }
+  );
+  assert.equal(statsRes.ok, true);
+  assert.equal(statsRes.responseData.activeFps, 59);
+  assert.equal(statsRes.responseData.renderSkippedFrames, 2);
+  assert.equal(statsRes.responseData.outputSkippedFrames, 1);
+
+  let savedReplay = false;
+  const replayRes = dispatchObsWebSocketRequest(
+    'SaveReplayBuffer',
+    {},
+    INITIAL_STUDIO_STATE,
+    { isRecording: false, recordDurationSec: 0, replayBufferActive: true },
+    { saveReplayBuffer: () => (savedReplay = true) }
+  );
+  assert.equal(replayRes.ok, true);
+  assert.equal(savedReplay, true);
+
+  let volDb = 0;
+  const volRes = dispatchObsWebSocketRequest(
+    'SetInputVolume',
+    { inputName: 'Microphone / Aux', inputVolumeDb: -8.5 },
+    INITIAL_STUDIO_STATE,
+    { isRecording: false, recordDurationSec: 0 },
+    { setChannelVolumeDb: (_id, db) => (volDb = db) }
+  );
+  assert.equal(volRes.ok, true);
+  assert.equal(volDb, -8.5);
+});
+
+test('importObsSceneCollection converts OBS nanosecond sync offset to milliseconds', () => {
+  const json = JSON.stringify({
+    name: 'Sync Offset Test',
+    scene_order: [{ name: 'Main' }],
+    sources: [
+      { name: 'Main', id: 'scene', settings: { items: [] } },
+      { name: 'Mic', id: 'wasapi_input_capture', volume: 1, muted: false, sync: 120_000_000 },
+    ],
+  });
+  const res = importObsSceneCollection(json);
+  assert.equal(res.error, undefined);
+  assert.equal(res.audioPatches.length, 1);
+  assert.equal(res.audioPatches[0].syncOffsetMs, 120);
 });

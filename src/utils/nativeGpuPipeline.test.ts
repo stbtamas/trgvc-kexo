@@ -183,5 +183,6 @@ test('evaluateNativeEngineAvailability enforces native-only mode cleanly when ou
   assert.equal(nativeReady.blockBrowserFallback, false);
 
   assert.equal(resolveNativeContainerExtension('mkv-auto-remux'), 'mkv');
+  assert.equal(resolveNativeContainerExtension('hybrid-mp4'), 'mp4');
   assert.equal(resolveNativeContainerExtension('fmp4'), 'mp4');
 });

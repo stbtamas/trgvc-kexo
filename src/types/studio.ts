@@ -473,8 +473,8 @@ export interface StudioSettings {
   nativeOnlyMode?: boolean;
   /** Target monitor index for multi-monitor DXGI ddagrab (`output_idx`) */
   selectedMonitorIndex?: number;
-  /** Crash-proof MKV recording with automatic instant lossless remux to multi-track MP4 on stop */
-  recordingContainerMode?: 'mkv-auto-remux' | 'fmp4';
+  /** Crash-proof MKV/auto-remux, OBS 30.2+ Hybrid MP4, or Fragmented MP4 recording container */
+  recordingContainerMode?: 'mkv-auto-remux' | 'hybrid-mp4' | 'fmp4';
   /** Auto-remove intermediate .mkv file once lossless .mp4 remux succeeds */
   autoDeleteMkvAfterRemux?: boolean;
   /** True OBS-style Disable Preview toggle (0% GPU compositing overhead while gaming) */
@@ -493,6 +493,8 @@ export interface StudioSettings {
   autoPausePreviewWhileGaming?: boolean;
   nativeGpuDirectCapture: boolean;
   nativeGpuCaptureCodec: NativeGpuCaptureCodec;
+  /** OBS Studio-inspired NVENC tuning profile */
+  nvencProfile?: import('../utils/obsArchitecture').ObsNvencProfileId;
   crashSafeFragmentedMp4: boolean;
   hdrToneMapping: 'off' | 'auto-sdr' | 'filmic' | 'hdr10-passthrough';
   micNoiseGateEnabled: boolean;

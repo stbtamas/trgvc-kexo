@@ -15,6 +15,11 @@ import {
   buildWasapiLoopbackAudioInputs,
   type RecordingContainerMode,
 } from './nativeGpuPipeline';
+import {
+  buildObsNvencArgs,
+  resolveHybridMp4Config,
+  type ObsNvencProfileId,
+} from './obsArchitecture';
 
 /* =========================================================================
  * 1. NATIVE GPU DIRECT CAPTURE ENGINE (Windows Graphics Capture / AV1 / HEVC 10-bit)
@@ -108,6 +113,7 @@ export function buildNativeGpuCapturePlan(opts: {
   multiTrackAudio?: boolean;
   threeTrackAudio?: boolean;
   hdrMode?: HdrPipelineMode;
+  nvencProfile?: ObsNvencProfileId;
 }): NativeGpuCapturePlan {
   const safeFps = Math.max(30, Math.min(240, Math.round(opts.fps || 60)));
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.width || 2560) & ~1));
@@ -270,51 +276,17 @@ export function buildNativeGpuCapturePlan(opts: {
   args.push('-c:v', encoder);
 
   if (encoder.endsWith('_nvenc')) {
-    // Low-overhead gaming NVENC flags: p2 (p1 above 60fps), zero lookahead & zero B-frames prevent encoder overload under DX12 load
-    const nvPreset = safeFps > 60 ? 'p1' : 'p2';
-    const nvLowOverhead = [
-      '-preset',
-      nvPreset,
-      '-tune',
-      'hq',
-      '-rc',
-      'vbr',
-      '-rc-lookahead',
-      '0',
-      '-bf',
-      '0',
-      '-spatial-aq',
-      '0',
-      '-temporal-aq',
-      '0',
-      '-delay',
-      '0',
-    ];
-    if (useCqp) {
-      args.push(
-        ...nvLowOverhead,
-        '-cq',
-        String(safeCq),
-        '-b:v',
-        '0',
-        '-maxrate',
-        `${Math.round(safeBitrate * 1.8)}k`,
-        '-bufsize',
-        `${Math.round(safeBitrate * 2.4)}k`
-      );
-    } else {
-      args.push(
-        ...nvLowOverhead,
-        '-cq',
-        String(safeCq),
-        '-b:v',
-        `${safeBitrate}k`,
-        '-maxrate',
-        `${Math.round(safeBitrate * 1.4)}k`,
-        '-bufsize',
-        `${safeBitrate * 2}k`
-      );
-    }
+    args.push(
+      ...buildObsNvencArgs({
+        profile: opts.nvencProfile || 'safe-gaming',
+        encoder,
+        fps: safeFps,
+        rateControl: useCqp ? 'cqp' : 'vbr',
+        bitrateKbps: safeBitrate,
+        cqLevel: safeCq,
+        isLiveStream: false,
+      })
+    );
   } else if (encoder.endsWith('_amf')) {
     if (useCqp) {
       args.push(
@@ -421,6 +393,9 @@ export function buildNativeGpuCapturePlan(opts: {
 
   if (useMkv) {
     args.push('-f', 'matroska', opts.outputPath);
+  } else if (opts.containerMode === 'hybrid-mp4') {
+    const hybrid = resolveHybridMp4Config(opts.crashSafeFragmented);
+    args.push('-movflags', hybrid.movflags, '-f', 'mp4', opts.outputPath);
   } else {
     if (opts.crashSafeFragmented) {
       args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof');

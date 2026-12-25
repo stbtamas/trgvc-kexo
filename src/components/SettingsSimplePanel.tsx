@@ -341,13 +341,16 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                     value={settings.recordingContainerMode || 'mkv-auto-remux'}
                     onChange={(e) =>
                       onUpdateSettings({
-                        recordingContainerMode: e.target.value as 'mkv-auto-remux' | 'fmp4',
+                        recordingContainerMode: e.target.value as 'mkv-auto-remux' | 'hybrid-mp4' | 'fmp4',
                       })
                     }
                     className="w-full rounded-lg border border-white/[0.1] bg-[#0B0B0E] px-3 py-2 text-xs text-[#FAFAFA] focus:outline-none focus:border-emerald-500/60"
                   >
                     <option value="mkv-auto-remux">
                       Crash-Proof MKV → Auto-Remux MP4 (Best)
+                    </option>
+                    <option value="hybrid-mp4">
+                      Hybrid MP4 (OBS 30.2+ Crash-Safe · Instant Edit)
                     </option>
                     <option value="fmp4">Fragmented MP4 Direct (.mp4)</option>
                   </select>

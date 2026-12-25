@@ -47,6 +47,10 @@ import {
 } from '../types/studio';
 import { KEXO_APP_VERSION } from '../utils/desktopInstaller';
 import {
+  OBS_NVENC_PROFILE_LIST,
+  ObsNvencProfileId,
+} from '../utils/obsArchitecture';
+import {
   calculateMarathonCapacity,
   SEGMENT_STRATEGIES,
   SegmentStrategyId,
@@ -1492,50 +1496,82 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-end">
-                  <div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label
                       htmlFor="set-native-gpu-codec"
-                      className="block text-[11px] text-[#A1A1AA] mb-1"
+                      className="text-[11px] text-[#A1A1AA]"
                     >
                       Hardware Codec Profile
                     </label>
-                    <select
-                      id="set-native-gpu-codec"
-                      data-testid="native-gpu-codec-select"
-                      value={settings.nativeGpuCaptureCodec || 'h264-8bit'}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          nativeGpuCaptureCodec: e.target.value as NativeGpuCaptureCodec,
-                        })
-                      }
-                      className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
-                    >
-                      <option value="h264-8bit">H.264 8-bit GPU (Fastest · Zero Overload · Universal)</option>
-                      <option value="av1-8bit">AV1 8-bit GPU (High Compression)</option>
-                      <option value="av1-10bit">AV1 10-bit HDR GPU (RTX 40/50 · RX 7000 · Arc)</option>
-                      <option value="hevc-10bit">HEVC H.265 10-bit HDR GPU</option>
-                    </select>
-                  </div>
-
-                  <div className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.07] font-mono text-[10px] text-[#A1A1AA] whitespace-nowrap">
-                    {gpuCaps ? (
-                      gpuCaps.available ? (
-                        <span className="text-[#34D399]">
-                          {gpuCaps.supportsAv1Gpu
-                            ? 'AV1 GPU Ready'
-                            : gpuCaps.supportsHevc10Bit
-                              ? 'HEVC 10-bit Ready'
-                              : 'GPU H.264 Ready'}
-                          {gpuCaps.supportsDdagrab ? ' · DXGI' : ''}
-                        </span>
+                    <span className="font-mono text-[10px] text-[#A1A1AA] whitespace-nowrap">
+                      {gpuCaps ? (
+                        gpuCaps.available ? (
+                          <span className="text-[#34D399]">
+                            {gpuCaps.supportsAv1Gpu
+                              ? 'AV1 GPU Ready'
+                              : gpuCaps.supportsHevc10Bit
+                                ? 'HEVC 10-bit Ready'
+                                : 'GPU H.264 Ready'}
+                            {gpuCaps.supportsDdagrab ? ' · DXGI' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-amber-300">Install FFmpeg for Native GPU</span>
+                        )
                       ) : (
-                        <span className="text-amber-300">Install FFmpeg for Native GPU</span>
-                      )
-                    ) : (
-                      <span>Desktop App Engine</span>
-                    )}
+                        <span>Desktop App Engine</span>
+                      )}
+                    </span>
                   </div>
+                  <select
+                    id="set-native-gpu-codec"
+                    data-testid="native-gpu-codec-select"
+                    value={settings.nativeGpuCaptureCodec || 'h264-8bit'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        nativeGpuCaptureCodec: e.target.value as NativeGpuCaptureCodec,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                  >
+                    <option value="h264-8bit">H.264 8-bit GPU (Fastest · Zero Overload · Universal)</option>
+                    <option value="av1-8bit">AV1 8-bit GPU (High Compression)</option>
+                    <option value="av1-10bit">AV1 10-bit HDR GPU (RTX 40/50 · RX 7000 · Arc)</option>
+                    <option value="hevc-10bit">HEVC H.265 10-bit HDR GPU</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="set-nvenc-profile"
+                    className="block text-[11px] text-[#A1A1AA] mb-1"
+                  >
+                    NVENC Tuning Profile (OBS Engine)
+                  </label>
+                  <select
+                    id="set-nvenc-profile"
+                    data-testid="nvenc-profile-select"
+                    value={settings.nvencProfile || 'safe-gaming'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        nvencProfile: e.target.value as ObsNvencProfileId,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                  >
+                    {OBS_NVENC_PROFILE_LIST.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.label} — {profile.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[10px] text-[#71717A] leading-relaxed">
+                    {
+                      OBS_NVENC_PROFILE_LIST.find(
+                        (p) => p.id === (settings.nvencProfile || 'safe-gaming')
+                      )?.tagline
+                    }
+                  </p>
                 </div>
               </div>
 

@@ -114,9 +114,9 @@ jobs:
       - name: Package macOS Universal .app & fast UDZO .dmg
         run: |
           set -euo pipefail
-          npm --prefix desktop exec -- electron-builder --mac dir --universal --config electron-builder.yml
+          npm --prefix desktop run package:mac:dir
           VER=$(node -p "require('./desktop/package.json').version")
-          APP_DIR=$(find desktop/release -maxdepth 2 -name "Kexo Studio.app" -type d | head -n 1)
+          APP_DIR=$(find desktop/release -maxdepth 3 -name "Kexo Studio.app" -type d | head -n 1)
           if [ -z "$APP_DIR" ]; then
             echo "ERROR: Could not locate packaged Kexo Studio.app"
             ls -la desktop/release

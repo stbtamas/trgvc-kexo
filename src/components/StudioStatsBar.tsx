@@ -1,6 +1,7 @@
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { evaluateStreamResilience } from '../utils/streamReadiness';
+import { computeObsThreeTierStats } from '../utils/obsArchitecture';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface StudioStatsBarProps {
@@ -76,6 +77,18 @@ export function StudioStatsBar({
         ? 'text-[#FB7185]'
         : 'text-[#FBBF24]';
 
+  const approxTotalFrames = Math.max(
+    1,
+    Math.round(Math.max(recordDurationSec, liveDurationSec, 1) * Math.max(24, targetFps))
+  );
+  const obsTierStats = computeObsThreeTierStats({
+    activeFps: liveFps,
+    targetFps,
+    totalFrames: approxTotalFrames,
+    encoderDroppedFrames: isRecording ? droppedFrames : 0,
+    networkDroppedFrames: isLive ? liveStats?.droppedFrames ?? 0 : 0,
+  });
+
   if (compact) {
     return (
       <div
@@ -83,8 +96,8 @@ export function StudioStatsBar({
         data-testid="studio-performance-strip"
         className="px-3 pb-2 flex justify-center shrink-0"
       >
-        <div className="w-full max-w-[960px] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-1.5 rounded-xl bg-[#0C0C0F] border border-white/[0.06] text-[11px] text-[#A1A1AA]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+        <div className="w-full max-w-[960px] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-xl bg-[#0C0C0F] border border-white/[0.06] text-[10.5px] text-[#A1A1AA] overflow-hidden">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1 font-mono tabular-nums whitespace-nowrap min-w-0">
             <span>
               <span className="text-[#71717A] font-sans mr-1">FPS</span>
               <span className="text-[#FAFAFA] font-medium">
@@ -97,19 +110,19 @@ export function StudioStatsBar({
               <span className="text-[#D4D4D8]">{frameTimeMs}ms</span>
             </span>
             <span className="text-white/15" aria-hidden="true">·</span>
-            <span>
-              <span className="text-[#71717A] font-sans mr-1">Drops</span>
+            <span title={obsTierStats.advice}>
+              <span className="text-[#71717A] font-sans mr-1">R/E/N</span>
               <span className={dropColor}>
-                {droppedFrames} ({dropRatePct.toFixed(1)}%)
+                {obsTierStats.renderLagPct.toFixed(1)}/{obsTierStats.encodeLagPct.toFixed(1)}/{obsTierStats.networkDropPct.toFixed(1)}%
               </span>
             </span>
             <span className="text-white/15" aria-hidden="true">·</span>
-            <span className="font-sans text-[#D4D4D8]">{captureModeLabel}</span>
+            <span className="font-sans text-[#D4D4D8] truncate">{captureModeLabel}</span>
             <span className="text-white/15" aria-hidden="true">·</span>
-            <span className="font-sans text-[#D4D4D8]">{audioStatusLabel}</span>
+            <span className="font-sans text-[#D4D4D8] truncate">{audioStatusLabel}</span>
           </div>
 
-          <div className="flex items-center gap-x-3 font-mono tabular-nums">
+          <div className="flex items-center gap-x-2 font-mono tabular-nums whitespace-nowrap shrink-0">
             {isRecording ? (
               <span className="text-[#34D399]">
                 {isPaused ? 'PAUSED' : 'REC'} {formatTimecode(recordDurationSec)} · {formatBytes(recordedBytes)}
@@ -155,10 +168,10 @@ export function StudioStatsBar({
             {liveFps.toFixed(0)} / {targetFps}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[#71717A]">Drops</span>
+        <div className="flex items-center justify-between gap-2" title={obsTierStats.advice}>
+          <span className="text-[#71717A]">Lag R/E/N</span>
           <span className={`font-mono tabular-nums ${dropColor}`}>
-            {droppedFrames} ({dropRatePct.toFixed(1)}%)
+            {obsTierStats.renderLagPct.toFixed(1)}/{obsTierStats.encodeLagPct.toFixed(1)}/{obsTierStats.networkDropPct.toFixed(1)}%
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">

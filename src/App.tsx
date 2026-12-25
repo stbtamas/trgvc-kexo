@@ -32,6 +32,11 @@ import {
   SessionDebriefReport,
 } from './utils/sessionReport';
 import { buildNativeReplayBufferArgs } from './utils/performanceOpt';
+import {
+  createDynamicBitrateState,
+  DynamicBitrateState,
+  stepDynamicBitrate,
+} from './utils/obsArchitecture';
 
 // Code-split secondary views & modals so Studio boots instantaneously with minimal idle RAM
 const AutoConfigWizardModal = lazy(() =>
@@ -507,6 +512,8 @@ export default function App() {
   const wasapiAudioPipeRef = useRef<NativeWasapiAudioPipe | null>(null);
   const nativeGpuStreamActiveRef = useRef(false);
   const nativeGpuStreamIntentionalStopRef = useRef(false);
+  const streamDbrStateRef = useRef<DynamicBitrateState | null>(null);
+  const streamDbrLastDropsRef = useRef(0);
   const streamReconnectAttemptRef = useRef(0);
   const streamReconnectTimerRef = useRef<number | null>(null);
   const nativeGpuCaptureRef = useRef<{
@@ -885,7 +892,9 @@ export default function App() {
 
   // Poll Direct Native GPU Stream socket health & congestion at 1 Hz while live
   useEffect(() => {
-    if (!isLive || !nativeGpuStreamActiveRef.current) {
+      if (!isLive || !nativeGpuStreamActiveRef.current) {
+      streamDbrStateRef.current = null;
+      streamDbrLastDropsRef.current = 0;
       setStreamCongestion(null);
       return;
     }
@@ -897,14 +906,39 @@ export default function App() {
       try {
         const st = await desktopApi.getGpuStreamStats?.();
         if (!cancelled && st?.ok) {
+          const rttMs = st.speed > 0 && st.speed < 0.95 ? Math.round((1 - st.speed) * 450) : 24;
+          const totalDrops = st.droppedFrames || 0;
+          const dropDelta = Math.max(0, totalDrops - streamDbrLastDropsRef.current);
+          streamDbrLastDropsRef.current = totalDrops;
+
+          if (!streamDbrStateRef.current || streamDbrStateRef.current.originalBitrateKbps !== streamConfig.bitrateKbps) {
+            streamDbrStateRef.current = createDynamicBitrateState(streamConfig.bitrateKbps);
+          }
+          const dbrRes = streamConfig.adaptiveBitrate
+            ? stepDynamicBitrate(streamDbrStateRef.current, {
+                nowMs: Date.now(),
+                speed: st.speed || 1.0,
+                rttMs,
+                droppedDelta: dropDelta,
+                actualBitrateKbps: st.bitrateKbps || 0,
+              })
+            : { state: streamDbrStateRef.current, changed: false, reason: null };
+          streamDbrStateRef.current = dbrRes.state;
+          if (dbrRes.changed && dbrRes.reason) {
+            flashStatus(dbrRes.reason);
+          }
+
           setLiveStats({
             mode: 'rtmp-native',
             bitrateKbps: st.bitrateKbps || streamConfig.bitrateKbps,
-            targetBitrateKbps: streamConfig.bitrateKbps,
+            targetBitrateKbps: dbrRes.state.currentBitrateKbps,
             fps: st.fps || streamConfig.fps,
-            droppedFrames: st.droppedFrames || 0,
-            rttMs: st.speed > 0 && st.speed < 0.95 ? Math.round((1 - st.speed) * 450) : 24,
-            abrStatus: st.speed > 0 && st.speed < 0.85 ? 'stepping-down' : 'optimal',
+            droppedFrames: totalDrops,
+            rttMs,
+            abrStatus:
+              dbrRes.state.status === 'stepping-down' || (st.speed > 0 && st.speed < 0.85)
+                ? 'stepping-down'
+                : 'optimal',
             reconnectAttempts: streamReconnectAttemptRef.current,
             activeTargets: [streamConfig.platformId],
             encoderLabel: 'Direct Native GPU FFmpeg',
@@ -918,7 +952,7 @@ export default function App() {
             evaluateStreamCongestion({
               speed: st.speed || 1.0,
               actualBitrateKbps: st.bitrateKbps || 0,
-              targetBitrateKbps: streamConfig.bitrateKbps,
+              targetBitrateKbps: dbrRes.state.currentBitrateKbps,
               elapsedSec: liveDurationSec,
             })
           );
@@ -1340,6 +1374,7 @@ export default function App() {
               multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
               threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
               hdrMode: state.settings.hdrToneMapping || 'off',
+              nvencProfile: state.settings.nvencProfile || 'safe-gaming',
             });
 
             // Automatic crash-free Safe Mode fallback (8-bit H.264 GPU + gdigrab + fast_bilinear) if DXGI/10-bit/CUDA crashes on startup
@@ -1379,6 +1414,7 @@ export default function App() {
               multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
               threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
               hdrMode: 'off',
+              nvencProfile: 'safe-gaming',
             });
 
             const nativeRes = await desktopApi.startGpuCapture({
@@ -1986,6 +2022,7 @@ export default function App() {
       dshowGameDevice: state.settings.selectedNativeAudioDevice || undefined,
       dshowMicDevice: state.settings.selectedNativeMicDevice || undefined,
       hdrMode: state.settings.hdrToneMapping || 'off',
+      nvencProfile: state.settings.nvencProfile || 'safe-gaming',
       localMasterMkvPath: masterNamed?.filename,
       localMasterCq: streamConfig.dualEncodeRecordCq ?? 18,
     });
