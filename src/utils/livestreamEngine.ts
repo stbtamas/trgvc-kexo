@@ -62,6 +62,10 @@ export interface StreamDestinationConfig {
   dualEncodeEnabled?: boolean;
   dualEncodeRecordResolution?: ResolutionId;
   dualEncodeRecordCq?: number;
+  /** Video codec for Direct Native GPU Streaming (H.264 universal, HEVC/AV1 Enhanced RTMP for crisp 2K60) */
+  streamVideoCodec?: 'h264' | 'hevc' | 'av1';
+  /** Stream directly from Native GPU FFmpeg (ddagrab + NVENC/AMF/QSV) with zero browser overhead */
+  useNativeGpuStream?: boolean;
 }
 
 export interface StreamSafetyCheck {

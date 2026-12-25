@@ -50,6 +50,8 @@ interface LiveStreamViewProps {
   isLive: boolean;
   liveDurationSec: number;
   liveStats: LiveBroadcastStats | null;
+  reconnectStatus?: string | null;
+  congestionReport?: import('../utils/nativeGpuPipeline').StreamCongestionReport | null;
   privacyShieldActive: boolean;
   onUpdateConfig: (patch: Partial<StreamDestinationConfig>) => void;
   onSelectPlatform: (platformId: StreamPlatformId) => void;
@@ -70,6 +72,8 @@ export function LiveStreamView({
   isLive,
   liveDurationSec,
   liveStats,
+  reconnectStatus,
+  congestionReport,
   privacyShieldActive,
   onUpdateConfig,
   onSelectPlatform,
@@ -296,7 +300,7 @@ export function LiveStreamView({
               )}
             </div>
             <p className="text-sm text-[#A1A1AA] mt-1">
-              Safe, one-click livestreaming presets for YouTube, Twitch, Kick, TikTok, and encrypted browser WebRTC with memory-only key protection.
+              One-click 2K60 livestreaming presets for YouTube, Twitch, Kick, TikTok, and SRT with Direct Native GPU hardware encoding and memory-only key protection.
             </p>
           </div>
 
@@ -439,6 +443,232 @@ export function LiveStreamView({
             </div>
           </section>
         )}
+
+        {reconnectStatus && (
+          <section
+            data-testid="live-reconnect-banner"
+            role="status"
+            className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-200"
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{reconnectStatus}</span>
+            </span>
+            <button
+              type="button"
+              onClick={onStopBroadcast}
+              className="rounded-lg border border-amber-400/30 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap"
+            >
+              Cancel Reconnect
+            </button>
+          </section>
+        )}
+
+        {isLive && congestionReport && congestionReport.status !== 'optimal' && (
+          <section
+            data-testid="live-congestion-guard"
+            className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+              congestionReport.status === 'severe'
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="font-semibold">{congestionReport.headline}</div>
+              <div className="text-[11px] opacity-90">{congestionReport.detail}</div>
+            </div>
+            {congestionReport.recommendedBitrateKbps && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateConfig({ bitrateKbps: congestionReport.recommendedBitrateKbps! })
+                }
+                className="rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap"
+              >
+                Step Down to {(congestionReport.recommendedBitrateKbps / 1000).toFixed(1)} Mbps
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* Direct Native GPU Live Streaming & Enhanced RTMP (HEVC / AV1 2K60) */}
+        <section
+          aria-label="Direct Native GPU Streaming Engine"
+          data-testid="native-gpu-stream-card"
+          className="rounded-2xl kexo-panel p-5 space-y-4 border border-emerald-500/20"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                Direct Native GPU Streaming &amp; Enhanced RTMP (2K60)
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">
+                Encodes straight from GPU VRAM (NVENC / AMF / QSV) with zero browser overhead, native WASAPI game sound, and automatic reconnect.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={config.useNativeGpuStream !== false}
+              onChange={(v) => onUpdateConfig({ useNativeGpuStream: v })}
+              ariaLabel="Use Direct Native GPU Live Streaming"
+              testId="live-native-gpu-toggle"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  id: 'h264',
+                  label: 'H.264 Hardware GPU',
+                  note: 'Universal compatibility (Twitch, Kick, YouTube)',
+                },
+                {
+                  id: 'hevc',
+                  label: 'HEVC (H.265) Enhanced RTMP',
+                  note: '40% sharper 2K60 at 14–18 Mbps (YouTube / SRT)',
+                },
+                {
+                  id: 'av1',
+                  label: 'AV1 Enhanced RTMP',
+                  note: 'Best 2K60 clarity at low bitrate (RTX 40/50 · RX 7000 · Arc)',
+                },
+              ] as const
+            ).map((codec) => {
+              const active = (config.streamVideoCodec || (config.platformId === 'youtube' ? 'hevc' : 'h264')) === codec.id;
+              return (
+                <button
+                  key={codec.id}
+                  type="button"
+                  data-testid={`live-codec-${codec.id}`}
+                  aria-pressed={active}
+                  disabled={isLive}
+                  onClick={() => onUpdateConfig({ streamVideoCodec: codec.id })}
+                  className={`rounded-xl border p-3 text-left transition-colors disabled:opacity-60 ${
+                    active
+                      ? 'border-emerald-500/60 bg-emerald-500/10'
+                      : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-[#FAFAFA]">{codec.label}</div>
+                  <div className="text-[11px] text-[#A1A1AA] mt-0.5">{codec.note}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {reconnectStatus && (
+          <section
+            data-testid="live-reconnect-banner"
+            role="status"
+            className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-200"
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{reconnectStatus}</span>
+            </span>
+            <button
+              type="button"
+              onClick={onStopBroadcast}
+              className="rounded-lg border border-amber-400/30 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap"
+            >
+              Cancel Reconnect
+            </button>
+          </section>
+        )}
+
+        {isLive && congestionReport && congestionReport.status !== 'optimal' && (
+          <section
+            data-testid="live-congestion-guard"
+            className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+              congestionReport.status === 'severe'
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="font-semibold">{congestionReport.headline}</div>
+              <div className="text-[11px] opacity-90">{congestionReport.detail}</div>
+            </div>
+            {congestionReport.recommendedBitrateKbps && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateConfig({ bitrateKbps: congestionReport.recommendedBitrateKbps! })
+                }
+                className="rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap"
+              >
+                Step Down to {(congestionReport.recommendedBitrateKbps / 1000).toFixed(1)} Mbps
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* Direct Native GPU Live Streaming & Enhanced RTMP (HEVC / AV1 2K60) */}
+        <section
+          aria-label="Direct Native GPU Streaming Engine"
+          data-testid="native-gpu-stream-card"
+          className="rounded-2xl kexo-panel p-5 space-y-4 border border-emerald-500/20"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                Direct Native GPU Streaming &amp; Enhanced RTMP (2K60)
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5">
+                Encodes straight from GPU VRAM (NVENC / AMF / QSV) with zero browser overhead, native WASAPI game sound, and automatic reconnect.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={config.useNativeGpuStream !== false}
+              onChange={(v) => onUpdateConfig({ useNativeGpuStream: v })}
+              ariaLabel="Use Direct Native GPU Live Streaming"
+              testId="live-native-gpu-toggle"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  id: 'h264',
+                  label: 'H.264 Hardware GPU',
+                  note: 'Universal compatibility (Twitch, Kick, YouTube)',
+                },
+                {
+                  id: 'hevc',
+                  label: 'HEVC (H.265) Enhanced RTMP',
+                  note: '40% sharper 2K60 at 14–18 Mbps (YouTube / SRT)',
+                },
+                {
+                  id: 'av1',
+                  label: 'AV1 Enhanced RTMP',
+                  note: 'Best 2K60 clarity at low bitrate (RTX 40/50 · RX 7000 · Arc)',
+                },
+              ] as const
+            ).map((codec) => {
+              const active = (config.streamVideoCodec || (config.platformId === 'youtube' ? 'hevc' : 'h264')) === codec.id;
+              return (
+                <button
+                  key={codec.id}
+                  type="button"
+                  data-testid={`live-codec-${codec.id}`}
+                  aria-pressed={active}
+                  disabled={isLive}
+                  onClick={() => onUpdateConfig({ streamVideoCodec: codec.id })}
+                  className={`rounded-xl border p-3 text-left transition-colors disabled:opacity-60 ${
+                    active
+                      ? 'border-emerald-500/60 bg-emerald-500/10'
+                      : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-[#FAFAFA]">{codec.label}</div>
+                  <div className="text-[11px] text-[#A1A1AA] mt-0.5">{codec.note}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Pre-Stream 2K 60fps Upload Bandwidth Test & Readiness Card */}
         <section

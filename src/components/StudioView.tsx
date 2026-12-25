@@ -169,6 +169,8 @@ interface StudioViewProps {
   onPinChat: (overlay: PinnedChatOverlay | null) => void;
   onStatusNotice: (msg: string) => void;
   onChangeStudioLayout: (pref: StudioLayoutPref) => void;
+  onToggleDisablePreview?: () => void;
+  onToggleDisablePreview?: () => void;
   onSelectScene: (sceneId: string) => void;
   onAddScene: (name: string) => void;
   onAddTrgvcScene: (variant: TrgvcMotionVariant) => void;
@@ -346,6 +348,8 @@ export function StudioView({
   onPinChat,
   onStatusNotice,
   onChangeStudioLayout,
+  onToggleDisablePreview,
+  onToggleDisablePreview,
   onSelectScene,
   onAddScene,
   onAddTrgvcScene,
@@ -747,6 +751,12 @@ export function StudioView({
           !manualPreviewWake && cur.settings.autoPausePreviewWhileGaming !== false,
         lowOverheadPreview: lowOverheadPreviewRef.current,
       });
+      if (cur.settings.disablePreviewMode) {
+        return;
+      }
+      if (cur.settings.disablePreviewMode) {
+        return;
+      }
       if (!framePower.shouldDrawCanvas) {
         return;
       }
@@ -2039,6 +2049,33 @@ export function StudioView({
           )}
         </div>
 
+        {/* 1-Click OBS-Style Disable Preview (0% GPU Performance Mode) */}
+        {onToggleDisablePreview && (
+          <button
+            type="button"
+            data-testid="toggle-disable-preview-btn"
+            aria-pressed={Boolean(state.settings.disablePreviewMode)}
+            onClick={onToggleDisablePreview}
+            title={
+              state.settings.disablePreviewMode
+                ? 'Re-enable live studio preview'
+                : 'Disable live preview for 0% GPU compositor overhead while gaming'
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
+              state.settings.disablePreviewMode
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                : 'bg-[#111114] text-[#D4D4D8] border-white/[0.08] hover:text-[#FAFAFA] hover:bg-[#18181D]'
+            }`}
+          >
+            {state.settings.disablePreviewMode ? (
+              <EyeOff className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Eye className="w-3.5 h-3.5 text-[#A1A1AA]" aria-hidden="true" />
+            )}
+            <span>{state.settings.disablePreviewMode ? 'Preview Off' : 'Preview On'}</span>
+          </button>
+        )}
+
         {/* Toggle Right Dock (Desktop Landscape only) */}
         {responsiveTier === 'desktop' && !isVerticalWorkspace && (
           <button
@@ -2241,7 +2278,35 @@ export function StudioView({
             )}
             showFrameTimeGraph={Boolean(state.settings.hardwareTelemetry?.showFrameTimeGraph)}
           />
-          {previewPower.mode === 'paused-native-gpu' && (
+          {state.settings.disablePreviewMode ? (
+            <div
+              data-testid="preview-disabled-overlay"
+              className="absolute inset-0 z-20 bg-[#070709] flex flex-col items-center justify-center gap-3 px-6 text-center"
+            >
+              <div className="w-10 h-10 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+                <EyeOff className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1 max-w-sm">
+                <div className="text-sm font-semibold text-[#FAFAFA]">
+                  Preview Disabled · 0% GPU Overhead
+                </div>
+                <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                  Studio preview rendering is off so your game gets 100% of GPU performance. Native hardware recording and 2K60 streaming still run at full FPS.
+                </p>
+              </div>
+              {onToggleDisablePreview && (
+                <button
+                  type="button"
+                  data-testid="reenable-preview-btn"
+                  onClick={onToggleDisablePreview}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-[#FAFAFA] hover:bg-white/[0.12] transition-colors whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Enable Preview</span>
+                </button>
+              )}
+            </div>
+          ) : previewPower.mode === 'paused-native-gpu' && (
             <div
               data-testid="preview-paused-overlay"
               className="absolute inset-0 z-20 bg-[#070709]/82 backdrop-blur-md flex flex-col items-center justify-center gap-2.5 px-4 text-center"

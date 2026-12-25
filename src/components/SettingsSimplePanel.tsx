@@ -84,27 +84,56 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
     isNativeDesktop: boolean;
     ffmpegAvailable: boolean;
     gpuEncoders: string[];
+    supportsScaleCuda: boolean;
   }>({
     isNativeDesktop: Boolean(typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop),
     ffmpegAvailable: false,
     gpuEncoders: [],
+    supportsScaleCuda: false,
   });
+  const [monitors, setMonitors] = useState<
+    Array<{ index: number; label: string; width: number; height: number; refreshRate: number }>
+  >([]);
+  const [audioApps, setAudioApps] = useState<Array<{ processName: string; label: string }>>([]);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
-    if (!api?.isNativeDesktop || !api.checkRtmpEngine) return;
+    if (!api?.isNativeDesktop) return;
     let cancelled = false;
-    void api
-      .checkRtmpEngine()
-      .then((res) => {
-        if (cancelled) return;
-        setDesktopEncoders({
-          isNativeDesktop: true,
-          ffmpegAvailable: Boolean(res?.available),
-          gpuEncoders: Array.isArray(res?.encoders) ? res.encoders : [],
-        });
-      })
-      .catch(() => {});
+    if (api.checkRtmpEngine) {
+      void api
+        .checkRtmpEngine()
+        .then((res) => {
+          if (cancelled) return;
+          setDesktopEncoders({
+            isNativeDesktop: true,
+            ffmpegAvailable: Boolean(res?.available),
+            gpuEncoders: Array.isArray(res?.encoders) ? res.encoders : [],
+            supportsScaleCuda: Boolean(res?.supportsScaleCuda),
+          });
+        })
+        .catch(() => {});
+    }
+    if (api.listMonitors) {
+      void api
+        .listMonitors()
+        .then((res) => {
+          if (!cancelled && res?.ok && Array.isArray(res.monitors)) {
+            setMonitors(res.monitors);
+          }
+        })
+        .catch(() => {});
+    }
+    if (api.listAudioApps) {
+      void api
+        .listAudioApps()
+        .then((res) => {
+          if (!cancelled && res?.ok && Array.isArray(res.apps)) {
+            setAudioApps(res.apps);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
@@ -251,51 +280,120 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
               </div>
             </div>
 
-            <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
-              <label className="block text-xs text-[#A1A1AA]">Capture Mode</label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {(
-                  [
-                    {
-                      id: 'direct-game',
-                      label: 'Direct Game (Best FPS)',
-                      note: 'Smoothest gameplay recording',
-                    },
-                    {
-                      id: 'scene-compositor',
-                      label: 'Studio Scene',
-                      note: 'Includes webcam & overlays',
-                    },
-                    {
-                      id: 'native-gpu-ffmpeg',
-                      label: 'Native GPU Engine',
-                      note: 'Desktop hardware capture',
-                    },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() =>
+            {/* Native PC Full-Hardware Engine & Multi-Monitor Target */}
+            <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label htmlFor="native-monitor-select" className="block text-xs font-medium text-[#FAFAFA]">
+                    Target Display &amp; Native GPU Engine
+                  </label>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                    Captures straight from GPU VRAM via DXGI Desktop Duplication with{' '}
+                    {desktopEncoders.supportsScaleCuda ? '100% GPU VRAM scaling' : 'hardware GPU encoding'}.
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-emerald-400">
+                  {settings.nativeOnlyMode !== false ? 'Native PC Only' : 'Hybrid Mode'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="native-monitor-select" className="block text-[11px] text-[#A1A1AA] mb-1">
+                    Capture Monitor
+                  </label>
+                  <select
+                    id="native-monitor-select"
+                    data-testid="simple-monitor-select"
+                    value={settings.selectedMonitorIndex ?? 0}
+                    onChange={(e) =>
                       onUpdateSettings({
-                        recordingCaptureMode: mode.id,
-                        nativeGpuDirectCapture: mode.id === 'native-gpu-ffmpeg',
+                        selectedMonitorIndex: Number(e.target.value) || 0,
+                        recordingCaptureMode: 'native-gpu-ffmpeg',
+                        nativeGpuDirectCapture: true,
                       })
                     }
-                    className={`rounded-xl border p-3 text-left transition-colors ${
-                      captureMode === mode.id
-                        ? 'border-emerald-500/50 bg-emerald-500/10'
-                        : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.16]'
-                    }`}
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0B0B0E] px-3 py-2 text-xs text-[#FAFAFA] focus:outline-none focus:border-emerald-500/60"
                   >
-                    <div className="text-xs font-semibold text-white">{mode.label}</div>
-                    <div className="text-[11px] text-[#A1A1AA] mt-0.5">{mode.note}</div>
-                  </button>
-                ))}
+                    {monitors.length > 0 ? (
+                      monitors.map((m) => (
+                        <option key={m.index} value={m.index}>
+                          {m.label}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value={0}>Monitor 1 (Primary Display · DXGI 0)</option>
+                        <option value={1}>Monitor 2 (Secondary Display · DXGI 1)</option>
+                        <option value={2}>Monitor 3 (Display · DXGI 2)</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="native-container-select" className="block text-[11px] text-[#A1A1AA] mb-1">
+                    Recording Container (Crash Safety)
+                  </label>
+                  <select
+                    id="native-container-select"
+                    data-testid="simple-container-select"
+                    value={settings.recordingContainerMode || 'mkv-auto-remux'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        recordingContainerMode: e.target.value as 'mkv-auto-remux' | 'fmp4',
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0B0B0E] px-3 py-2 text-xs text-[#FAFAFA] focus:outline-none focus:border-emerald-500/60"
+                  >
+                    <option value="mkv-auto-remux">
+                      Crash-Proof MKV → Auto-Remux MP4 (Best)
+                    </option>
+                    <option value="fmp4">Fragmented MP4 Direct (.mp4)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
             <div className="divide-y divide-white/[0.06] pt-2 border-t border-white/[0.06]">
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-[#FAFAFA]">
+                    Native PC Engine Only (No Browser Recording Fallback)
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Locks recording and 2K60 streaming strictly to the native hardware GPU engine so Kexo always uses your PC’s full performance.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={settings.nativeOnlyMode !== false}
+                  onChange={(v) =>
+                    onUpdateSettings({
+                      nativeOnlyMode: v,
+                      recordingCaptureMode: v ? 'native-gpu-ffmpeg' : captureMode,
+                      nativeGpuDirectCapture: v ? true : settings.nativeGpuDirectCapture,
+                    })
+                  }
+                  ariaLabel="Use Native PC Engine only without browser fallback"
+                  testId="simple-native-only-toggle"
+                />
+              </div>
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-[#FAFAFA]">
+                    Disable Live Preview (OBS 0% GPU Performance Mode)
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Turns off the studio preview canvas completely so 100% of GPU power stays dedicated to your game.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(settings.disablePreviewMode)}
+                  onChange={(v) => onUpdateSettings({ disablePreviewMode: v })}
+                  ariaLabel="Disable live preview for zero GPU overhead"
+                  testId="simple-disable-preview-toggle"
+                />
+              </div>
               <div className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium text-[#FAFAFA]">
@@ -484,9 +582,11 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
           <div className="divide-y divide-white/[0.06]">
             <div className="py-3 first:pt-0 flex items-center justify-between gap-4">
               <div>
-                <div className="text-xs font-medium text-[#FAFAFA]">Record Game &amp; Desktop Audio</div>
+                <div className="text-xs font-medium text-[#FAFAFA]">
+                  Zero-Setup Native WASAPI Game Audio (0.0 dB Unity)
+                </div>
                 <p className="text-[11px] text-[#A1A1AA]">
-                  Captures in-game sound effects, music, and system audio automatically.
+                  Pipes bit-exact 48 kHz Windows/macOS game audio straight into the hardware encoder — no Virtual Audio Cable or Stereo Mix required.
                 </p>
               </div>
               <ToggleSwitch
@@ -494,6 +594,31 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                 onChange={(v) => onUpdateSettings({ recordSystemAudio: v })}
                 ariaLabel="Record game and desktop audio"
               />
+            </div>
+
+            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <label htmlFor="isolated-game-audio-select" className="block text-xs font-medium text-[#FAFAFA]">
+                  Game Audio Isolation Target
+                </label>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Capture full native game sound or lock to a specific detected game process (excluding Spotify/browsers).
+                </p>
+              </div>
+              <select
+                id="isolated-game-audio-select"
+                data-testid="simple-audio-isolation-select"
+                value={settings.isolatedGameAudioProcess || ''}
+                onChange={(e) => onUpdateSettings({ isolatedGameAudioProcess: e.target.value })}
+                className="rounded-lg border border-white/[0.1] bg-[#0B0B0E] px-3 py-1.5 text-xs text-[#FAFAFA] focus:outline-none focus:border-emerald-500/60"
+              >
+                <option value="">All Native Game &amp; System Audio (WASAPI Loopback)</option>
+                {audioApps.map((app) => (
+                  <option key={app.processName} value={app.processName}>
+                    Isolate {app.label} ({app.processName})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="py-3 flex items-center justify-between gap-4">

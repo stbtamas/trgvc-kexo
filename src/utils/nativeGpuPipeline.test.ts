@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildDdagrabFilterGraph,
+  buildLosslessMkvToMp4RemuxArgs,
+  buildNativeGpuStreamPlan,
+  buildWasapiLoopbackAudioInputs,
+  computeReconnectDecision,
+  evaluateNativeEngineAvailability,
+  evaluateStreamCongestion,
+  resolveNativeContainerExtension,
+  selectBestGpuStreamEncoder,
+} from './nativeGpuPipeline';
+
+test('buildDdagrabFilterGraph includes explicit monitor output_idx and keeps native NVENC 100% in VRAM', () => {
+  const res = buildDdagrabFilterGraph({
+    monitorIndex: 2,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 2560,
+    sourceHeight: 1440,
+    encoder: 'hevc_nvenc',
+    bitDepth: 10,
+    pixelFormat: 'p010le',
+    supportsScaleCuda: true,
+  });
+  assert.equal(res.staysInVram, true);
+  assert.equal(res.usesGpuVramScaling, false);
+  assert.ok(res.filterGraph.includes('ddagrab=output_idx=2:framerate=60:draw_mouse=1:output_fmt=x2bgr10[vout]'));
+  assert.equal(res.filterGraph.includes('hwdownload'), false);
+});
+
+test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monitor to 2K60 on NVIDIA', () => {
+  const res = buildDdagrabFilterGraph({
+    monitorIndex: 1,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 3840,
+    sourceHeight: 2160,
+    encoder: 'av1_nvenc',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsScaleCuda: true,
+  });
+  assert.equal(res.staysInVram, true);
+  assert.equal(res.usesGpuVramScaling, true);
+  assert.ok(res.filterGraph.includes('output_idx=1'));
+  assert.ok(res.filterGraph.includes('scale_cuda=w=2560:h=1440:format=nv12'));
+  assert.equal(res.filterGraph.includes('hwdownload'), false);
+});
+
+test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes without needing virtual cables', () => {
+  const audio = buildWasapiLoopbackAudioInputs({
+    gameAudioPort: 49201,
+    micAudioPort: 49202,
+    multiTrack: true,
+    threeTrack: false,
+  });
+  assert.equal(audio.usesWasapiPipe, true);
+  assert.equal(audio.trackCount, 2);
+  assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49201'));
+  assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49202'));
+  assert.ok(audio.metadataArgs.includes('title=Game Audio (Native WASAPI)'));
+  assert.ok(audio.metadataArgs.includes('title=Microphone'));
+});
+
+test('buildLosslessMkvToMp4RemuxArgs creates instant zero-reencode copy remux with faststart', () => {
+  const args = buildLosslessMkvToMp4RemuxArgs('C:/Videos/match.mkv', 'C:/Videos/match.mp4');
+  assert.ok(args.includes('-c'));
+  assert.ok(args.includes('copy'));
+  assert.ok(args.includes('-map'));
+  assert.ok(args.includes('0'));
+  assert.ok(args.includes('+faststart'));
+  assert.equal(args[args.length - 1], 'C:/Videos/match.mp4');
+});
+
+test('buildNativeGpuStreamPlan supports Enhanced RTMP HEVC 2K60 + simultaneous local MKV master', () => {
+  const plan = buildNativeGpuStreamPlan({
+    platform: 'win32',
+    availableEncoders: ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
+    supportsDdagrab: true,
+    supportsScaleCuda: true,
+    monitorIndex: 1,
+    sourceWidth: 3840,
+    sourceHeight: 2160,
+    width: 2560,
+    height: 1440,
+    fps: 60,
+    bitrateKbps: 18000,
+    videoCodec: 'hevc',
+    protocol: 'rtmps',
+    ingestFullUrl: 'rtmps://a.rtmps.youtube.com/live2/test-key',
+    gameAudioPort: 51001,
+    micAudioPort: 51002,
+    localMasterMkvPath: 'C:/Videos/live_master.mkv',
+  });
+  assert.equal(plan.encoder, 'hevc_nvenc');
+  assert.equal(plan.usesEnhancedRtmp, true);
+  assert.equal(plan.usesGpuVramScaling, true);
+  assert.equal(plan.includesLocalMaster, true);
+  assert.ok(plan.ffmpegArgs.includes('tee'));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('amix=inputs=2')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('scale_cuda=w=2560:h=1440')));
+  assert.ok(plan.ffmpegArgs.some((a) => a.includes('[f=matroska:onfail=ignore]C:/Videos/live_master.mkv')));
+});
+
+test('selectBestGpuStreamEncoder falls back cleanly across AV1 -> HEVC -> H.264 GPU', () => {
+  assert.equal(selectBestGpuStreamEncoder(['hevc_amf', 'h264_amf'], 'av1').encoder, 'hevc_amf');
+  assert.equal(selectBestGpuStreamEncoder(['h264_qsv'], 'hevc').encoder, 'h264_qsv');
+  assert.equal(selectBestGpuStreamEncoder(['av1_nvenc', 'h264_nvenc'], 'av1').encoder, 'av1_nvenc');
+});
+
+test('computeReconnectDecision applies exponential backoff and stops cleanly on intentional stop or exhaustion', () => {
+  const a1 = computeReconnectDecision({ enabled: true, currentAttempt: 0 });
+  assert.equal(a1.shouldReconnect, true);
+  assert.equal(a1.nextAttempt, 1);
+  assert.equal(a1.delayMs, 3000);
+
+  const a2 = computeReconnectDecision({ enabled: true, currentAttempt: 1 });
+  assert.equal(a2.delayMs, 6000);
+
+  const stopped = computeReconnectDecision({ enabled: true, currentAttempt: 0, intentionalStop: true });
+  assert.equal(stopped.shouldReconnect, false);
+
+  const maxOut = computeReconnectDecision({ enabled: true, currentAttempt: 6, maxAttempts: 6 });
+  assert.equal(maxOut.shouldReconnect, false);
+  assert.equal(maxOut.exhausted, true);
+});
+
+test('evaluateStreamCongestion detects upload socket backpressure and recommends bitrate step-down', () => {
+  const ok = evaluateStreamCongestion({ speed: 1.0, actualBitrateKbps: 17800, targetBitrateKbps: 18000, elapsedSec: 30 });
+  assert.equal(ok.status, 'optimal');
+
+  const warn = evaluateStreamCongestion({ speed: 0.90, actualBitrateKbps: 15000, targetBitrateKbps: 18000, elapsedSec: 30 });
+  assert.equal(warn.status, 'congested');
+  assert.ok((warn.recommendedBitrateKbps || 0) < 18000);
+
+  const severe = evaluateStreamCongestion({ speed: 0.72, actualBitrateKbps: 9000, targetBitrateKbps: 18000, elapsedSec: 30 });
+  assert.equal(severe.status, 'severe');
+  assert.ok((severe.recommendedBitrateKbps || 0) <= 13000);
+});
+
+test('evaluateNativeEngineAvailability enforces native-only mode cleanly when outside desktop app', () => {
+  const browserCheck = evaluateNativeEngineAvailability({
+    isNativeDesktop: false,
+    ffmpegAvailable: false,
+    nativeOnlyMode: true,
+  });
+  assert.equal(browserCheck.canRunNative, false);
+  assert.equal(browserCheck.blockBrowserFallback, true);
+  assert.ok(browserCheck.reason?.includes('Desktop'));
+
+  const nativeReady = evaluateNativeEngineAvailability({
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    nativeOnlyMode: true,
+  });
+  assert.equal(nativeReady.canRunNative, true);
+  assert.equal(nativeReady.blockBrowserFallback, false);
+
+  assert.equal(resolveNativeContainerExtension('mkv-auto-remux'), 'mkv');
+  assert.equal(resolveNativeContainerExtension('fmp4'), 'mp4');
+});

@@ -147,6 +147,7 @@ import {
   buildRecordingFilename,
   detectGameTitleFromTrackLabel,
   getFormatSpec,
+  getResolutionSpec,
   matchesHotkey,
   RECORDING_FORMATS,
   RESOLUTION_SPECS,
@@ -217,9 +218,21 @@ import {
 } from './utils/ultimateSuite';
 import {
   evaluateAltTabPrivacyTransition,
+  validateAndBuildSrtUrl,
   type AltTabPrivacyMode,
 } from './utils/captureStreamPro';
 import { resolveAuthoritativeRecordingFps } from './utils/captureStability';
+import {
+  buildNativeGpuStreamPlan,
+  computeReconnectDecision,
+  evaluateNativeEngineAvailability,
+  evaluateStreamCongestion,
+  getEffectiveStreamCodec,
+  resolveNativeContainerExtension,
+  type NativeMonitorInfo,
+  type StreamCongestionReport,
+} from './utils/nativeGpuPipeline';
+import { NativeWasapiAudioPipe } from './engine/nativeWasapiAudioPipe';
 import {
   createMatchEventMarker,
   DEFAULT_DISK_QUOTA_CONFIG,
@@ -272,6 +285,14 @@ function loadInitialState(): StudioState {
       settings: {
         ...INITIAL_STUDIO_STATE.settings,
         ...(parsed.settings || {}),
+        ...(parsed.settings?.nativeOnlyMode === undefined
+          ? {
+              nativeOnlyMode: true,
+              recordingCaptureMode: 'native-gpu-ffmpeg' as const,
+              nativeGpuDirectCapture: true,
+              recordingContainerMode: 'mkv-auto-remux' as const,
+            }
+          : {}),
         resolution: validResolution,
         format: validFormat,
         privateHud: {
@@ -478,13 +499,22 @@ export default function App() {
   const [guestConnected, setGuestConnected] = useState(false);
   const [guestLabel, setGuestLabel] = useState('Duo Teammate');
 
-  // v2.12.0 Ultimate Suite: Unified Chat HUD feed + Native GPU Direct Capture session ref
+  // v2.16.0 Native Full-Hardware Engine refs & telemetry
   const [unifiedChatMessages, setUnifiedChatMessages] = useState<UnifiedChatMessage[]>([]);
+  const [nativeMonitors, setNativeMonitors] = useState<NativeMonitorInfo[]>([]);
+  const [streamReconnectStatus, setStreamReconnectStatus] = useState<string | null>(null);
+  const [streamCongestion, setStreamCongestion] = useState<StreamCongestionReport | null>(null);
+  const wasapiAudioPipeRef = useRef<NativeWasapiAudioPipe | null>(null);
+  const nativeGpuStreamActiveRef = useRef(false);
+  const nativeGpuStreamIntentionalStopRef = useRef(false);
+  const streamReconnectAttemptRef = useRef(0);
+  const streamReconnectTimerRef = useRef<number | null>(null);
   const nativeGpuCaptureRef = useRef<{
     active: boolean;
     filename: string;
     encoderLabel: string;
     filePath?: string;
+    remuxToMp4?: boolean;
   }>({ active: false, filename: '', encoderLabel: '' });
   const [liveEncoderStats, setLiveEncoderStats] = useState<{
     fps: number;
@@ -835,6 +865,78 @@ export default function App() {
     };
   }, [isRecording]);
 
+  // Enumerate PC monitors on native desktop for multi-monitor DXGI ddagrab (`output_idx`) targeting
+  useEffect(() => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!desktopApi?.isNativeDesktop || !desktopApi.listMonitors) return;
+    let cancelled = false;
+    void desktopApi
+      .listMonitors()
+      .then((res) => {
+        if (!cancelled && res?.ok && Array.isArray(res.monitors)) {
+          setNativeMonitors(res.monitors);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll Direct Native GPU Stream socket health & congestion at 1 Hz while live
+  useEffect(() => {
+    if (!isLive || !nativeGpuStreamActiveRef.current) {
+      setStreamCongestion(null);
+      return;
+    }
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!desktopApi?.getGpuStreamStats) return;
+    let cancelled = false;
+    const pollStream = async () => {
+      if (cancelled) return;
+      try {
+        const st = await desktopApi.getGpuStreamStats?.();
+        if (!cancelled && st?.ok) {
+          setLiveStats({
+            mode: 'rtmp-native',
+            bitrateKbps: st.bitrateKbps || streamConfig.bitrateKbps,
+            targetBitrateKbps: streamConfig.bitrateKbps,
+            fps: st.fps || streamConfig.fps,
+            droppedFrames: st.droppedFrames || 0,
+            rttMs: st.speed > 0 && st.speed < 0.95 ? Math.round((1 - st.speed) * 450) : 24,
+            abrStatus: st.speed > 0 && st.speed < 0.85 ? 'stepping-down' : 'optimal',
+            reconnectAttempts: streamReconnectAttemptRef.current,
+            activeTargets: [streamConfig.platformId],
+            encoderLabel: 'Direct Native GPU FFmpeg',
+            connectionState: 'connected',
+            encrypted:
+              streamConfig.platformId === 'srt-2k60'
+                ? Boolean(streamConfig.srtPassphrase)
+                : streamConfig.ingestUrl.trim().toLowerCase().startsWith('rtmps://'),
+          });
+          setStreamCongestion(
+            evaluateStreamCongestion({
+              speed: st.speed || 1.0,
+              actualBitrateKbps: st.bitrateKbps || 0,
+              targetBitrateKbps: streamConfig.bitrateKbps,
+              elapsedSec: liveDurationSec,
+            })
+          );
+        }
+      } catch {
+        // ignore transient IPC error
+      }
+    };
+    void pollStream();
+    const timer = window.setInterval(() => {
+      void pollStream();
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isLive, liveDurationSec, streamConfig.adaptiveBitrate, streamConfig.bitrateKbps, streamConfig.fps, streamConfig.platformId]);
+
   // Compute live Session Encoding Health & Bottleneck Guard score using authoritative encoder metrics
   const sessionHealth = useMemo(() => {
     const engine = mediaEngineRef.current;
@@ -1117,84 +1219,168 @@ export default function App() {
       }
     }
 
-    // Native Desktop GPU Direct Capture Engine (AV1 / HEVC / H.264 via DXGI ddagrab -> SSD fMP4)
-    // On Windows, FFmpeg DirectShow cannot capture native game audio unless the user selected a loopback/virtual cable device;
-    // when game audio is enabled without a DirectShow audio device, route cleanly to Zero-Copy GPU + Native WASAPI Loopback
-    // so game sound is ALWAYS crystal-clear native audio instead of silent or distorted Stereo Mix!
-    const windowsNeedsWasapiGameAudio =
-      desktopApi?.platform === 'win32' &&
-      state.settings.recordSystemAudio !== false &&
-      !state.settings.selectedNativeAudioDevice?.trim();
+    // Native-Only Full-Hardware Engine: enforce PC hardware GPU capture instead of weak browser fallback
+    const nativeOnly = state.settings.nativeOnlyMode !== false;
+    const wantsNativeGpu =
+      nativeOnly ||
+      captureMode === 'native-gpu-ffmpeg' ||
+      Boolean(state.settings.nativeGpuDirectCapture);
 
-    if (
-      (captureMode === 'native-gpu-ffmpeg' || state.settings.nativeGpuDirectCapture) &&
-      !windowsNeedsWasapiGameAudio &&
-      desktopApi?.isNativeDesktop &&
-      desktopApi.startGpuCapture &&
-      desktopApi.checkRtmpEngine
-    ) {
-      try {
-        const caps = await desktopApi.checkRtmpEngine();
-        if (caps?.available) {
-          const gameName = state.settings.activeGameName.trim() || 'Gameplay';
-          const named = buildRecordingFilename(gameName, new Date(), 'mp4');
-          const plan = buildNativeGpuCapturePlan({
-            platform: desktopApi.platform,
-            availableEncoders: caps.encoders || [],
-            preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
-            supportsDdagrab: Boolean(caps.supportsDdagrab),
-            fps: state.settings.fps,
-            width: outRes.width,
-            height: outRes.height,
-            bitrateKbps: state.settings.videoBitrateKbps,
-            rateControl: state.settings.rateControl,
-            cqLevel: state.settings.cqLevel,
-            outputPath: named.filename,
-            crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
-            audioInputDevice:
-              state.settings.recordSystemAudio !== false
-                ? state.settings.selectedNativeAudioDevice || undefined
-                : undefined,
-            commsAudioInputDevice:
-              state.settings.threeTrackAudioEnabled
+    if (wantsNativeGpu) {
+      if (!desktopApi?.isNativeDesktop || !desktopApi.startGpuCapture || !desktopApi.checkRtmpEngine) {
+        const availability = evaluateNativeEngineAvailability({
+          isNativeDesktop: Boolean(desktopApi?.isNativeDesktop),
+          ffmpegAvailable: false,
+          nativeOnlyMode: nativeOnly,
+        });
+        if (availability.blockBrowserFallback) {
+          flashStatus(
+            availability.reason ||
+              'Native-Only Mode active — open the Kexo Desktop PC app for full hardware GPU recording.'
+          );
+          setInstallerOpen(true);
+          return;
+        }
+      } else {
+        try {
+          const caps = await desktopApi.checkRtmpEngine();
+          if (!caps?.available) {
+            if (nativeOnly) {
+              flashStatus(
+                'Native FFmpeg GPU engine not installed yet. Click "Install Native GPU Engine (1-Click)" in Settings -> Desktop App.'
+              );
+              setActiveTab('settings');
+              setSettingsCategory('desktop-app');
+              return;
+            }
+          } else {
+            // Refresh monitors so ddagrab targets the exact selected monitor & native dimensions
+            let monitors = nativeMonitors;
+            if (monitors.length === 0 && desktopApi.listMonitors) {
+              const mRes = await desktopApi.listMonitors().catch(() => null);
+              if (mRes?.ok && Array.isArray(mRes.monitors)) {
+                monitors = mRes.monitors;
+                setNativeMonitors(monitors);
+              }
+            }
+            const monitorIdx = Math.max(0, state.settings.selectedMonitorIndex ?? 0);
+            const activeMonitor = monitors.find((m) => m.index === monitorIdx) || monitors[0];
+
+            // Start zero-setup native WASAPI audio pipes so Windows FFmpeg ALWAYS records bit-exact native game audio
+            // (+ optional separate Mic track) with ZERO virtual cables or Stereo Mix needed!
+            let gameAudioPort: number | null = null;
+            let micAudioPort: number | null = null;
+            const wantsGameAudio = state.settings.recordSystemAudio !== false;
+            const wantsMicAudio = Boolean(state.settings.recordMicAudio);
+            const hasManualDshowGame = Boolean(state.settings.selectedNativeAudioDevice?.trim());
+            const hasManualDshowMic = Boolean(state.settings.selectedNativeMicDevice?.trim());
+
+            if ((wantsGameAudio && !hasManualDshowGame) || (wantsMicAudio && !hasManualDshowMic)) {
+              if (!wasapiAudioPipeRef.current) {
+                wasapiAudioPipeRef.current = new NativeWasapiAudioPipe();
+              }
+              let primaryScreenId: string | undefined;
+              if (desktopApi.getCaptureSources) {
+                const srcs = await desktopApi.getCaptureSources().catch(() => []);
+                primaryScreenId = srcs.find((s) => s.isScreen)?.id;
+              }
+              const pipeRes = await wasapiAudioPipeRef.current.start({
+                captureGameAudio: wantsGameAudio && !hasManualDshowGame,
+                captureMicAudio: wantsMicAudio && !hasManualDshowMic,
+                existingGameStream: engine.getDisplayStream(),
+                existingMicStream: engine.getMicStream(),
+                micDeviceId: state.settings.selectedMicDeviceId || undefined,
+                primaryScreenSourceId: primaryScreenId,
+              });
+              if (pipeRes.ok) {
+                gameAudioPort = pipeRes.gamePort;
+                micAudioPort = pipeRes.micPort;
+              }
+            }
+
+            const containerMode = state.settings.recordingContainerMode || 'mkv-auto-remux';
+            const fileExt = resolveNativeContainerExtension(containerMode);
+            const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+            const named = buildRecordingFilename(gameName, new Date(), fileExt);
+            const plan = buildNativeGpuCapturePlan({
+              platform: desktopApi.platform,
+              availableEncoders: caps.encoders || [],
+              preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
+              supportsDdagrab: Boolean(caps.supportsDdagrab),
+              supportsScaleCuda: Boolean(caps.supportsScaleCuda),
+              monitorIndex: monitorIdx,
+              sourceWidth: activeMonitor?.width,
+              sourceHeight: activeMonitor?.height,
+              fps: state.settings.fps,
+              width: outRes.width,
+              height: outRes.height,
+              bitrateKbps: state.settings.videoBitrateKbps,
+              rateControl: state.settings.rateControl,
+              cqLevel: state.settings.cqLevel,
+              outputPath: named.filename,
+              crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
+              containerMode,
+              gameAudioPort,
+              micAudioPort,
+              audioInputDevice:
+                wantsGameAudio && hasManualDshowGame
+                  ? state.settings.selectedNativeAudioDevice || undefined
+                  : undefined,
+              commsAudioInputDevice: state.settings.threeTrackAudioEnabled
                 ? state.settings.selectedNativeCommsAudioDevice || undefined
                 : undefined,
-            micAudioInputDevice:
-              state.settings.recordMicAudio
-                ? state.settings.selectedNativeMicDevice || undefined
-                : undefined,
-            multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled),
-            threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
-            hdrMode: state.settings.hdrToneMapping || 'off',
-          });
-          const nativeRes = await desktopApi.startGpuCapture({
-            filename: named.filename,
-            directoryPath: chosenNativeDir,
-            ffmpegArgs: plan.ffmpegArgs,
-          });
-          if (nativeRes?.ok) {
-            nativeGpuCaptureRef.current = {
-              active: true,
+              micAudioInputDevice:
+                wantsMicAudio && hasManualDshowMic
+                  ? state.settings.selectedNativeMicDevice || undefined
+                  : undefined,
+              multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
+              threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
+              hdrMode: state.settings.hdrToneMapping || 'off',
+            });
+
+            const nativeRes = await desktopApi.startGpuCapture({
               filename: named.filename,
-              encoderLabel: plan.summaryLabel,
-              filePath: nativeRes.filePath,
-            };
-            recordingStartDateRef.current = new Date();
-            activeChaptersRef.current = [];
-            activeCaptionCuesRef.current = [];
-            setRecordedCuesCount(0);
-            setRecordDurationSec(0);
-            setRecordedBytes(0);
-            setIsPaused(false);
-            setIsRecording(true);
+              directoryPath: chosenNativeDir,
+              ffmpegArgs: plan.ffmpegArgs,
+              autoRemuxToMp4: containerMode === 'mkv-auto-remux',
+              deleteMkvAfterRemux: state.settings.autoDeleteMkvAfterRemux !== false,
+            });
+            if (nativeRes?.ok) {
+              nativeGpuCaptureRef.current = {
+                active: true,
+                filename: named.filename,
+                encoderLabel: plan.summaryLabel,
+                filePath: nativeRes.filePath,
+                remuxToMp4: containerMode === 'mkv-auto-remux',
+              };
+              recordingStartDateRef.current = new Date();
+              activeChaptersRef.current = [];
+              activeCaptionCuesRef.current = [];
+              setRecordedCuesCount(0);
+              setRecordDurationSec(0);
+              setRecordedBytes(0);
+              setIsPaused(false);
+              setIsRecording(true);
+              flashStatus(
+                `Native GPU Capture (${plan.summaryLabel}${plan.usesWasapiPipe ? ' · WASAPI Native Audio' : ''}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
+              );
+              return;
+            }
+            await wasapiAudioPipeRef.current?.stop();
+            if (nativeOnly) {
+              flashStatus(nativeRes?.error || 'Native GPU capture failed to start. Check Settings -> Desktop App.');
+              return;
+            }
+          }
+        } catch (err) {
+          await wasapiAudioPipeRef.current?.stop();
+          if (nativeOnly) {
             flashStatus(
-              `Native GPU Capture (${plan.summaryLabel}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
+              err instanceof Error ? err.message : 'Native GPU capture encountered an error.'
             );
             return;
           }
         }
-      } catch {
-        // Fall through cleanly to Zero-Copy WebCodecs GPU engine
       }
     }
 
@@ -1379,10 +1565,13 @@ export default function App() {
     const chapters = [...activeChaptersRef.current];
     const startDate = recordingStartDateRef.current;
 
-    // Handle active Native GPU Direct Capture (FFmpeg ddagrab -> AV1/HEVC 10-bit SSD file)
+    // Handle active Native GPU Direct Capture (FFmpeg ddagrab -> Crash-Proof MKV + Instant MP4 Auto-Remux)
     if (nativeGpuCaptureRef.current.active) {
       const capMeta = { ...nativeGpuCaptureRef.current };
       nativeGpuCaptureRef.current = { active: false, filename: '', encoderLabel: '' };
+      if (!nativeGpuStreamActiveRef.current) {
+        await wasapiAudioPipeRef.current?.stop();
+      }
       const stopRes = await window.kexoDesktop?.stopGpuCapture?.();
       setIsRecording(false);
       setIsPaused(false);
@@ -1394,11 +1583,13 @@ export default function App() {
       autoPausedForDiskRef.current = false;
       if (stopRes?.ok && stopRes.filePath) {
         const gameName = state.settings.activeGameName.trim() || 'Gameplay';
-        const named = buildRecordingFilename(gameName, startDate, 'mp4');
+        const isFinalMp4 = stopRes.filePath.toLowerCase().endsWith('.mp4');
+        const named = buildRecordingFilename(gameName, startDate, isFinalMp4 ? 'mp4' : 'mkv');
+        const finalFilename = stopRes.filePath.split(/[\\/]/).pop() || capMeta.filename || named.filename;
         const item: RecordingItem = {
           id: `rec-gpu-${Date.now().toString(36)}`,
           title: named.displayTitle,
-          filename: capMeta.filename || named.filename,
+          filename: finalFilename,
           gameName,
           createdAt: startDate.toLocaleTimeString([], {
             hour: '2-digit',
@@ -1409,8 +1600,8 @@ export default function App() {
           sizeBytes: stopRes.totalBytes || 0,
           resolution: state.settings.resolution,
           fps: state.settings.fps,
-          codecLabel: capMeta.encoderLabel || 'Native GPU AV1',
-          mimeType: 'video/mp4',
+          codecLabel: capMeta.encoderLabel || 'Native GPU',
+          mimeType: isFinalMp4 ? 'video/mp4' : 'video/x-matroska',
           kind: 'recording',
           url: buildNativeRecordingPlaybackUrl(
             typeof window !== 'undefined' ? window.location.origin : '',
@@ -1430,21 +1621,25 @@ export default function App() {
           sizeBytes: item.sizeBytes,
           resolution: item.resolution,
           targetFps: state.settings.fps,
-          averageFps: studioLiveFps || state.settings.fps,
-          droppedFrames: 0,
-          encodedFrames: duration * state.settings.fps,
+          averageFps: liveEncoderStats.fps || studioLiveFps || state.settings.fps,
+          droppedFrames: liveEncoderStats.droppedFrames || 0,
+          encodedFrames: liveEncoderStats.frames || duration * state.settings.fps,
           writeRateMBps: 0,
           captureEngineLabel: item.codecLabel,
           savedPathHint: stopRes.filePath,
           chapters,
           lowOverheadPreview: state.settings.lowOverheadPreviewWhileRecording !== false,
-          captureMode: state.settings.recordingCaptureMode || 'native-gpu-ffmpeg',
+          captureMode: 'native-gpu-ffmpeg',
         });
         setLastSessionReport(debrief);
         if (duration >= 2) {
           setSessionSummaryOpen(true);
         }
-        flashStatus(`Saved Native GPU recording to SSD: ${stopRes.filePath}`);
+        flashStatus(
+          stopRes.remuxed
+            ? `Saved & lossless-remuxed MKV → MP4 in ${stopRes.remuxMs || 250}ms: ${finalFilename}`
+            : `Saved Native GPU recording to SSD: ${stopRes.filePath}`
+        );
       } else {
         flashStatus('Native GPU recording stopped');
       }
@@ -1634,18 +1829,234 @@ export default function App() {
     }));
   }, []);
 
+  const startNativeGpuLiveStreamRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  const startNativeGpuLiveStream = useCallback(async (): Promise<boolean> => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    const engine = mediaEngineRef.current;
+    if (!desktopApi?.isNativeDesktop || !desktopApi.startGpuStream || !desktopApi.checkRtmpEngine) {
+      return false;
+    }
+    const caps = await desktopApi.checkRtmpEngine();
+    if (!caps?.available) {
+      flashStatus('Install the Native FFmpeg GPU Engine in Settings -> Desktop App to stream directly from your GPU.');
+      return false;
+    }
+
+    const preset = getStreamPlatformPreset(streamConfig.platformId);
+    let ingestFullUrl = '';
+    let protocol: 'rtmps' | 'srt' = 'rtmps';
+    if (preset.protocol === 'srt') {
+      const srtRes = validateAndBuildSrtUrl({
+        rawUrl: streamConfig.ingestUrl,
+        latencyMs: streamConfig.srtLatencyMs ?? 200,
+        passphrase: streamConfig.srtPassphrase,
+        streamId: streamConfig.streamKey,
+      });
+      if (!srtRes.valid || !srtRes.fullUrl) {
+        flashStatus(srtRes.error || 'Enter a valid SRT ingest URL.');
+        return false;
+      }
+      ingestFullUrl = srtRes.fullUrl;
+      protocol = 'srt';
+    } else {
+      const base = streamConfig.ingestUrl.trim().replace(/\/+$/, '');
+      const key = streamConfig.streamKey.trim();
+      if (!base || !key) {
+        flashStatus('Enter both the stream server URL and your Stream Key to go live.');
+        return false;
+      }
+      ingestFullUrl = `${base}/${key}`;
+      protocol = 'rtmps';
+    }
+
+    let monitors = nativeMonitors;
+    if (monitors.length === 0 && desktopApi.listMonitors) {
+      const mRes = await desktopApi.listMonitors().catch(() => null);
+      if (mRes?.ok && Array.isArray(mRes.monitors)) {
+        monitors = mRes.monitors;
+        setNativeMonitors(monitors);
+      }
+    }
+    const monitorIdx = Math.max(0, state.settings.selectedMonitorIndex ?? 0);
+    const activeMonitor = monitors.find((m) => m.index === monitorIdx) || monitors[0];
+    const outRes = getResolutionSpec(streamConfig.resolution);
+
+    // Pipe zero-setup native WASAPI game audio + mic into FFmpeg live stream
+    let gameAudioPort: number | null = null;
+    let micAudioPort: number | null = null;
+    const wantsGameAudio = state.settings.recordSystemAudio !== false;
+    const wantsMicAudio = Boolean(state.settings.recordMicAudio);
+    if (!wasapiAudioPipeRef.current) {
+      wasapiAudioPipeRef.current = new NativeWasapiAudioPipe();
+    }
+    let primaryScreenId: string | undefined;
+    if (desktopApi.getCaptureSources) {
+      const srcs = await desktopApi.getCaptureSources().catch(() => []);
+      primaryScreenId = srcs.find((s) => s.isScreen)?.id;
+    }
+    const pipeRes = await wasapiAudioPipeRef.current.start({
+      captureGameAudio: wantsGameAudio && !state.settings.selectedNativeAudioDevice?.trim(),
+      captureMicAudio: wantsMicAudio && !state.settings.selectedNativeMicDevice?.trim(),
+      existingGameStream: engine?.getDisplayStream() || null,
+      existingMicStream: engine?.getMicStream() || null,
+      micDeviceId: state.settings.selectedMicDeviceId || undefined,
+      primaryScreenSourceId: primaryScreenId,
+    });
+    if (pipeRes.ok) {
+      gameAudioPort = pipeRes.gamePort;
+      micAudioPort = pipeRes.micPort;
+    }
+
+    const chosenNativeDir =
+      engine?.getNativeDiskDirectoryPath() || state.settings.recordingFolderPath || undefined;
+    const wantsLocalMaster = Boolean(streamConfig.dualEncodeEnabled || streamConfig.autoRecordWhileLive);
+    const masterNamed = wantsLocalMaster
+      ? buildRecordingFilename(state.settings.activeGameName.trim() || 'LiveMaster', new Date(), 'mkv')
+      : null;
+
+    const effectiveCodec = getEffectiveStreamCodec(streamConfig, state.settings);
+    const plan = buildNativeGpuStreamPlan({
+      platform: desktopApi.platform,
+      availableEncoders: caps.encoders || [],
+      supportsDdagrab: Boolean(caps.supportsDdagrab),
+      supportsScaleCuda: Boolean(caps.supportsScaleCuda),
+      monitorIndex: monitorIdx,
+      sourceWidth: activeMonitor?.width,
+      sourceHeight: activeMonitor?.height,
+      width: outRes.width,
+      height: outRes.height,
+      fps: streamConfig.fps,
+      bitrateKbps: streamConfig.bitrateKbps,
+      videoCodec: effectiveCodec,
+      protocol,
+      ingestFullUrl,
+      audioBitrateKbps: preset.audioBitrateKbps,
+      gameAudioPort,
+      micAudioPort,
+      dshowGameDevice: state.settings.selectedNativeAudioDevice || undefined,
+      dshowMicDevice: state.settings.selectedNativeMicDevice || undefined,
+      hdrMode: state.settings.hdrToneMapping || 'off',
+      localMasterMkvPath: masterNamed?.filename,
+      localMasterCq: streamConfig.dualEncodeRecordCq ?? 18,
+    });
+
+    const startRes = await desktopApi.startGpuStream({
+      ffmpegArgs: plan.ffmpegArgs,
+      localMasterFilename: masterNamed?.filename,
+      directoryPath: chosenNativeDir,
+    });
+    if (!startRes?.ok) {
+      await wasapiAudioPipeRef.current?.stop();
+      flashStatus(startRes?.error || 'Could not start Direct Native GPU Stream.');
+      return false;
+    }
+
+    nativeGpuStreamActiveRef.current = true;
+    nativeGpuStreamIntentionalStopRef.current = false;
+    streamReconnectAttemptRef.current = 0;
+    setStreamReconnectStatus(null);
+    setLiveDurationSec(0);
+    setIsLive(true);
+    flashStatus(
+      `Direct Native GPU Live (${plan.summaryLabel}${plan.includesLocalMaster ? ' + Local MKV Master' : ''})`
+    );
+    return true;
+  }, [flashStatus, nativeMonitors, state.settings, streamConfig]);
+
+  startNativeGpuLiveStreamRef.current = startNativeGpuLiveStream;
+
+  // OBS-style Automatic Stream Reconnect with exponential backoff on unexpected socket drop
+  useEffect(() => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!desktopApi?.isNativeDesktop || !desktopApi.onGpuStreamStatus) return;
+    const unsub = desktopApi.onGpuStreamStatus((payload) => {
+      if (!nativeGpuStreamActiveRef.current && !streamReconnectStatus) return;
+      if (payload.intentional || nativeGpuStreamIntentionalStopRef.current || payload.state === 'ended') {
+        nativeGpuStreamActiveRef.current = false;
+        setIsLive(false);
+        setStreamReconnectStatus(null);
+        return;
+      }
+      nativeGpuStreamActiveRef.current = false;
+      const decision = computeReconnectDecision({
+        enabled: Boolean(streamConfig.autoReconnect),
+        currentAttempt: streamReconnectAttemptRef.current,
+        maxAttempts: 6,
+        baseDelaySec: 3,
+        intentionalStop: nativeGpuStreamIntentionalStopRef.current,
+      });
+      if (!decision.shouldReconnect) {
+        setIsLive(false);
+        setStreamReconnectStatus(null);
+        flashStatus(
+          decision.exhausted
+            ? 'Stream disconnected after 6 reconnect attempts. Check internet connection.'
+            : payload.message || 'Native GPU stream disconnected.'
+        );
+        return;
+      }
+      streamReconnectAttemptRef.current = decision.nextAttempt;
+      const sec = Math.round(decision.delayMs / 1000);
+      const msg = `Connection dropped — reconnecting (attempt ${decision.nextAttempt}/6) in ${sec}s...`;
+      setStreamReconnectStatus(msg);
+      flashStatus(msg);
+      if (streamReconnectTimerRef.current) {
+        window.clearTimeout(streamReconnectTimerRef.current);
+      }
+      streamReconnectTimerRef.current = window.setTimeout(() => {
+        if (nativeGpuStreamIntentionalStopRef.current) return;
+        setStreamReconnectStatus(`Reconnecting native GPU stream (attempt ${decision.nextAttempt}/6)...`);
+        void startNativeGpuLiveStreamRef.current?.();
+      }, decision.delayMs);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [flashStatus, streamConfig.autoReconnect, streamReconnectStatus]);
+
   const handleStartBroadcast = useCallback(
     async (testMode: boolean) => {
+      const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      const nativeOnly = state.settings.nativeOnlyMode !== false;
+
+      if (streamConfig.privacyShieldOnStart && !privacyShieldActive) {
+        setPrivacyShieldActive(true);
+      }
+
+      // Prefer Direct Native GPU Live Streaming on Desktop (zero browser encoding overhead!)
+      if (
+        !testMode &&
+        streamConfig.useNativeGpuStream !== false &&
+        streamConfig.platformId !== 'whip-direct'
+      ) {
+        if (desktopApi?.isNativeDesktop && desktopApi.startGpuStream) {
+          await startNativeGpuLiveStream();
+          return;
+        }
+        if (nativeOnly) {
+          flashStatus(
+            'Native-Only Mode is active. Launch the Kexo Desktop PC app for Direct GPU 2K60 streaming.'
+          );
+          setInstallerOpen(true);
+          return;
+        }
+      }
+
+      if (nativeOnly && !testMode && !desktopApi?.isNativeDesktop) {
+        flashStatus(
+          'Native-Only Mode is active. Launch the Kexo Desktop PC app for Direct GPU streaming.'
+        );
+        setInstallerOpen(true);
+        return;
+      }
+
       const canvas = programCanvasRef.current;
       const broadcaster = broadcasterRef.current;
       const engine = mediaEngineRef.current;
       if (!canvas || !broadcaster) {
         flashStatus('Open Studio once to initialize the video canvas.');
         return;
-      }
-
-      if (streamConfig.privacyShieldOnStart && !privacyShieldActive) {
-        setPrivacyShieldActive(true);
       }
 
       const excludeMusicForVod = Boolean(
@@ -1685,13 +2096,33 @@ export default function App() {
       flashStatus,
       isRecording,
       privacyShieldActive,
+      startNativeGpuLiveStream,
       startRecordingNow,
+      state.settings.nativeOnlyMode,
       state.settings.vodAudioTrackExclusion,
       streamConfig,
     ]
   );
 
   const handleStopBroadcast = useCallback(() => {
+    nativeGpuStreamIntentionalStopRef.current = true;
+    if (streamReconnectTimerRef.current) {
+      window.clearTimeout(streamReconnectTimerRef.current);
+      streamReconnectTimerRef.current = null;
+    }
+    setStreamReconnectStatus(null);
+    setStreamCongestion(null);
+    if (nativeGpuStreamActiveRef.current) {
+      nativeGpuStreamActiveRef.current = false;
+      void window.kexoDesktop?.stopGpuStream?.().then((res) => {
+        if (res?.localMasterPath) {
+          flashStatus(`Broadcast ended & local master remuxed: ${res.localMasterPath}`);
+        }
+      });
+      if (!nativeGpuCaptureRef.current.active) {
+        void wasapiAudioPipeRef.current?.stop();
+      }
+    }
     broadcasterRef.current?.stopBroadcast();
     setIsLive(false);
     setLiveDurationSec(0);
@@ -4516,6 +4947,34 @@ export default function App() {
               settings: { ...prev.settings, studioLayout: pref },
             }));
           }}
+          onToggleDisablePreview={() => {
+            setState((prev) => {
+              const next = !prev.settings.disablePreviewMode;
+              flashStatus(
+                next
+                  ? 'Preview Disabled — 0% GPU compositor overhead (OBS Performance Mode)'
+                  : 'Live Preview re-enabled'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, disablePreviewMode: next },
+              };
+            });
+          }}
+          onToggleDisablePreview={() => {
+            setState((prev) => {
+              const next = !prev.settings.disablePreviewMode;
+              flashStatus(
+                next
+                  ? 'Preview Disabled — 0% GPU compositor overhead (OBS Performance Mode)'
+                  : 'Live Preview re-enabled'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, disablePreviewMode: next },
+              };
+            });
+          }}
           onSelectScene={handleSelectScene}
           onAddScene={(name) => setState((prev) => addScene(prev, name))}
           onAddTrgvcScene={(variant) => {
@@ -4838,6 +5297,8 @@ export default function App() {
           isLive={isLive}
           liveDurationSec={liveDurationSec}
           liveStats={liveStats}
+          reconnectStatus={streamReconnectStatus}
+          congestionReport={streamCongestion}
           privacyShieldActive={privacyShieldActive}
           onUpdateConfig={(patch) => setStreamConfig((prev) => ({ ...prev, ...patch }))}
           onUpdateStreamMeta={(patch) => {

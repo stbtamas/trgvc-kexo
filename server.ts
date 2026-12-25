@@ -855,6 +855,7 @@ export class ErrorOverlay extends HTMLElement {}
         middlewareMode: true,
         hmr: false,
         ws: false,
+        allowedHosts: true,
       },
       appType: 'spa',
     });
@@ -877,4 +878,7 @@ export class ErrorOverlay extends HTMLElement {}
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Failed to start Kexo Studio server:', err);
+  process.exit(1);
+});

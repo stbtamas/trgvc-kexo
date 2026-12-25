@@ -37,7 +37,7 @@ test('resolveGameProfileForTitle prioritizes user custom overrides over built-in
   const unknown = resolveGameProfileForTitle('Horizon Zero Dawn Remastered', merged);
   assert.equal(unknown.matchedExisting, false);
   assert.equal(unknown.profile.category, 'aaa-cinematic');
-  assert.equal(unknown.profile.recordingCaptureMode, 'direct-game');
+  assert.equal(unknown.profile.recordingCaptureMode, 'native-gpu-ffmpeg');
 });
 
 test('profileToSettingsPatch maps profile fields to StudioSettings and clamps bounds', () => {
@@ -50,8 +50,8 @@ test('profileToSettingsPatch maps profile fields to StudioSettings and clamps bo
   });
 
   assert.equal(patch.activeGameName, 'iRacing');
-  assert.equal(patch.zeroCopyCapture, true);
-  assert.equal(patch.nativeGpuDirectCapture, false);
+  assert.equal(patch.zeroCopyCapture, false);
+  assert.equal(patch.nativeGpuDirectCapture, true);
   assert.equal(patch.videoBitrateKbps, 120000);
   assert.equal(patch.replayBufferSeconds, 15);
   assert.equal(patch.gameModePriority, true);

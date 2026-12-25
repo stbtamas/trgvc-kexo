@@ -106,6 +106,10 @@ export interface NativeDesktopBridgeApi {
   pickRecordingFolder: () => Promise<{ ok: boolean; path?: string }>;
   getRecordingFolder?: () => Promise<{ ok: boolean; path: string | null; defaultPath?: string }>;
   setRecordingFolder?: (dirPath: string | null) => Promise<{ ok: boolean; path: string | null }>;
+  loadPersistentStorageSync?: () => Record<string, string>;
+  savePersistentStorage?: (entries: Record<string, string>) => Promise<{ ok: boolean }>;
+  flushPersistentStorageSync?: (entries: Record<string, string>) => boolean;
+  removePersistentStorageKey?: (key: string) => Promise<{ ok: boolean }>;
   openRecordingsFolder?: (
     dirPath?: string
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
@@ -154,7 +158,28 @@ export interface NativeDesktopBridgeApi {
     supportsAv1Gpu?: boolean;
     supportsHevc10Bit?: boolean;
     supportsDdagrab?: boolean;
+    supportsScaleCuda?: boolean;
+    supportsScaleD3d11?: boolean;
   }>;
+  listMonitors?: () => Promise<{
+    ok: boolean;
+    monitors: Array<{
+      index: number;
+      id: number;
+      label: string;
+      width: number;
+      height: number;
+      refreshRate: number;
+      scaleFactor: number;
+      isPrimary: boolean;
+    }>;
+    error?: string;
+  }>;
+  openNativeAudioPipe?: (opts: {
+    channel: 'game' | 'mic';
+  }) => Promise<{ ok: boolean; port?: number; channel?: 'game' | 'mic'; error?: string }>;
+  writeNativeAudioPcm?: (channel: 'game' | 'mic', bytes: Uint8Array) => void;
+  closeNativeAudioPipes?: () => Promise<{ ok: boolean }>;
   startRtmpStream?: (opts: {
     ffmpegArgs: string[];
   }) => Promise<{ ok: boolean; encoder?: string; error?: string }>;
@@ -170,10 +195,37 @@ export interface NativeDesktopBridgeApi {
       message?: string;
     }) => void
   ) => () => void;
+  startGpuStream?: (opts: {
+    ffmpegArgs: string[];
+    localMasterFilename?: string;
+    directoryPath?: string;
+  }) => Promise<{ ok: boolean; encoder?: string; localMasterPath?: string | null; error?: string }>;
+  getGpuStreamStats?: () => Promise<{
+    ok: boolean;
+    active: boolean;
+    fps: number;
+    frames: number;
+    droppedFrames: number;
+    totalBytes: number;
+    speed: number;
+    bitrateKbps: number;
+  }>;
+  stopGpuStream?: () => Promise<{ ok: boolean; localMasterPath?: string | null }>;
+  onGpuStreamStatus?: (
+    callback: (payload: {
+      state: 'ended' | 'disconnected' | 'error';
+      code?: number | null;
+      signal?: string | null;
+      intentional?: boolean;
+      message?: string;
+    }) => void
+  ) => () => void;
   startGpuCapture?: (opts: {
     filename: string;
     directoryPath?: string;
     ffmpegArgs: string[];
+    autoRemuxToMp4?: boolean;
+    deleteMkvAfterRemux?: boolean;
   }) => Promise<{ ok: boolean; filePath?: string; encoder?: string; error?: string }>;
   getGpuCaptureStats?: () => Promise<{
     ok: boolean;
@@ -185,7 +237,17 @@ export interface NativeDesktopBridgeApi {
     speed: number;
     bitrateKbps: number;
   }>;
-  stopGpuCapture?: () => Promise<{ ok: boolean; filePath?: string; totalBytes?: number }>;
+  stopGpuCapture?: () => Promise<{
+    ok: boolean;
+    filePath?: string;
+    totalBytes?: number;
+    remuxed?: boolean;
+    remuxMs?: number;
+  }>;
+  remuxMkvToMp4?: (opts: {
+    inputPath: string;
+    deleteMkv?: boolean;
+  }) => Promise<{ ok: boolean; filePath?: string; totalBytes?: number; remuxMs?: number; error?: string }>;
   compressForDiscord?: (opts: {
     inputPath: string;
     videoBitrateKbps: number;
@@ -208,6 +270,8 @@ export interface NativeDesktopBridgeApi {
       supportsAv1Gpu?: boolean;
       supportsHevc10Bit?: boolean;
       supportsDdagrab?: boolean;
+      supportsScaleCuda?: boolean;
+      supportsScaleD3d11?: boolean;
     };
     error?: string;
   }>;

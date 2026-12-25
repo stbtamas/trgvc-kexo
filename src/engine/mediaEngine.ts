@@ -1331,6 +1331,14 @@ export class StudioMediaEngine {
     return Boolean(this.displayStream?.getAudioTracks().some((t) => t.readyState === 'live'));
   }
 
+  public getDisplayStream(): MediaStream | null {
+    return this.displayStream;
+  }
+
+  public getMicStream(): MediaStream | null {
+    return this.micStream;
+  }
+
   public isMicLive(): boolean {
     return Boolean(this.micStream?.getAudioTracks().some((t) => t.readyState === 'live'));
   }

@@ -469,6 +469,18 @@ export interface StudioSettings {
   recordingFolderPath?: string;
   zeroCopyCapture: boolean;
   recordingCaptureMode?: 'direct-game' | 'scene-compositor' | 'native-gpu-ffmpeg';
+  /** Native-Only PC Engine mode: disables weak browser recording fallback in favor of full native hardware */
+  nativeOnlyMode?: boolean;
+  /** Target monitor index for multi-monitor DXGI ddagrab (`output_idx`) */
+  selectedMonitorIndex?: number;
+  /** Crash-proof MKV recording with automatic instant lossless remux to multi-track MP4 on stop */
+  recordingContainerMode?: 'mkv-auto-remux' | 'fmp4';
+  /** Auto-remove intermediate .mkv file once lossless .mp4 remux succeeds */
+  autoDeleteMkvAfterRemux?: boolean;
+  /** True OBS-style Disable Preview toggle (0% GPU compositing overhead while gaming) */
+  disablePreviewMode?: boolean;
+  /** Optional specific game process to isolate (e.g. cs2.exe) or empty for full native WASAPI game audio */
+  isolatedGameAudioProcess?: string;
   recordSystemAudio?: boolean;
   recordMicAudio?: boolean;
   selectedMicDeviceId?: string;

@@ -17,15 +17,27 @@ const {
 } = require('electron');
 const http = require('node:http');
 const https = require('node:https');
+const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.15.0';
+const APP_VERSION = '2.16.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
+const FIXED_DESKTOP_PORTS = [41731, 41732, 41733, 41734, 41735];
+
+// Pin app name and permanent userData directory BEFORE ready so NSIS updates,
+// portable launches, and version bumps always share the exact same login & settings profile.
+try {
+  app.setName('Kexo Studio');
+  const stableUserData = path.join(app.getPath('appData'), 'Kexo Studio');
+  app.setPath('userData', stableUserData);
+} catch {
+  // ignore if restricted
+}
 
 // Hardware video encoding, Windows Graphics Capture (WGC for DX12 60/120fps games), & anti-throttling flags
 try {
@@ -335,6 +347,9 @@ let activeRtmpProcess = null;
 let activeRtmpBytesPiped = 0;
 let activeGpuCaptureProcess = null;
 let activeGpuCaptureFilePath = null;
+let activeGpuCaptureAutoRemux = false;
+let activeGpuCaptureDeleteMkv = true;
+let activeGpuCaptureExitPromise = null;
 let activeGpuCaptureStats = {
   active: false,
   fps: 0,
@@ -344,6 +359,21 @@ let activeGpuCaptureStats = {
   speed: 0,
   bitrateKbps: 0,
 };
+/** Active Direct Native GPU Live Stream process (ddagrab + NVENC/AMF/QSV -> RTMPS/SRT) */
+let activeGpuStreamProcess = null;
+let activeGpuStreamLocalMasterPath = null;
+let activeGpuStreamIntentionalStop = false;
+let activeGpuStreamStats = {
+  active: false,
+  fps: 0,
+  frames: 0,
+  droppedFrames: 0,
+  totalBytes: 0,
+  speed: 0,
+  bitrateKbps: 0,
+};
+/** Zero-setup local loopback TCP sockets streaming raw 48kHz stereo PCM from WASAPI to FFmpeg */
+const nativeAudioPipes = new Map();
 let activeReplayProcess = null;
 let activeReplayDir = null;
 let activeReplaySegmentSec = 5;
@@ -585,9 +615,12 @@ function probeFfmpegCapabilities() {
           encoders.includes('hevc_qsv') ||
           encoders.includes('hevc_videotoolbox');
 
-        // Probe Windows DirectX Desktop Duplication (ddagrab) filter support
+        // Probe Windows DirectX Desktop Duplication (ddagrab) & GPU VRAM scaling filter support
         execFile(bin, ['-hide_banner', '-filters'], { timeout: 2500, windowsHide: true }, (_fErr, fOut) => {
-          const supportsDdagrab = Boolean(IS_WIN && fOut && /\bddagrab\b/.test(fOut));
+          const filtersText = String(fOut || '');
+          const supportsDdagrab = Boolean(IS_WIN && /\bddagrab\b/.test(filtersText));
+          const supportsScaleCuda = Boolean(/\bscale_cuda\b/.test(filtersText));
+          const supportsScaleD3d11 = Boolean(/\bscale_d3d11\b/.test(filtersText));
           cachedFfmpegProbe = {
             available: true,
             ffmpegPath: bin,
@@ -596,6 +629,8 @@ function probeFfmpegCapabilities() {
             supportsAv1Gpu,
             supportsHevc10Bit,
             supportsDdagrab,
+            supportsScaleCuda,
+            supportsScaleD3d11,
           };
           resolve(cachedFfmpegProbe);
         });
@@ -605,12 +640,32 @@ function probeFfmpegCapabilities() {
   });
 }
 
-function stopActiveGpuCaptureProcess() {
-  const proc = activeGpuCaptureProcess;
-  activeGpuCaptureProcess = null;
-  const outPath = activeGpuCaptureFilePath;
-  activeGpuCaptureFilePath = null;
-  activeGpuCaptureStats = {
+function closeAllNativeAudioPipes() {
+  for (const [, entry] of nativeAudioPipes.entries()) {
+    try {
+      if (entry.socket && !entry.socket.destroyed) {
+        entry.socket.end();
+        entry.socket.destroy();
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      entry.server?.close();
+    } catch {
+      // ignore
+    }
+  }
+  nativeAudioPipes.clear();
+}
+
+function stopActiveGpuStreamProcess(intentional = true) {
+  const proc = activeGpuStreamProcess;
+  const masterPath = activeGpuStreamLocalMasterPath;
+  activeGpuStreamIntentionalStop = intentional;
+  activeGpuStreamProcess = null;
+  activeGpuStreamLocalMasterPath = null;
+  activeGpuStreamStats = {
     active: false,
     fps: 0,
     frames: 0,
@@ -619,7 +674,7 @@ function stopActiveGpuCaptureProcess() {
     speed: 0,
     bitrateKbps: 0,
   };
-  if (!proc) return { ok: true, filePath: outPath };
+  if (!proc) return { ok: true, localMasterPath: masterPath };
   try {
     if (proc.stdin && !proc.stdin.destroyed) {
       proc.stdin.write('q\n');
@@ -634,8 +689,109 @@ function stopActiveGpuCaptureProcess() {
     } catch {
       // ignore
     }
-  }, 1400);
-  return { ok: true, filePath: outPath };
+  }, 1500);
+  return { ok: true, localMasterPath: masterPath };
+}
+
+function stopActiveGpuCaptureProcess() {
+  const proc = activeGpuCaptureProcess;
+  activeGpuCaptureProcess = null;
+  const outPath = activeGpuCaptureFilePath;
+  const autoRemux = activeGpuCaptureAutoRemux;
+  const deleteMkv = activeGpuCaptureDeleteMkv;
+  const exitPromise = activeGpuCaptureExitPromise;
+  activeGpuCaptureFilePath = null;
+  activeGpuCaptureAutoRemux = false;
+  activeGpuCaptureExitPromise = null;
+  activeGpuCaptureStats = {
+    active: false,
+    fps: 0,
+    frames: 0,
+    droppedFrames: 0,
+    totalBytes: 0,
+    speed: 0,
+    bitrateKbps: 0,
+  };
+  if (!proc) return { ok: true, filePath: outPath, autoRemux, deleteMkv, exitPromise: Promise.resolve() };
+  try {
+    if (proc.stdin && !proc.stdin.destroyed) {
+      proc.stdin.write('q\n');
+      proc.stdin.end();
+    }
+  } catch {
+    // ignore
+  }
+  setTimeout(() => {
+    try {
+      if (!proc.killed) proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+  }, 2400);
+  return {
+    ok: true,
+    filePath: outPath,
+    autoRemux,
+    deleteMkv,
+    exitPromise: exitPromise || Promise.resolve(),
+  };
+}
+
+function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false) {
+  return new Promise((resolve) => {
+    if (!ffmpegPath || !inputMkvPath || !fs.existsSync(inputMkvPath)) {
+      resolve({ ok: false, error: 'Source MKV not found for remuxing.' });
+      return;
+    }
+    const outputMp4Path = inputMkvPath.replace(/\.mkv$/i, '.mp4');
+    const startedAt = Date.now();
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'warning',
+      '-y',
+      '-i',
+      inputMkvPath,
+      '-map',
+      '0',
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+      outputMp4Path,
+    ];
+    execFile(ffmpegPath, args, { windowsHide: true, timeout: 60000 }, (err, _stdout, stderr) => {
+      if (err || !fs.existsSync(outputMp4Path)) {
+        resolve({
+          ok: false,
+          filePath: inputMkvPath,
+          error: String(stderr || err?.message || 'Lossless remux failed.').slice(-200),
+        });
+        return;
+      }
+      recordedFilePaths.add(outputMp4Path);
+      let sizeBytes = 0;
+      try {
+        sizeBytes = fs.statSync(outputMp4Path).size;
+      } catch {
+        // ignore
+      }
+      if (deleteSourceMkv && sizeBytes > 1024 && outputMp4Path !== inputMkvPath) {
+        try {
+          fs.unlinkSync(inputMkvPath);
+        } catch {
+          // keep MKV if locked
+        }
+      }
+      resolve({
+        ok: true,
+        filePath: outputMp4Path,
+        mkvPath: inputMkvPath,
+        totalBytes: sizeBytes,
+        remuxMs: Math.max(1, Date.now() - startedAt),
+      });
+    });
+  });
 }
 
 function stopActiveReplayProcess(cleanupDir = false) {
@@ -1230,16 +1386,38 @@ function startLocalBundleServer(distDir) {
       }
     });
 
-    server.on('error', reject);
-    server.listen(0, '0.0.0.0', () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Failed to bind local desktop server port.'));
-        return;
-      }
-      localServerPort = addr.port;
-      resolve({ server, origin: `http://localhost:${addr.port}/?studio=1` });
-    });
+    // Bind to a deterministic localhost port so Chromium keeps the EXACT same web origin
+    // (http://localhost:41731) across every restart and update — preserving Firebase Auth
+    // IndexedDB sessions, Google OAuth cookies, and localStorage settings permanently.
+    const candidatePorts = [...FIXED_DESKTOP_PORTS, 0];
+    let attemptIdx = 0;
+
+    const tryNextPort = () => {
+      const targetPort = candidatePorts[attemptIdx++];
+      const onError = (err) => {
+        if (err && err.code === 'EADDRINUSE' && attemptIdx < candidatePorts.length) {
+          server.removeListener('listening', onListening);
+          tryNextPort();
+          return;
+        }
+        reject(err);
+      };
+      const onListening = () => {
+        server.removeListener('error', onError);
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          reject(new Error('Failed to bind local desktop server port.'));
+          return;
+        }
+        localServerPort = addr.port;
+        resolve({ server, origin: `http://localhost:${addr.port}/?studio=1` });
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(targetPort, '0.0.0.0');
+    };
+
+    tryNextPort();
   });
 }
 
@@ -2407,6 +2585,135 @@ function setupIpcHandlers() {
     return { ok: true, sourceId: pendingCaptureSourceId };
   });
 
+  // Multi-monitor listing for DXGI ddagrab `output_idx` targeting
+  ipcMain.handle('kexo:list-monitors', () => {
+    try {
+      const primary = screen.getPrimaryDisplay();
+      const all = screen.getAllDisplays();
+      const ordered = [...all].sort((a, b) => {
+        if (a.id === primary.id) return -1;
+        if (b.id === primary.id) return 1;
+        return a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y;
+      });
+      return {
+        ok: true,
+        monitors: ordered.map((d, idx) => {
+          const sf = d.scaleFactor || 1;
+          const physW = Math.round((d.size?.width || 1920) * sf);
+          const physH = Math.round((d.size?.height || 1080) * sf);
+          const hz = Math.round(d.displayFrequency || 60);
+          return {
+            index: idx,
+            id: d.id,
+            label: `Monitor ${idx + 1}${d.id === primary.id ? ' (Primary)' : ''} · ${physW}×${physH} @ ${hz}Hz`,
+            width: physW,
+            height: physH,
+            refreshRate: hz,
+            scaleFactor: sf,
+            isPrimary: d.id === primary.id,
+          };
+        }),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        monitors: [],
+        error: err instanceof Error ? err.message : 'Unable to enumerate displays.',
+      };
+    }
+  });
+
+  // Zero-setup local loopback PCM audio pipe for feeding Windows WASAPI audio straight into FFmpeg
+  ipcMain.handle('kexo:audio-pipe-open', async (_event, opts) => {
+    const channel = opts?.channel === 'mic' ? 'mic' : 'game';
+    const existing = nativeAudioPipes.get(channel);
+    if (existing) {
+      try {
+        existing.socket?.destroy();
+        existing.server?.close();
+      } catch {
+        // ignore
+      }
+      nativeAudioPipes.delete(channel);
+    }
+    return new Promise((resolve) => {
+      const entry = {
+        channel,
+        server: null,
+        socket: null,
+        pendingChunks: [],
+        pendingBytes: 0,
+      };
+      const server = net.createServer((socket) => {
+        socket.setNoDelay(true);
+        entry.socket = socket;
+        if (entry.pendingChunks.length > 0) {
+          for (const chunk of entry.pendingChunks) {
+            try {
+              socket.write(chunk);
+            } catch {
+              break;
+            }
+          }
+          entry.pendingChunks = [];
+          entry.pendingBytes = 0;
+        }
+        socket.on('error', () => {
+          if (entry.socket === socket) entry.socket = null;
+        });
+        socket.on('close', () => {
+          if (entry.socket === socket) entry.socket = null;
+        });
+      });
+      entry.server = server;
+      server.on('error', (err) => {
+        resolve({ ok: false, error: err?.message || 'Unable to bind local audio pipe.' });
+      });
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        const port = addr && typeof addr === 'object' ? addr.port : 0;
+        if (!port) {
+          server.close();
+          resolve({ ok: false, error: 'Failed to allocate local audio pipe port.' });
+          return;
+        }
+        nativeAudioPipes.set(channel, entry);
+        resolve({ ok: true, port, channel });
+      });
+    });
+  });
+
+  ipcMain.on('kexo:audio-pipe-pcm', (_event, channel, bytes) => {
+    const entry = nativeAudioPipes.get(channel === 'mic' ? 'mic' : 'game');
+    if (!entry || !bytes) return;
+    try {
+      const buf = Buffer.isBuffer(bytes)
+        ? bytes
+        : ArrayBuffer.isView(bytes)
+          ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : Buffer.from(bytes);
+      if (buf.length === 0) return;
+      if (entry.socket && !entry.socket.destroyed) {
+        if (entry.socket.writableLength > 96 * 1024) return;
+        entry.socket.write(buf);
+      } else {
+        entry.pendingChunks.push(buf);
+        entry.pendingBytes += buf.length;
+        while (entry.pendingBytes > 64 * 1024 && entry.pendingChunks.length > 1) {
+          const dropped = entry.pendingChunks.shift();
+          entry.pendingBytes -= dropped ? dropped.length : 0;
+        }
+      }
+    } catch {
+      // ignore transient socket errors
+    }
+  });
+
+  ipcMain.handle('kexo:audio-pipe-close', async () => {
+    closeAllNativeAudioPipes();
+    return { ok: true };
+  });
+
   ipcMain.handle('kexo:get-detected-game', () => ({
     detectedGame: detectedGameTitle || null,
     processName: detectedGameProcess || null,
@@ -2489,6 +2796,92 @@ function setupIpcHandlers() {
     saveDesktopRecordingFolder(clean);
     if (clean) allowedRecordingDirs.add(clean);
     return { ok: true, path: clean };
+  });
+
+  // Permanent Native Disk Settings Vault (%APPDATA%\Kexo Studio\kexo-studio-storage.json)
+  // Survives every app update, reinstall, cache clear, or fallback port automatically.
+  function getPersistentVaultPath() {
+    return path.join(app.getPath('userData'), 'kexo-studio-storage.json');
+  }
+
+  function isAllowedVaultKey(key) {
+    if (typeof key !== 'string') return false;
+    const trimmed = key.trim();
+    if (!trimmed || trimmed.length > 120) return false;
+    return (
+      trimmed.startsWith('kexo_') ||
+      trimmed.startsWith('kexo-') ||
+      trimmed.startsWith('trgvc_')
+    );
+  }
+
+  function readPersistentVault() {
+    try {
+      const vaultPath = getPersistentVaultPath();
+      if (!fs.existsSync(vaultPath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(vaultPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const clean = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (isAllowedVaultKey(k) && typeof v === 'string') {
+          clean[k] = v;
+        }
+      }
+      return clean;
+    } catch {
+      return {};
+    }
+  }
+
+  function writePersistentVaultAtomic(vaultObj) {
+    try {
+      const vaultPath = getPersistentVaultPath();
+      fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
+      const tmpPath = `${vaultPath}.tmp-${process.pid}-${Date.now()}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(vaultObj, null, 2), 'utf8');
+      fs.renameSync(tmpPath, vaultPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function mergeIntoPersistentVault(entries) {
+    if (!entries || typeof entries !== 'object') return false;
+    const current = readPersistentVault();
+    let changed = false;
+    for (const [k, v] of Object.entries(entries)) {
+      if (!isAllowedVaultKey(k) || typeof v !== 'string') continue;
+      if (v.length > 2 * 1024 * 1024) continue;
+      if (current[k] !== v) {
+        current[k] = v;
+        changed = true;
+      }
+    }
+    if (!changed) return true;
+    return writePersistentVaultAtomic(current);
+  }
+
+  ipcMain.on('kexo:storage-load-sync', (event) => {
+    event.returnValue = readPersistentVault();
+  });
+
+  ipcMain.handle('kexo:storage-save', (_event, entries) => {
+    return { ok: mergeIntoPersistentVault(entries) };
+  });
+
+  ipcMain.on('kexo:storage-flush-sync', (event, entries) => {
+    event.returnValue = mergeIntoPersistentVault(entries);
+  });
+
+  ipcMain.handle('kexo:storage-remove', (_event, key) => {
+    if (!isAllowedVaultKey(key)) return { ok: false };
+    const current = readPersistentVault();
+    if (Object.prototype.hasOwnProperty.call(current, key)) {
+      delete current[key];
+      writePersistentVaultAtomic(current);
+    }
+    return { ok: true };
   });
 
   ipcMain.handle('kexo:pick-recording-folder', async () => {
@@ -2847,7 +3240,207 @@ function setupIpcHandlers() {
     return { ok: true };
   });
 
-  // Native GPU Direct Capture (Windows Graphics Capture ddagrab -> AV1 / HEVC 10-bit -> SSD)
+  // Direct Native GPU Live Streaming (ddagrab + NVENC/AMF/QSV -> RTMPS / Enhanced RTMP HEVC/AV1 / SRT + optional local MKV)
+  ipcMain.handle('kexo:gpu-stream-start', async (_event, opts) => {
+    try {
+      const probe = await probeFfmpegCapabilities();
+      if (!probe.available || !probe.ffmpegPath) {
+        return {
+          ok: false,
+          error: 'FFmpeg not found on this PC. Install FFmpeg to stream directly from your GPU.',
+        };
+      }
+      const args = Array.isArray(opts?.ffmpegArgs) ? [...opts.ffmpegArgs] : [];
+      if (args.length < 8 || args[0] !== '-hide_banner' || args.length > 128) {
+        return { ok: false, error: 'Invalid Direct GPU stream FFmpeg arguments.' };
+      }
+      if (!args.every((a) => typeof a === 'string' && a.length < 2048 && !/[\r\n\0]/.test(a))) {
+        return { ok: false, error: 'Blocked unsafe Direct GPU stream arguments.' };
+      }
+
+      const isSafeIngest = (val) =>
+        typeof val === 'string' &&
+        (/^(rtmps?|srt):\/\/[^\s"'`;$&<>]+$/i.test(val) ||
+          /^(\[f=(flv|mpegts|matroska):onfail=ignore\][^\r\n|]+\|?)+$/i.test(val));
+      const outArg = args[args.length - 1];
+      if (!isSafeIngest(outArg)) {
+        return { ok: false, error: 'Blocked invalid stream destination URL.' };
+      }
+
+      let localMasterPath = null;
+      if (opts?.localMasterFilename) {
+        const safeMasterName = String(opts.localMasterFilename)
+          .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+          .slice(0, 180);
+        const targetDir = resolveRecordingTargetDir(opts?.directoryPath);
+        localMasterPath = path.resolve(
+          targetDir,
+          safeMasterName.endsWith('.mkv') ? safeMasterName : `${safeMasterName}.mkv`
+        );
+        recordedFilePaths.add(localMasterPath);
+        // Replace placeholder master path inside tee argument safely
+        if (outArg.includes('[f=matroska:onfail=ignore]')) {
+          args[args.length - 1] = outArg.replace(
+            /\[f=matroska:onfail=ignore\][^|]+$/,
+            `[f=matroska:onfail=ignore]${localMasterPath}`
+          );
+        }
+      }
+
+      stopActiveGpuStreamProcess(true);
+      activeGpuStreamIntentionalStop = false;
+      const proc = spawn(probe.ffmpegPath, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+        } catch {
+          // ignore
+        }
+      }
+      activeGpuStreamProcess = proc;
+      activeGpuStreamLocalMasterPath = localMasterPath;
+      activeGpuStreamStats = {
+        active: true,
+        fps: 0,
+        frames: 0,
+        droppedFrames: 0,
+        totalBytes: 0,
+        speed: 0,
+        bitrateKbps: 0,
+      };
+
+      let lastErrLine = '';
+      let exitedEarlyCode = null;
+      let spawnErrMsg = '';
+      if (proc.stdout) {
+        proc.stdout.on('data', (chunk) => {
+          if (activeGpuStreamProcess !== proc) return;
+          const lines = String(chunk || '').split(/\r?\n/);
+          for (const rawLine of lines) {
+            const eq = rawLine.indexOf('=');
+            if (eq <= 0) continue;
+            const k = rawLine.slice(0, eq).trim();
+            const v = rawLine.slice(eq + 1).trim();
+            if (!v || v === 'N/A') continue;
+            if (k === 'fps') {
+              const n = Number.parseFloat(v);
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.fps = Math.round(n);
+            } else if (k === 'frame') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.frames = n;
+            } else if (k === 'drop_frames') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.droppedFrames = n;
+            } else if (k === 'total_size') {
+              const n = Number.parseInt(v, 10);
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.totalBytes = n;
+            } else if (k === 'speed') {
+              const n = Number.parseFloat(v.replace(/x$/i, ''));
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.speed = Number(n.toFixed(2));
+            } else if (k === 'bitrate') {
+              const n = Number.parseFloat(v.replace(/kbits\/s$/i, ''));
+              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.bitrateKbps = Math.round(n);
+            }
+          }
+        });
+      }
+      if (proc.stderr) {
+        proc.stderr.on('data', (chunk) => {
+          const text = String(chunk || '').trim();
+          const scrubbed = text
+            .replace(/(rtmps?:\/\/[^/\s]+\/[^/\s]+\/)[^\s"'|]+/gi, '$1***')
+            .replace(/(passphrase=)[^&\s"'|]+/gi, '$1***');
+          if (scrubbed) lastErrLine = scrubbed.slice(-260);
+        });
+      }
+      proc.on('error', (err) => {
+        spawnErrMsg = err?.message || 'FFmpeg Direct GPU stream spawn failed';
+        if (activeGpuStreamProcess === proc) {
+          activeGpuStreamProcess = null;
+          activeGpuStreamStats.active = false;
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('kexo:gpu-stream-status', {
+            state: 'error',
+            intentional: activeGpuStreamIntentionalStop,
+            message: spawnErrMsg,
+          });
+        }
+      });
+      proc.on('exit', (code, signal) => {
+        exitedEarlyCode = code;
+        const wasIntentional = activeGpuStreamIntentionalStop;
+        if (activeGpuStreamProcess === proc) {
+          activeGpuStreamProcess = null;
+          activeGpuStreamStats.active = false;
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('kexo:gpu-stream-status', {
+            state: code === 0 || wasIntentional ? 'ended' : 'disconnected',
+            code,
+            signal,
+            intentional: wasIntentional,
+            message:
+              lastErrLine ||
+              (code === 0 || wasIntentional
+                ? 'Native GPU stream ended cleanly'
+                : 'Native GPU stream connection interrupted'),
+          });
+        }
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 480));
+      if (spawnErrMsg || exitedEarlyCode !== null) {
+        return {
+          ok: false,
+          error:
+            spawnErrMsg ||
+            lastErrLine ||
+            `Native GPU stream exited early (code ${exitedEarlyCode}). Check stream key and ingest URL.`,
+        };
+      }
+
+      return {
+        ok: true,
+        encoder: probe.preferredEncoder,
+        localMasterPath,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to start Direct Native GPU Stream.',
+      };
+    }
+  });
+
+  ipcMain.handle('kexo:gpu-stream-stats', async () => {
+    return {
+      ok: true,
+      ...activeGpuStreamStats,
+    };
+  });
+
+  ipcMain.handle('kexo:gpu-stream-stop', async () => {
+    const res = stopActiveGpuStreamProcess(true);
+    let finalPath = res.localMasterPath || null;
+    if (finalPath && /\.mkv$/i.test(finalPath) && fs.existsSync(finalPath)) {
+      const probe = await probeFfmpegCapabilities();
+      if (probe.available && probe.ffmpegPath) {
+        await new Promise((r) => setTimeout(r, 350));
+        const remux = await remuxMkvToMp4Lossless(probe.ffmpegPath, finalPath, true);
+        if (remux.ok && remux.filePath) {
+          finalPath = remux.filePath;
+        }
+      }
+    }
+    return { ok: true, localMasterPath: finalPath };
+  });
+
+  // Native GPU Direct Capture (Windows Graphics Capture ddagrab -> AV1 / HEVC 10-bit -> Crash-Proof MKV / MP4 -> SSD)
   ipcMain.handle('kexo:gpu-capture-start', async (_event, opts) => {
     try {
       const probe = await probeFfmpegCapabilities();
@@ -2857,11 +3450,12 @@ function setupIpcHandlers() {
           error: 'FFmpeg not found on this PC. Install FFmpeg to use Native GPU Direct Capture (AV1/HEVC 10-bit).',
         };
       }
-      const rawName = String(opts?.filename || `Kexo_GPU_${Date.now()}.mp4`)
+      const rawName = String(opts?.filename || `Kexo_GPU_${Date.now()}.mkv`)
         .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
         .slice(0, 180);
       const targetDir = resolveRecordingTargetDir(opts?.directoryPath);
-      const outPath = path.resolve(targetDir, rawName.endsWith('.mp4') ? rawName : `${rawName}.mp4`);
+      const hasKnownExt = /\.(mkv|mp4)$/i.test(rawName);
+      const outPath = path.resolve(targetDir, hasKnownExt ? rawName : `${rawName}.mkv`);
 
       const args = Array.isArray(opts?.ffmpegArgs) ? [...opts.ffmpegArgs] : [];
       if (args.length < 6 || args[0] !== '-hide_banner') {
@@ -2888,6 +3482,8 @@ function setupIpcHandlers() {
       }
       activeGpuCaptureProcess = proc;
       activeGpuCaptureFilePath = outPath;
+      activeGpuCaptureAutoRemux = Boolean(opts?.autoRemuxToMp4 && /\.mkv$/i.test(outPath));
+      activeGpuCaptureDeleteMkv = opts?.deleteMkvAfterRemux !== false;
       activeGpuCaptureStats = {
         active: true,
         fps: 0,
@@ -2902,6 +3498,10 @@ function setupIpcHandlers() {
       let stderrTail = '';
       let exitedEarlyCode = null;
       let spawnErrMsg = '';
+      let resolveExit;
+      activeGpuCaptureExitPromise = new Promise((r) => {
+        resolveExit = r;
+      });
       if (proc.stdout) {
         proc.stdout.on('data', (chunk) => {
           if (activeGpuCaptureProcess !== proc) return;
@@ -2946,6 +3546,7 @@ function setupIpcHandlers() {
           activeGpuCaptureProcess = null;
           activeGpuCaptureStats.active = false;
         }
+        resolveExit?.();
       });
       proc.on('exit', (code) => {
         exitedEarlyCode = code;
@@ -2953,6 +3554,7 @@ function setupIpcHandlers() {
           activeGpuCaptureProcess = null;
           activeGpuCaptureStats.active = false;
         }
+        resolveExit?.();
       });
 
       // Wait briefly to confirm FFmpeg initialized cleanly (catches invalid ddagrab/NVENC/audio flags immediately!)
@@ -2963,7 +3565,7 @@ function setupIpcHandlers() {
           error:
             spawnErrMsg ||
             stderrTail.trim() ||
-            `FFmpeg GPU capture exited early (code ${exitedEarlyCode}). Falling back to WebCodecs GPU encoder.`,
+            `FFmpeg GPU capture exited early (code ${exitedEarlyCode}).`,
         };
       }
 
@@ -2996,15 +3598,59 @@ function setupIpcHandlers() {
 
   ipcMain.handle('kexo:gpu-capture-stop', async () => {
     const res = stopActiveGpuCaptureProcess();
+    // Wait cleanly (up to 3s) for FFmpeg to finalize the last MKV/MP4 cluster
+    await Promise.race([
+      res.exitPromise,
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+
+    let finalPath = res.filePath;
+    let remuxed = false;
+    let remuxMs = 0;
+
+    if (finalPath && res.autoRemux && /\.mkv$/i.test(finalPath) && fs.existsSync(finalPath)) {
+      const probe = await probeFfmpegCapabilities();
+      if (probe.available && probe.ffmpegPath) {
+        const remuxRes = await remuxMkvToMp4Lossless(
+          probe.ffmpegPath,
+          finalPath,
+          Boolean(res.deleteMkv)
+        );
+        if (remuxRes.ok && remuxRes.filePath) {
+          finalPath = remuxRes.filePath;
+          remuxed = true;
+          remuxMs = remuxRes.remuxMs || 0;
+        }
+      }
+    }
+
     let totalBytes = 0;
-    if (res.filePath && fs.existsSync(res.filePath)) {
+    if (finalPath && fs.existsSync(finalPath)) {
       try {
-        totalBytes = fs.statSync(res.filePath).size;
+        totalBytes = fs.statSync(finalPath).size;
       } catch {
         // ignore
       }
     }
-    return { ok: true, filePath: res.filePath, totalBytes };
+    return {
+      ok: true,
+      filePath: finalPath,
+      totalBytes,
+      remuxed,
+      remuxMs,
+    };
+  });
+
+  ipcMain.handle('kexo:remux-mkv', async (_event, opts) => {
+    const inputPath = opts?.inputPath;
+    if (!isAllowedRecordingFile(inputPath) || !/\.mkv$/i.test(String(inputPath || ''))) {
+      return { ok: false, error: 'Only allowlisted Kexo .mkv recordings can be remuxed.' };
+    }
+    const probe = await probeFfmpegCapabilities();
+    if (!probe.available || !probe.ffmpegPath) {
+      return { ok: false, error: 'FFmpeg not found on this PC.' };
+    }
+    return remuxMkvToMp4Lossless(probe.ffmpegPath, path.resolve(inputPath), Boolean(opts?.deleteMkv));
   });
 
   // 1-Click Discord (<10 MB) Native FFmpeg Compressor (allowlisted Kexo files only)
@@ -3645,8 +4291,15 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    try {
+      session.defaultSession.flushStorageData();
+    } catch {
+      // ignore flush errors during exit
+    }
     stopActiveRtmpProcess();
+    stopActiveGpuStreamProcess(true);
     stopActiveGpuCaptureProcess();
+    closeAllNativeAudioPipes();
     stopActiveReplayProcess(true);
     destroyHudWindow();
     stopGameDetectionLoop();
@@ -3656,7 +4309,9 @@ if (!gotLock) {
   app.on('will-quit', () => {
     isQuitting = true;
     stopActiveRtmpProcess();
+    stopActiveGpuStreamProcess(true);
     stopActiveGpuCaptureProcess();
+    closeAllNativeAudioPipes();
     stopActiveReplayProcess(true);
     destroyHudWindow();
     stopGameDetectionLoop();

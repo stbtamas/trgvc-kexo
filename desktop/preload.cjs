@@ -21,6 +21,10 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   pickRecordingFolder: () => ipcRenderer.invoke('kexo:pick-recording-folder'),
   getRecordingFolder: () => ipcRenderer.invoke('kexo:get-recording-folder'),
   setRecordingFolder: (dirPath) => ipcRenderer.invoke('kexo:set-recording-folder', dirPath),
+  loadPersistentStorageSync: () => ipcRenderer.sendSync('kexo:storage-load-sync'),
+  savePersistentStorage: (entries) => ipcRenderer.invoke('kexo:storage-save', entries),
+  flushPersistentStorageSync: (entries) => ipcRenderer.sendSync('kexo:storage-flush-sync', entries),
+  removePersistentStorageKey: (key) => ipcRenderer.invoke('kexo:storage-remove', key),
   openRecordingsFolder: (dirPath) => ipcRenderer.invoke('kexo:open-recordings-folder', dirPath),
   listDshowAudioDevices: () => ipcRenderer.invoke('kexo:list-dshow-audio-devices'),
   benchmarkSsd: (dirPath) => ipcRenderer.invoke('kexo:benchmark-ssd', dirPath),
@@ -68,9 +72,23 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
     ipcRenderer.on('kexo:rtmp-status', handler);
     return () => ipcRenderer.removeListener('kexo:rtmp-status', handler);
   },
+  listMonitors: () => ipcRenderer.invoke('kexo:list-monitors'),
+  openNativeAudioPipe: (opts) => ipcRenderer.invoke('kexo:audio-pipe-open', opts),
+  writeNativeAudioPcm: (channel, bytes) => ipcRenderer.send('kexo:audio-pipe-pcm', channel, bytes),
+  closeNativeAudioPipes: () => ipcRenderer.invoke('kexo:audio-pipe-close'),
+  startGpuStream: (opts) => ipcRenderer.invoke('kexo:gpu-stream-start', opts),
+  getGpuStreamStats: () => ipcRenderer.invoke('kexo:gpu-stream-stats'),
+  stopGpuStream: () => ipcRenderer.invoke('kexo:gpu-stream-stop'),
+  onGpuStreamStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('kexo:gpu-stream-status', handler);
+    return () => ipcRenderer.removeListener('kexo:gpu-stream-status', handler);
+  },
   startGpuCapture: (opts) => ipcRenderer.invoke('kexo:gpu-capture-start', opts),
   getGpuCaptureStats: () => ipcRenderer.invoke('kexo:gpu-capture-stats'),
   stopGpuCapture: () => ipcRenderer.invoke('kexo:gpu-capture-stop'),
+  remuxMkvToMp4: (opts) => ipcRenderer.invoke('kexo:remux-mkv', opts),
   compressForDiscord: (opts) => ipcRenderer.invoke('kexo:compress-discord', opts),
   listAudioApps: () => ipcRenderer.invoke('kexo:list-audio-apps'),
   installFfmpegEngine: () => ipcRenderer.invoke('kexo:ffmpeg-install'),
