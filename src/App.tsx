@@ -1302,10 +1302,14 @@ export default function App() {
             const fileExt = resolveNativeContainerExtension(containerMode);
             const gameName = state.settings.activeGameName.trim() || 'Gameplay';
             const named = buildRecordingFilename(gameName, new Date(), fileExt);
+            const preferredCodec =
+              (state.settings.nativeGpuCaptureCodec as string) === 'h264-gpu'
+                ? 'h264-8bit'
+                : state.settings.nativeGpuCaptureCodec || 'h264-8bit';
             const plan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
-              preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
+              preferredCodec,
               supportsDdagrab: Boolean(caps.supportsDdagrab),
               supportsScaleCuda: Boolean(caps.supportsScaleCuda),
               monitorIndex: monitorIdx,
@@ -1338,18 +1342,61 @@ export default function App() {
               hdrMode: state.settings.hdrToneMapping || 'off',
             });
 
+            // Automatic crash-free Safe Mode fallback (8-bit H.264 GPU + gdigrab + fast_bilinear) if DXGI/10-bit/CUDA crashes on startup
+            const safeFallbackPlan = buildNativeGpuCapturePlan({
+              platform: desktopApi.platform,
+              availableEncoders: caps.encoders || [],
+              preferredCodec: 'h264-8bit',
+              supportsDdagrab: false,
+              supportsScaleCuda: false,
+              forceSafeCpuScale: true,
+              forceGdigrab: true,
+              monitorIndex: monitorIdx,
+              sourceWidth: activeMonitor?.width,
+              sourceHeight: activeMonitor?.height,
+              fps: Math.min(60, state.settings.fps),
+              width: outRes.width,
+              height: outRes.height,
+              bitrateKbps: Math.min(28000, state.settings.videoBitrateKbps),
+              rateControl: 'vbr',
+              cqLevel: Math.max(20, state.settings.cqLevel),
+              outputPath: named.filename,
+              crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
+              containerMode,
+              gameAudioPort,
+              micAudioPort,
+              audioInputDevice:
+                wantsGameAudio && hasManualDshowGame
+                  ? state.settings.selectedNativeAudioDevice || undefined
+                  : undefined,
+              commsAudioInputDevice: state.settings.threeTrackAudioEnabled
+                ? state.settings.selectedNativeCommsAudioDevice || undefined
+                : undefined,
+              micAudioInputDevice:
+                wantsMicAudio && hasManualDshowMic
+                  ? state.settings.selectedNativeMicDevice || undefined
+                  : undefined,
+              multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
+              threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
+              hdrMode: 'off',
+            });
+
             const nativeRes = await desktopApi.startGpuCapture({
               filename: named.filename,
               directoryPath: chosenNativeDir,
               ffmpegArgs: plan.ffmpegArgs,
+              fallbackFfmpegArgs: safeFallbackPlan.ffmpegArgs,
               autoRemuxToMp4: containerMode === 'mkv-auto-remux',
               deleteMkvAfterRemux: state.settings.autoDeleteMkvAfterRemux !== false,
             });
             if (nativeRes?.ok) {
+              const activeLabel = nativeRes.usedFallback
+                ? `${safeFallbackPlan.summaryLabel} (Safe Mode)`
+                : plan.summaryLabel;
               nativeGpuCaptureRef.current = {
                 active: true,
                 filename: named.filename,
-                encoderLabel: plan.summaryLabel,
+                encoderLabel: activeLabel,
                 filePath: nativeRes.filePath,
                 remuxToMp4: containerMode === 'mkv-auto-remux',
               };
@@ -1362,7 +1409,9 @@ export default function App() {
               setIsPaused(false);
               setIsRecording(true);
               flashStatus(
-                `Native GPU Capture (${plan.summaryLabel}${plan.usesWasapiPipe ? ' · WASAPI Native Audio' : ''}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
+                nativeRes.usedFallback
+                  ? `Primary GPU capture exited — switched to Safe Mode (${activeLabel}) to protect your game.`
+                  : `Native GPU Capture (${activeLabel}${plan.usesWasapiPipe ? ' · WASAPI Native Audio' : ''}) → ${nativeRes.filePath || chosenNativeDir || 'SSD'}`
               );
               return;
             }
@@ -2015,6 +2064,31 @@ export default function App() {
     };
   }, [flashStatus, streamConfig.autoReconnect, streamReconnectStatus]);
 
+  // Cleanly stop recording UI & show the real error if native FFmpeg exits/crashes mid-recording
+  useEffect(() => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (!desktopApi?.isNativeDesktop || !desktopApi.onGpuCaptureStatus) return;
+    const unsub = desktopApi.onGpuCaptureStatus((payload) => {
+      if (!nativeGpuCaptureRef.current.active || payload.intentional) return;
+      nativeGpuCaptureRef.current = { active: false, filename: '', encoderLabel: '' };
+      void wasapiAudioPipeRef.current?.stop();
+      setIsRecording(false);
+      setIsPaused(false);
+      if (payload.state === 'error') {
+        flashStatus(
+          payload.message
+            ? `Native GPU capture stopped: ${payload.message.slice(0, 140)}`
+            : 'Native GPU capture exited unexpectedly. Try H.264 8-bit Safe Mode in Settings.'
+        );
+      } else {
+        flashStatus('Native GPU capture ended.');
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [flashStatus]);
+
   const handleStartBroadcast = useCallback(
     async (testMode: boolean) => {
       const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
@@ -2217,7 +2291,10 @@ export default function App() {
             const basePlan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
-              preferredCodec: state.settings.nativeGpuCaptureCodec || 'av1-10bit',
+              preferredCodec:
+                (state.settings.nativeGpuCaptureCodec as string) === 'h264-gpu'
+                  ? 'h264-8bit'
+                  : state.settings.nativeGpuCaptureCodec || 'h264-8bit',
               supportsDdagrab: Boolean(caps.supportsDdagrab),
               fps: state.settings.fps,
               width: outRes.width,

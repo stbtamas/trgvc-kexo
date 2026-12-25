@@ -318,7 +318,7 @@ export function computeAutoConfigRecommendation(
     format: recordingFormat,
     recordingCaptureMode: captureMode,
     nativeGpuDirectCapture: captureMode === 'native-gpu-ffmpeg',
-    nativeGpuCaptureCodec: hasAv1Gpu ? 'av1-10bit' : hasHevcGpu ? 'hevc-10bit' : 'h264-8bit',
+    nativeGpuCaptureCodec: hasAv1Gpu ? 'av1-8bit' : 'h264-8bit',
     hardwareEncoder: vendor,
     rateControl: input.goal === 'live-streaming' ? 'CBR' : 'CQP',
     cqLevel: tier === 'flagship' ? 18 : 20,

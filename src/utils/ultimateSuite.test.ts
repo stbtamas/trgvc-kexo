@@ -59,6 +59,9 @@ test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args o
   assert.ok(plan.ffmpegArgs.includes('pipe:1'));
   assert.ok(plan.ffmpegArgs.includes('-tune'));
   assert.ok(plan.ffmpegArgs.includes('hq'));
+  assert.ok(plan.ffmpegArgs.includes('-rc-lookahead'));
+  assert.ok(plan.ffmpegArgs.includes('-bf'));
+  assert.ok(plan.ffmpegArgs.includes('p1'));
   assert.ok(plan.ffmpegArgs.includes('-fps_mode'));
   assert.ok(plan.ffmpegArgs.includes('cfr'));
   // Zero-copy VRAM path for ddagrab + NVENC must NOT perform CPU hwdownload or lanczos scaling
@@ -66,6 +69,48 @@ test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args o
   assert.ok(fcIdx >= 0);
   assert.ok(!plan.ffmpegArgs[fcIdx + 1].includes('hwdownload'));
   assert.ok(!plan.ffmpegArgs[fcIdx + 1].includes('lanczos'));
+});
+
+test('buildNativeGpuCapturePlan keeps explicit SDR recordings 8-bit without HDR10 metadata and supports Safe Mode gdigrab fallback', () => {
+  const sdr = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['av1_nvenc', 'h264_nvenc'],
+    preferredCodec: 'av1-10bit',
+    supportsDdagrab: true,
+    hdrMode: 'off',
+    fps: 60,
+    width: 1920,
+    height: 1080,
+    bitrateKbps: 20000,
+    cqLevel: 20,
+    outputPath: 'C:\\Videos\\SDR.mkv',
+    crashSafeFragmented: true,
+  });
+  assert.equal(sdr.bitDepth, 8);
+  assert.equal(sdr.pixelFormat, 'nv12');
+  assert.ok(!sdr.ffmpegArgs.includes('smpte2084'));
+  assert.ok(!sdr.ffmpegArgs.includes('bt2020'));
+  assert.ok(sdr.ffmpegArgs.includes('p2'));
+
+  const safe = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['h264_nvenc'],
+    preferredCodec: 'h264-8bit',
+    supportsDdagrab: true,
+    forceGdigrab: true,
+    forceSafeCpuScale: true,
+    hdrMode: 'off',
+    fps: 60,
+    width: 1920,
+    height: 1080,
+    bitrateKbps: 20000,
+    cqLevel: 20,
+    outputPath: 'C:\\Videos\\Safe.mkv',
+    crashSafeFragmented: true,
+  });
+  assert.equal(safe.captureBackend, 'gdigrab');
+  assert.equal(safe.encoder, 'h264_nvenc');
+  assert.equal(safe.bitDepth, 8);
 });
 
 test('buildNativeGpuCapturePlan places Windows dshow audio input before filter_complex and maps 0:a:0', () => {
@@ -102,7 +147,7 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
     resolution: '2560x1440' as const,
   };
 
-  // Warmup grace period (<3s): never false-trigger GPU overload on encoder startup!
+  // Warmup grace period (<6s): never false-trigger GPU overload on encoder startup!
   const warmup = evaluateSessionHealth(
     {
       targetFps: 60,
@@ -114,7 +159,7 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
       isLive: false,
       uploadPacketLossPct: 0,
       uploadRttMs: 0,
-      recordDurationSec: 1,
+      recordDurationSec: 4,
     },
     baseSettings
   );

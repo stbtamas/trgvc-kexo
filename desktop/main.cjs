@@ -39,19 +39,17 @@ try {
   // ignore if restricted
 }
 
-// Hardware video encoding, Windows Graphics Capture (WGC for DX12 60/120fps games), & anti-throttling flags
+// Safe hardware video encoding & anti-throttling flags (no ignore-gpu-blocklist or enable-zero-copy to avoid DXGI driver crashes during DX12/Vulkan gaming)
 try {
-  app.commandLine.appendSwitch('ignore-gpu-blocklist');
   app.commandLine.appendSwitch('enable-gpu-rasterization');
-  app.commandLine.appendSwitch('enable-zero-copy');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-  // Prevents Windows 10/11 from throttling Electron's capture/encode pipeline when covered by a fullscreen DX12 game
+  // Prevents Windows 10/11 from throttling Electron when covered by a fullscreen game
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   app.commandLine.appendSwitch(
     'enable-features',
-    'AllowWgcScreenCapturer,AllowWgcWindowCapturer,AllowWgcDesktopCapturer,MediaRecorderUseHardwareEncoder,MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport'
+    'MediaRecorderUseHardwareEncoder,MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport'
   );
 } catch {
   // ignore if unsupported
@@ -95,30 +93,23 @@ let lastCrashRecovery = null;
 let latestNativeUpdate = null;
 let updateDownloadInProgress = false;
 let activePowerBlockerId = null;
-let elevatedRecordingPriority = false;
 
 function syncRecordingOsBoost(active) {
   try {
+    // Keep display awake while recording without raising process priority above games
+    // (PRIORITY_ABOVE_NORMAL starves DX12/Vulkan render threads and can crash games).
     if (active) {
       if (activePowerBlockerId === null || !powerSaveBlocker.isStarted(activePowerBlockerId)) {
         activePowerBlockerId = powerSaveBlocker.start('prevent-display-sleep');
-      }
-      if (!elevatedRecordingPriority && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
-        os.setPriority(process.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
-        elevatedRecordingPriority = true;
       }
     } else {
       if (activePowerBlockerId !== null && powerSaveBlocker.isStarted(activePowerBlockerId)) {
         powerSaveBlocker.stop(activePowerBlockerId);
       }
       activePowerBlockerId = null;
-      if (elevatedRecordingPriority && os.constants?.priority?.PRIORITY_NORMAL !== undefined) {
-        os.setPriority(process.pid, os.constants.priority.PRIORITY_NORMAL);
-        elevatedRecordingPriority = false;
-      }
     }
   } catch {
-    // Non-fatal if OS restricts process priority changes
+    // Non-fatal if OS restricts power blocker
   }
 }
 
@@ -350,6 +341,8 @@ let activeGpuCaptureFilePath = null;
 let activeGpuCaptureAutoRemux = false;
 let activeGpuCaptureDeleteMkv = true;
 let activeGpuCaptureExitPromise = null;
+let activeGpuCaptureIntentionalStop = false;
+let activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
 let activeGpuCaptureStats = {
   active: false,
   fps: 0,
@@ -363,6 +356,7 @@ let activeGpuCaptureStats = {
 let activeGpuStreamProcess = null;
 let activeGpuStreamLocalMasterPath = null;
 let activeGpuStreamIntentionalStop = false;
+let activeGpuStreamFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
 let activeGpuStreamStats = {
   active: false,
   fps: 0,
@@ -665,6 +659,7 @@ function stopActiveGpuStreamProcess(intentional = true) {
   activeGpuStreamIntentionalStop = intentional;
   activeGpuStreamProcess = null;
   activeGpuStreamLocalMasterPath = null;
+  activeGpuStreamFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
   activeGpuStreamStats = {
     active: false,
     fps: 0,
@@ -693,8 +688,9 @@ function stopActiveGpuStreamProcess(intentional = true) {
   return { ok: true, localMasterPath: masterPath };
 }
 
-function stopActiveGpuCaptureProcess() {
+function stopActiveGpuCaptureProcess(intentional = true) {
   const proc = activeGpuCaptureProcess;
+  activeGpuCaptureIntentionalStop = intentional;
   activeGpuCaptureProcess = null;
   const outPath = activeGpuCaptureFilePath;
   const autoRemux = activeGpuCaptureAutoRemux;
@@ -703,6 +699,7 @@ function stopActiveGpuCaptureProcess() {
   activeGpuCaptureFilePath = null;
   activeGpuCaptureAutoRemux = false;
   activeGpuCaptureExitPromise = null;
+  activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
   activeGpuCaptureStats = {
     active: false,
     fps: 0,
@@ -3289,18 +3286,12 @@ function setupIpcHandlers() {
 
       stopActiveGpuStreamProcess(true);
       activeGpuStreamIntentionalStop = false;
+      activeGpuStreamFpsTracker = { lastFrames: 0, lastTs: Date.now(), instFps: 0 };
       const proc = spawn(probe.ffmpegPath, args, {
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
-      if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
-        try {
-          os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
-        } catch {
-          // ignore
-        }
-      }
       activeGpuStreamProcess = proc;
       activeGpuStreamLocalMasterPath = localMasterPath;
       activeGpuStreamStats = {
@@ -3328,10 +3319,26 @@ function setupIpcHandlers() {
             if (!v || v === 'N/A') continue;
             if (k === 'fps') {
               const n = Number.parseFloat(v);
-              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.fps = Math.round(n);
+              if (Number.isFinite(n) && n >= 0 && activeGpuStreamFpsTracker.instFps === 0) {
+                activeGpuStreamStats.fps = Math.round(n);
+              }
             } else if (k === 'frame') {
               const n = Number.parseInt(v, 10);
-              if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.frames = n;
+              if (Number.isFinite(n) && n >= 0) {
+                const now = Date.now();
+                const dt = (now - activeGpuStreamFpsTracker.lastTs) / 1000;
+                if (dt >= 0.4 && n > activeGpuStreamFpsTracker.lastFrames) {
+                  const deltaFps = (n - activeGpuStreamFpsTracker.lastFrames) / dt;
+                  activeGpuStreamFpsTracker.instFps = Math.round(deltaFps);
+                  activeGpuStreamFpsTracker.lastFrames = n;
+                  activeGpuStreamFpsTracker.lastTs = now;
+                  activeGpuStreamStats.fps = activeGpuStreamFpsTracker.instFps;
+                } else if (activeGpuStreamFpsTracker.lastFrames === 0 && n > 0) {
+                  activeGpuStreamFpsTracker.lastFrames = n;
+                  activeGpuStreamFpsTracker.lastTs = now;
+                }
+                activeGpuStreamStats.frames = n;
+              }
             } else if (k === 'drop_frames') {
               const n = Number.parseInt(v, 10);
               if (Number.isFinite(n) && n >= 0) activeGpuStreamStats.droppedFrames = n;
@@ -3457,119 +3464,186 @@ function setupIpcHandlers() {
       const hasKnownExt = /\.(mkv|mp4)$/i.test(rawName);
       const outPath = path.resolve(targetDir, hasKnownExt ? rawName : `${rawName}.mkv`);
 
-      const args = Array.isArray(opts?.ffmpegArgs) ? [...opts.ffmpegArgs] : [];
-      if (args.length < 6 || args[0] !== '-hide_banner') {
-        return { ok: false, error: 'Invalid GPU capture FFmpeg arguments.' };
-      }
-      // Always enforce the server-validated output path as final argument
-      args[args.length - 1] = outPath;
-      if (!args.every((a) => typeof a === 'string' && a.length < 1024 && !/[\r\n\0]/.test(a))) {
-        return { ok: false, error: 'Blocked unsafe GPU capture arguments.' };
-      }
-
-      stopActiveGpuCaptureProcess();
-      const proc = spawn(probe.ffmpegPath, args, {
-        shell: false,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
-        try {
-          os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
-        } catch {
-          // ignore if restricted
+      const sanitizeArgs = (raw) => {
+        const list = Array.isArray(raw) ? [...raw] : [];
+        if (list.length < 6 || list[0] !== '-hide_banner') return null;
+        list[list.length - 1] = outPath;
+        if (!list.every((a) => typeof a === 'string' && a.length < 1024 && !/[\r\n\0]/.test(a))) {
+          return null;
         }
-      }
-      activeGpuCaptureProcess = proc;
-      activeGpuCaptureFilePath = outPath;
-      activeGpuCaptureAutoRemux = Boolean(opts?.autoRemuxToMp4 && /\.mkv$/i.test(outPath));
-      activeGpuCaptureDeleteMkv = opts?.deleteMkvAfterRemux !== false;
-      activeGpuCaptureStats = {
-        active: true,
-        fps: 0,
-        frames: 0,
-        droppedFrames: 0,
-        totalBytes: 0,
-        speed: 0,
-        bitrateKbps: 0,
+        return list;
       };
-      recordedFilePaths.add(outPath);
 
-      let stderrTail = '';
-      let exitedEarlyCode = null;
-      let spawnErrMsg = '';
-      let resolveExit;
-      activeGpuCaptureExitPromise = new Promise((r) => {
-        resolveExit = r;
-      });
-      if (proc.stdout) {
-        proc.stdout.on('data', (chunk) => {
-          if (activeGpuCaptureProcess !== proc) return;
-          const lines = String(chunk || '').split(/\r?\n/);
-          for (const rawLine of lines) {
-            const eq = rawLine.indexOf('=');
-            if (eq <= 0) continue;
-            const k = rawLine.slice(0, eq).trim();
-            const v = rawLine.slice(eq + 1).trim();
-            if (!v || v === 'N/A') continue;
-            if (k === 'fps') {
-              const n = Number.parseFloat(v);
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.fps = Math.round(n);
-            } else if (k === 'frame') {
-              const n = Number.parseInt(v, 10);
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.frames = n;
-            } else if (k === 'drop_frames') {
-              const n = Number.parseInt(v, 10);
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.droppedFrames = n;
-            } else if (k === 'total_size') {
-              const n = Number.parseInt(v, 10);
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.totalBytes = n;
-            } else if (k === 'speed') {
-              const n = Number.parseFloat(v.replace(/x$/i, ''));
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.speed = Number(n.toFixed(2));
-            } else if (k === 'bitrate') {
-              const n = Number.parseFloat(v.replace(/kbits\/s$/i, ''));
-              if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.bitrateKbps = Math.round(n);
+      const primaryArgs = sanitizeArgs(opts?.ffmpegArgs);
+      if (!primaryArgs) {
+        return { ok: false, error: 'Invalid or unsafe GPU capture FFmpeg arguments.' };
+      }
+      const fallbackArgs = opts?.fallbackFfmpegArgs ? sanitizeArgs(opts.fallbackFfmpegArgs) : null;
+
+      const launchAttempt = async (attemptArgs, isFallback) => {
+        stopActiveGpuCaptureProcess(true);
+        activeGpuCaptureIntentionalStop = false;
+        activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: Date.now(), instFps: 0 };
+
+        // Spawn at Normal OS priority so games never suffer DX12/Vulkan thread starvation
+        const proc = spawn(probe.ffmpegPath, attemptArgs, {
+          shell: false,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        activeGpuCaptureProcess = proc;
+        activeGpuCaptureFilePath = outPath;
+        activeGpuCaptureAutoRemux = Boolean(opts?.autoRemuxToMp4 && /\.mkv$/i.test(outPath));
+        activeGpuCaptureDeleteMkv = opts?.deleteMkvAfterRemux !== false;
+        activeGpuCaptureStats = {
+          active: true,
+          fps: 0,
+          frames: 0,
+          droppedFrames: 0,
+          totalBytes: 0,
+          speed: 0,
+          bitrateKbps: 0,
+        };
+        recordedFilePaths.add(outPath);
+
+        let stderrTail = '';
+        let exitedEarlyCode = null;
+        let spawnErrMsg = '';
+        let startupWindowDone = false;
+        let resolveExit;
+        activeGpuCaptureExitPromise = new Promise((r) => {
+          resolveExit = r;
+        });
+        if (proc.stdout) {
+          proc.stdout.on('data', (chunk) => {
+            if (activeGpuCaptureProcess !== proc) return;
+            const lines = String(chunk || '').split(/\r?\n/);
+            for (const rawLine of lines) {
+              const eq = rawLine.indexOf('=');
+              if (eq <= 0) continue;
+              const k = rawLine.slice(0, eq).trim();
+              const v = rawLine.slice(eq + 1).trim();
+              if (!v || v === 'N/A') continue;
+              if (k === 'fps') {
+                const n = Number.parseFloat(v);
+                if (Number.isFinite(n) && n >= 0 && activeGpuCaptureFpsTracker.instFps === 0) {
+                  activeGpuCaptureStats.fps = Math.round(n);
+                }
+              } else if (k === 'frame') {
+                const n = Number.parseInt(v, 10);
+                if (Number.isFinite(n) && n >= 0) {
+                  const now = Date.now();
+                  const dt = (now - activeGpuCaptureFpsTracker.lastTs) / 1000;
+                  if (dt >= 0.4 && n > activeGpuCaptureFpsTracker.lastFrames) {
+                    const deltaFps = (n - activeGpuCaptureFpsTracker.lastFrames) / dt;
+                    activeGpuCaptureFpsTracker.instFps = Math.round(deltaFps);
+                    activeGpuCaptureFpsTracker.lastFrames = n;
+                    activeGpuCaptureFpsTracker.lastTs = now;
+                    activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
+                  } else if (activeGpuCaptureFpsTracker.lastFrames === 0 && n > 0) {
+                    activeGpuCaptureFpsTracker.lastFrames = n;
+                    activeGpuCaptureFpsTracker.lastTs = now;
+                  }
+                  activeGpuCaptureStats.frames = n;
+                }
+              } else if (k === 'drop_frames') {
+                const n = Number.parseInt(v, 10);
+                if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.droppedFrames = n;
+              } else if (k === 'total_size') {
+                const n = Number.parseInt(v, 10);
+                if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.totalBytes = n;
+              } else if (k === 'speed') {
+                const n = Number.parseFloat(v.replace(/x$/i, ''));
+                if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.speed = Number(n.toFixed(2));
+              } else if (k === 'bitrate') {
+                const n = Number.parseFloat(v.replace(/kbits\/s$/i, ''));
+                if (Number.isFinite(n) && n >= 0) activeGpuCaptureStats.bitrateKbps = Math.round(n);
+              }
             }
+          });
+        }
+        if (proc.stderr) {
+          proc.stderr.on('data', (chunk) => {
+            const text = String(chunk || '').trim();
+            if (text) stderrTail = `${stderrTail} ${text}`.slice(-360);
+          });
+        }
+        proc.on('error', (err) => {
+          spawnErrMsg = err?.message || 'FFmpeg spawn failed';
+          const wasCurrent = activeGpuCaptureProcess === proc;
+          if (wasCurrent) {
+            activeGpuCaptureProcess = null;
+            activeGpuCaptureStats.active = false;
+          }
+          resolveExit?.();
+          if (startupWindowDone && wasCurrent && !activeGpuCaptureIntentionalStop && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('kexo:gpu-capture-status', {
+              state: 'error',
+              intentional: false,
+              usedFallback: isFallback,
+              message: spawnErrMsg,
+            });
           }
         });
-      }
-      if (proc.stderr) {
-        proc.stderr.on('data', (chunk) => {
-          const text = String(chunk || '').trim();
-          if (text) stderrTail = `${stderrTail} ${text}`.slice(-320);
+        proc.on('exit', (code, signal) => {
+          exitedEarlyCode = code;
+          const wasCurrent = activeGpuCaptureProcess === proc;
+          const wasIntentional = activeGpuCaptureIntentionalStop;
+          if (wasCurrent) {
+            activeGpuCaptureProcess = null;
+            activeGpuCaptureStats.active = false;
+          }
+          resolveExit?.();
+          if (startupWindowDone && wasCurrent && mainWindow && !mainWindow.isDestroyed()) {
+            const cleanExit = code === 0 || wasIntentional;
+            mainWindow.webContents.send('kexo:gpu-capture-status', {
+              state: cleanExit ? 'ended' : 'error',
+              code,
+              signal,
+              intentional: wasIntentional,
+              usedFallback: isFallback,
+              message:
+                stderrTail.trim() ||
+                (cleanExit
+                  ? 'Native GPU capture stopped cleanly.'
+                  : `Native GPU capture exited unexpectedly (code ${code ?? 'unknown'}).`),
+            });
+          }
         });
-      }
-      proc.on('error', (err) => {
-        spawnErrMsg = err?.message || 'FFmpeg spawn failed';
-        if (activeGpuCaptureProcess === proc) {
-          activeGpuCaptureProcess = null;
-          activeGpuCaptureStats.active = false;
-        }
-        resolveExit?.();
-      });
-      proc.on('exit', (code) => {
-        exitedEarlyCode = code;
-        if (activeGpuCaptureProcess === proc) {
-          activeGpuCaptureProcess = null;
-          activeGpuCaptureStats.active = false;
-        }
-        resolveExit?.();
-      });
 
-      // Wait briefly to confirm FFmpeg initialized cleanly (catches invalid ddagrab/NVENC/audio flags immediately!)
-      await new Promise((resolve) => setTimeout(resolve, 420));
-      if (spawnErrMsg || exitedEarlyCode !== null) {
-        return {
-          ok: false,
-          error:
-            spawnErrMsg ||
-            stderrTail.trim() ||
-            `FFmpeg GPU capture exited early (code ${exitedEarlyCode}).`,
-        };
-      }
+        // Verify FFmpeg stays alive through DXGI/encoder init (catches delayed driver/scale_cuda/x2bgr10 crashes)
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        startupWindowDone = true;
+        if (spawnErrMsg || exitedEarlyCode !== null) {
+          return {
+            ok: false,
+            error:
+              spawnErrMsg ||
+              stderrTail.trim() ||
+              `FFmpeg GPU capture exited early (code ${exitedEarlyCode}).`,
+          };
+        }
+        return { ok: true };
+      };
 
-      return { ok: true, filePath: outPath, encoder: probe.preferredEncoder };
+      const first = await launchAttempt(primaryArgs, false);
+      if (first.ok) {
+        return { ok: true, filePath: outPath, encoder: probe.preferredEncoder, usedFallback: false };
+      }
+      if (fallbackArgs) {
+        const second = await launchAttempt(fallbackArgs, true);
+        if (second.ok) {
+          return {
+            ok: true,
+            filePath: outPath,
+            encoder: probe.preferredEncoder,
+            usedFallback: true,
+            fallbackReason: first.error,
+          };
+        }
+        return { ok: false, error: second.error || first.error };
+      }
+      return first;
     } catch (err) {
       return {
         ok: false,

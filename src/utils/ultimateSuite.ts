@@ -86,6 +86,8 @@ export function buildNativeGpuCapturePlan(opts: {
   preferredCodec: NativeGpuCaptureCodec;
   supportsDdagrab?: boolean;
   supportsScaleCuda?: boolean;
+  forceSafeCpuScale?: boolean;
+  forceGdigrab?: boolean;
   monitorIndex?: number;
   sourceWidth?: number;
   sourceHeight?: number;
@@ -124,7 +126,7 @@ export function buildNativeGpuCapturePlan(opts: {
   const isWin = opts.platform === 'win32';
   const isMac = opts.platform === 'darwin';
   const captureBackend: NativeGpuCapturePlan['captureBackend'] = isWin
-    ? opts.supportsDdagrab
+    ? !opts.forceGdigrab && opts.supportsDdagrab
       ? 'ddagrab'
       : 'gdigrab'
     : isMac
@@ -132,11 +134,15 @@ export function buildNativeGpuCapturePlan(opts: {
       : 'x11grab';
 
   const hdrMode: HdrPipelineMode = opts.hdrMode || 'off';
+  const explicitSdr = opts.hdrMode === 'off';
   const hdrSpec = buildHdrFfmpegSpec(hdrMode, encoder);
+  // Respect explicit SDR (hdrMode === 'off') by avoiding forced 10-bit x2bgr10 / HDR10 metadata on SDR monitors
   const effectiveBitDepth: 8 | 10 =
     hdrMode === 'hdr10-passthrough' && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))
       ? 10
-      : bitDepth;
+      : explicitSdr
+        ? 8
+        : bitDepth;
 
   const pixelFormat: NativeGpuCapturePlan['pixelFormat'] =
     effectiveBitDepth === 10
@@ -192,6 +198,7 @@ export function buildNativeGpuCapturePlan(opts: {
       bitDepth: effectiveBitDepth,
       pixelFormat,
       supportsScaleCuda: opts.supportsScaleCuda,
+      forceSafeCpuScale: opts.forceSafeCpuScale,
       hdrFilterSuffix: hdrSpec.videoFilterAppend,
       outputPadLabel: 'vout',
     });
@@ -263,16 +270,29 @@ export function buildNativeGpuCapturePlan(opts: {
   args.push('-c:v', encoder);
 
   if (encoder.endsWith('_nvenc')) {
-    // True OBS-grade NVENC local recording flags: async GPU queue + p4 (or p3 at 120fps) + HQ tune!
-    const nvPreset = safeFps > 60 ? 'p3' : 'p4';
+    // Low-overhead gaming NVENC flags: p2 (p1 above 60fps), zero lookahead & zero B-frames prevent encoder overload under DX12 load
+    const nvPreset = safeFps > 60 ? 'p1' : 'p2';
+    const nvLowOverhead = [
+      '-preset',
+      nvPreset,
+      '-tune',
+      'hq',
+      '-rc',
+      'vbr',
+      '-rc-lookahead',
+      '0',
+      '-bf',
+      '0',
+      '-spatial-aq',
+      '0',
+      '-temporal-aq',
+      '0',
+      '-delay',
+      '0',
+    ];
     if (useCqp) {
       args.push(
-        '-preset',
-        nvPreset,
-        '-tune',
-        'hq',
-        '-rc',
-        'vbr',
+        ...nvLowOverhead,
         '-cq',
         String(safeCq),
         '-b:v',
@@ -284,12 +304,7 @@ export function buildNativeGpuCapturePlan(opts: {
       );
     } else {
       args.push(
-        '-preset',
-        nvPreset,
-        '-tune',
-        'hq',
-        '-rc',
-        'vbr',
+        ...nvLowOverhead,
         '-cq',
         String(safeCq),
         '-b:v',
@@ -386,11 +401,17 @@ export function buildNativeGpuCapturePlan(opts: {
       }
     }
     args.push(...hdrSpec.colorArgs);
-  } else if (effectiveBitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {
+  } else if (
+    effectiveBitDepth === 10 &&
+    !explicitSdr &&
+    (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))
+  ) {
     if (!staysInVram) {
       args.push('-pix_fmt', 'p010le');
     }
     args.push('-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc');
+  } else if (!staysInVram && !explicitSdr) {
+    args.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
   }
 
   const useMkv =
@@ -510,10 +531,10 @@ export function evaluateSessionHealth(
     };
   }
 
-  // Priority 3: Real sustained GPU/Encoder overload (ignore first 3s encoder warmup & tiny 1-5 frame startup hiccups)
-  const sustainedDrops = dropRatePct >= 3.5 && input.droppedFrames >= 6;
-  const sustainedLowFps = elapsedSec >= 3 && input.actualFps > 0 && fpsRatio < 0.78;
-  if (elapsedSec >= 3 && (sustainedDrops || sustainedLowFps)) {
+  // Priority 3: Real sustained GPU/Encoder overload (ignore first 6s warmup/shader compile & tiny startup hiccups)
+  const sustainedDrops = dropRatePct >= 4.5 && input.droppedFrames >= 10;
+  const sustainedLowFps = elapsedSec >= 6 && input.actualFps > 0 && fpsRatio < 0.78;
+  if (elapsedSec >= 6 && (sustainedDrops || sustainedLowFps)) {
     const nextBitrate = Math.max(14000, Math.round(currentSettings.videoBitrateKbps * 0.8));
     const nextFps = currentSettings.fps > 60 ? 60 : currentSettings.fps;
     const patch: Partial<StudioSettings> = {

@@ -224,9 +224,17 @@ export interface NativeDesktopBridgeApi {
     filename: string;
     directoryPath?: string;
     ffmpegArgs: string[];
+    fallbackFfmpegArgs?: string[];
     autoRemuxToMp4?: boolean;
     deleteMkvAfterRemux?: boolean;
-  }) => Promise<{ ok: boolean; filePath?: string; encoder?: string; error?: string }>;
+  }) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    encoder?: string;
+    usedFallback?: boolean;
+    fallbackReason?: string;
+    error?: string;
+  }>;
   getGpuCaptureStats?: () => Promise<{
     ok: boolean;
     active: boolean;
@@ -244,6 +252,16 @@ export interface NativeDesktopBridgeApi {
     remuxed?: boolean;
     remuxMs?: number;
   }>;
+  onGpuCaptureStatus?: (
+    callback: (payload: {
+      state: 'ended' | 'error';
+      code?: number | null;
+      signal?: string | null;
+      intentional?: boolean;
+      usedFallback?: boolean;
+      message?: string;
+    }) => void
+  ) => () => void;
   remuxMkvToMp4?: (opts: {
     inputPath: string;
     deleteMkv?: boolean;

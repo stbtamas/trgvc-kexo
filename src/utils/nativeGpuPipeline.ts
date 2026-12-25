@@ -103,6 +103,7 @@ export function buildDdagrabFilterGraph(opts: {
   bitDepth: 8 | 10;
   pixelFormat: 'nv12' | 'p010le' | 'yuv420p';
   supportsScaleCuda?: boolean;
+  forceSafeCpuScale?: boolean;
   hdrFilterSuffix?: string | null;
   outputPadLabel?: string;
 }): { filterGraph: string; usesGpuVramScaling: boolean; staysInVram: boolean } {
@@ -121,7 +122,7 @@ export function buildDdagrabFilterGraph(opts: {
   const isNvenc = opts.encoder.endsWith('_nvenc');
 
   // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy
-  if (isNvenc && !needsScale && !hdrSuffix) {
+  if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt}[${outLabel}]`,
       usesGpuVramScaling: false,
@@ -129,17 +130,17 @@ export function buildDdagrabFilterGraph(opts: {
     };
   }
 
-  // Best case 2: Resizing on NVIDIA GPU -> keep frame 100% inside VRAM via CUDA hwmap + scale_cuda!
-  if (isNvenc && needsScale && opts.supportsScaleCuda && !hdrSuffix) {
+  // Best case 2: Resizing on NVIDIA GPU -> keep frame in VRAM via CUDA hwmap + low-cost bilinear scale_cuda
+  if (isNvenc && needsScale && opts.supportsScaleCuda && !hdrSuffix && !opts.forceSafeCpuScale) {
     const cudaFmt = opts.bitDepth === 10 ? 'p010le' : 'nv12';
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=lanczos[${outLabel}]`,
+      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear[${outLabel}]`,
       usesGpuVramScaling: true,
       staysInVram: true,
     };
   }
 
-  // Fallback for AMD AMF, Intel QSV, HDR tone-mapping, or builds without scale_cuda
+  // Safe fallback for AMD AMF, Intel QSV, HDR tone-mapping, Safe Mode retry, or builds without scale_cuda
   return {
     filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat}[${outLabel}]`,
     usesGpuVramScaling: false,
@@ -175,9 +176,16 @@ export function buildWasapiLoopbackAudioInputs(opts: {
   const pushPcmTcpInput = (port: number, title: string) => {
     const idx = labels.length;
     usesWasapiPipe = true;
+    // nobuffer + probesize 32 + analyzeduration 0 stops FFmpeg from stalling for seconds probing raw PCM
     inputArgs.push(
+      '-fflags',
+      'nobuffer',
+      '-probesize',
+      '32',
+      '-analyzeduration',
+      '0',
       '-thread_queue_size',
-      '2048',
+      '1024',
       '-f',
       's16le',
       '-ar',
@@ -425,11 +433,19 @@ export function buildNativeGpuStreamPlan(opts: {
     if (encoder.endsWith('_nvenc')) {
       args.push(
         '-preset',
-        safeFps > 60 ? 'p3' : 'p4',
+        safeFps > 60 ? 'p1' : 'p2',
         '-tune',
         isCbr ? 'll' : 'hq',
         '-rc',
         isCbr ? 'cbr' : 'vbr',
+        '-rc-lookahead',
+        '0',
+        '-bf',
+        '0',
+        '-spatial-aq',
+        '0',
+        '-temporal-aq',
+        '0',
         '-b:v',
         `${bitrateKbps}k`,
         '-maxrate',

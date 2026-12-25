@@ -1503,7 +1503,7 @@ export function SettingsView({
                     <select
                       id="set-native-gpu-codec"
                       data-testid="native-gpu-codec-select"
-                      value={settings.nativeGpuCaptureCodec || 'av1-10bit'}
+                      value={settings.nativeGpuCaptureCodec || 'h264-8bit'}
                       onChange={(e) =>
                         onUpdateSettings({
                           nativeGpuCaptureCodec: e.target.value as NativeGpuCaptureCodec,
@@ -1511,10 +1511,10 @@ export function SettingsView({
                       }
                       className="w-full px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.09] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
                     >
-                      <option value="av1-10bit">AV1 10-bit GPU (RTX 40/50 · RX 7000 · Arc)</option>
+                      <option value="h264-8bit">H.264 8-bit GPU (Fastest · Zero Overload · Universal)</option>
                       <option value="av1-8bit">AV1 8-bit GPU (High Compression)</option>
+                      <option value="av1-10bit">AV1 10-bit HDR GPU (RTX 40/50 · RX 7000 · Arc)</option>
                       <option value="hevc-10bit">HEVC H.265 10-bit HDR GPU</option>
-                      <option value="h264-gpu">H.264 NVENC / AMF / QSV (Universal)</option>
                     </select>
                   </div>
 

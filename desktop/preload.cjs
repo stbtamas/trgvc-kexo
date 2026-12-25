@@ -88,6 +88,12 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   startGpuCapture: (opts) => ipcRenderer.invoke('kexo:gpu-capture-start', opts),
   getGpuCaptureStats: () => ipcRenderer.invoke('kexo:gpu-capture-stats'),
   stopGpuCapture: () => ipcRenderer.invoke('kexo:gpu-capture-stop'),
+  onGpuCaptureStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('kexo:gpu-capture-status', handler);
+    return () => ipcRenderer.removeListener('kexo:gpu-capture-status', handler);
+  },
   remuxMkvToMp4: (opts) => ipcRenderer.invoke('kexo:remux-mkv', opts),
   compressForDiscord: (opts) => ipcRenderer.invoke('kexo:compress-discord', opts),
   listAudioApps: () => ipcRenderer.invoke('kexo:list-audio-apps'),

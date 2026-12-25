@@ -47,11 +47,29 @@ test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monit
   assert.equal(res.staysInVram, true);
   assert.equal(res.usesGpuVramScaling, true);
   assert.ok(res.filterGraph.includes('output_idx=1'));
-  assert.ok(res.filterGraph.includes('scale_cuda=w=2560:h=1440:format=nv12'));
+  assert.ok(res.filterGraph.includes('scale_cuda=w=2560:h=1440:format=nv12:interp_algo=bilinear'));
+  assert.equal(res.filterGraph.includes('lanczos'), false);
   assert.equal(res.filterGraph.includes('hwdownload'), false);
+
+  const safeCpu = buildDdagrabFilterGraph({
+    monitorIndex: 0,
+    fps: 60,
+    targetWidth: 1920,
+    targetHeight: 1080,
+    sourceWidth: 1920,
+    sourceHeight: 1080,
+    encoder: 'h264_nvenc',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsScaleCuda: true,
+    forceSafeCpuScale: true,
+  });
+  assert.equal(safeCpu.staysInVram, false);
+  assert.ok(safeCpu.filterGraph.includes('hwdownload'));
+  assert.ok(safeCpu.filterGraph.includes('fast_bilinear'));
 });
 
-test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes without needing virtual cables', () => {
+test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes with nobuffer flags', () => {
   const audio = buildWasapiLoopbackAudioInputs({
     gameAudioPort: 49201,
     micAudioPort: 49202,
@@ -62,6 +80,10 @@ test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes withou
   assert.equal(audio.trackCount, 2);
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49201'));
   assert.ok(audio.inputArgs.includes('tcp://127.0.0.1:49202'));
+  assert.ok(audio.inputArgs.includes('nobuffer'));
+  assert.ok(audio.inputArgs.includes('-probesize'));
+  assert.ok(audio.inputArgs.includes('32'));
+  assert.ok(audio.inputArgs.includes('-analyzeduration'));
   assert.ok(audio.metadataArgs.includes('title=Game Audio (Native WASAPI)'));
   assert.ok(audio.metadataArgs.includes('title=Microphone'));
 });

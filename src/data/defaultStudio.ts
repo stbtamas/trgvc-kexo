@@ -767,7 +767,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   lowOverheadPreviewWhileRecording: true,
   autoPausePreviewWhileGaming: true,
   nativeGpuDirectCapture: true,
-  nativeGpuCaptureCodec: 'av1-10bit',
+  nativeGpuCaptureCodec: 'h264-8bit',
   crashSafeFragmentedMp4: true,
   hdrToneMapping: 'off',
   micNoiseGateEnabled: true,

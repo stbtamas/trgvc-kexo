@@ -70,7 +70,7 @@ function resolveBestHardwareCodec(
     return {
       format: 'av1-webm',
       shortLabel: 'AV1 GPU',
-      nativeCodec: 'av1-10bit',
+      nativeCodec: 'av1-8bit',
       encoderTarget,
     };
   }
@@ -78,7 +78,7 @@ function resolveBestHardwareCodec(
     return {
       format: 'hevc-mp4',
       shortLabel: 'HEVC GPU',
-      nativeCodec: 'hevc-10bit',
+      nativeCodec: 'h264-8bit',
       encoderTarget,
     };
   }
