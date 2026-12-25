@@ -153,13 +153,29 @@ export function installNativeStorageMirror(): void {
       }
     };
 
-    window.addEventListener('beforeunload', () => {
+    const flushSyncNow = () => {
       try {
         if (Object.keys(pendingWrites).length > 0 && desktopApi.flushPersistentStorageSync) {
-          desktopApi.flushPersistentStorageSync({ ...pendingWrites });
+          const snapshot = { ...pendingWrites };
+          for (const k of Object.keys(pendingWrites)) {
+            delete pendingWrites[k];
+          }
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          desktopApi.flushPersistentStorageSync(snapshot);
         }
       } catch {
         // ignore unload flush error
+      }
+    };
+
+    window.addEventListener('beforeunload', flushSyncNow);
+    window.addEventListener('pagehide', flushSyncNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingAsync();
       }
     });
   } catch {

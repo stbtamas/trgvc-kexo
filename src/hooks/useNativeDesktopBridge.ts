@@ -121,6 +121,11 @@ export interface NativeDesktopBridgeApi {
     path?: string;
     error?: string;
   }>;
+  queryDiskFreeSpace?: (dirPath?: string) => Promise<{
+    ok: boolean;
+    path?: string;
+    freeBytes?: number | null;
+  }>;
   openFile?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   showInFolder?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   openDiskStream?: (opts: {
@@ -226,6 +231,7 @@ export interface NativeDesktopBridgeApi {
     ffmpegArgs: string[];
     fallbackFfmpegArgs?: string[];
     autoRemuxToMp4?: boolean;
+    hybridFaststart?: boolean;
     deleteMkvAfterRemux?: boolean;
   }) => Promise<{
     ok: boolean;
@@ -244,6 +250,7 @@ export interface NativeDesktopBridgeApi {
     totalBytes: number;
     speed: number;
     bitrateKbps: number;
+    freeDiskBytes?: number | null;
   }>;
   stopGpuCapture?: () => Promise<{
     ok: boolean;
@@ -259,6 +266,9 @@ export interface NativeDesktopBridgeApi {
       signal?: string | null;
       intentional?: boolean;
       usedFallback?: boolean;
+      filePath?: string | null;
+      totalBytes?: number;
+      freeDiskBytes?: number | null;
       message?: string;
     }) => void
   ) => () => void;

@@ -55,6 +55,48 @@ try {
   // ignore if unsupported
 }
 
+// Keep Electron main process alive if a background IPC socket, child process pipe, or OS query ever throws asynchronously
+process.on('uncaughtException', (err) => {
+  try {
+    console.error('[Kexo Main] Caught unexpected exception:', err?.message || err);
+  } catch {
+    // ignore logging failure
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  try {
+    console.error('[Kexo Main] Caught unhandled promise rejection:', reason);
+  } catch {
+    // ignore logging failure
+  }
+});
+
+function queryDiskFreeBytes(targetDirPath) {
+  try {
+    if (typeof fs.statfsSync !== 'function') return null;
+    const resolved = targetDirPath && fs.existsSync(targetDirPath)
+      ? targetDirPath
+      : path.dirname(targetDirPath || os.homedir());
+    const st = fs.statfsSync(resolved);
+    const bavail = Number(st.bavail);
+    const bsize = Number(st.bsize);
+    if (Number.isFinite(bavail) && Number.isFinite(bsize) && bavail >= 0 && bsize > 0) {
+      return Math.floor(bavail * bsize);
+    }
+  } catch {
+    // statfsSync unsupported on older runtimes or restricted network shares
+  }
+  return null;
+}
+
+function computeAdaptiveRemuxTimeoutMs(fileSizeBytes) {
+  if (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0) return 120000;
+  const worstCaseBytesPerSec = 18 * 1024 * 1024;
+  const est = Math.ceil((fileSizeBytes / worstCaseBytesPerSec) * 1000) + 30000;
+  return Math.max(120000, Math.min(600000, est));
+}
+
 function loadReleaseConfig() {
   try {
     const cfgPath = path.join(__dirname, 'release-config.json');
@@ -339,6 +381,7 @@ let activeRtmpBytesPiped = 0;
 let activeGpuCaptureProcess = null;
 let activeGpuCaptureFilePath = null;
 let activeGpuCaptureAutoRemux = false;
+let activeGpuCaptureHybridFaststart = false;
 let activeGpuCaptureDeleteMkv = true;
 let activeGpuCaptureExitPromise = null;
 let activeGpuCaptureIntentionalStop = false;
@@ -637,6 +680,14 @@ function probeFfmpegCapabilities() {
 function closeAllNativeAudioPipes() {
   for (const [, entry] of nativeAudioPipes.entries()) {
     try {
+      if (entry.keepaliveTimer) {
+        clearInterval(entry.keepaliveTimer);
+        entry.keepaliveTimer = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
       if (entry.socket && !entry.socket.destroyed) {
         entry.socket.end();
         entry.socket.destroy();
@@ -694,10 +745,12 @@ function stopActiveGpuCaptureProcess(intentional = true) {
   activeGpuCaptureProcess = null;
   const outPath = activeGpuCaptureFilePath;
   const autoRemux = activeGpuCaptureAutoRemux;
+  const hybridFaststart = activeGpuCaptureHybridFaststart;
   const deleteMkv = activeGpuCaptureDeleteMkv;
   const exitPromise = activeGpuCaptureExitPromise;
   activeGpuCaptureFilePath = null;
   activeGpuCaptureAutoRemux = false;
+  activeGpuCaptureHybridFaststart = false;
   activeGpuCaptureExitPromise = null;
   activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
   activeGpuCaptureStats = {
@@ -709,7 +762,16 @@ function stopActiveGpuCaptureProcess(intentional = true) {
     speed: 0,
     bitrateKbps: 0,
   };
-  if (!proc) return { ok: true, filePath: outPath, autoRemux, deleteMkv, exitPromise: Promise.resolve() };
+  if (!proc) {
+    return {
+      ok: true,
+      filePath: outPath,
+      autoRemux,
+      hybridFaststart,
+      deleteMkv,
+      exitPromise: Promise.resolve(),
+    };
+  }
   try {
     if (proc.stdin && !proc.stdin.destroyed) {
       proc.stdin.write('q\n');
@@ -729,6 +791,7 @@ function stopActiveGpuCaptureProcess(intentional = true) {
     ok: true,
     filePath: outPath,
     autoRemux,
+    hybridFaststart,
     deleteMkv,
     exitPromise: exitPromise || Promise.resolve(),
   };
@@ -740,6 +803,13 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
       resolve({ ok: false, error: 'Source MKV not found for remuxing.' });
       return;
     }
+    let inputSizeBytes = 0;
+    try {
+      inputSizeBytes = fs.statSync(inputMkvPath).size;
+    } catch {
+      inputSizeBytes = 0;
+    }
+    const timeoutMs = computeAdaptiveRemuxTimeoutMs(inputSizeBytes);
     const outputMp4Path = inputMkvPath.replace(/\.mkv$/i, '.mp4');
     const startedAt = Date.now();
     const args = [
@@ -757,7 +827,7 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
       '+faststart',
       outputMp4Path,
     ];
-    execFile(ffmpegPath, args, { windowsHide: true, timeout: 60000 }, (err, _stdout, stderr) => {
+    execFile(ffmpegPath, args, { windowsHide: true, timeout: timeoutMs }, (err, _stdout, stderr) => {
       if (err || !fs.existsSync(outputMp4Path)) {
         resolve({
           ok: false,
@@ -787,6 +857,76 @@ function remuxMkvToMp4Lossless(ffmpegPath, inputMkvPath, deleteSourceMkv = false
         totalBytes: sizeBytes,
         remuxMs: Math.max(1, Date.now() - startedAt),
       });
+    });
+  });
+}
+
+function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path) {
+  return new Promise((resolve) => {
+    if (!ffmpegPath || !inputMp4Path || !fs.existsSync(inputMp4Path)) {
+      resolve({ ok: false, filePath: inputMp4Path });
+      return;
+    }
+    let inputSizeBytes = 0;
+    try {
+      inputSizeBytes = fs.statSync(inputMp4Path).size;
+    } catch {
+      inputSizeBytes = 0;
+    }
+    if (inputSizeBytes < 4096) {
+      resolve({ ok: false, filePath: inputMp4Path });
+      return;
+    }
+    const timeoutMs = computeAdaptiveRemuxTimeoutMs(inputSizeBytes);
+    const tmpOutPath = inputMp4Path.replace(/\.mp4$/i, `.faststart-${process.pid}.mp4`);
+    const startedAt = Date.now();
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'warning',
+      '-y',
+      '-i',
+      inputMp4Path,
+      '-map',
+      '0',
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+      tmpOutPath,
+    ];
+    execFile(ffmpegPath, args, { windowsHide: true, timeout: timeoutMs }, (err) => {
+      if (err || !fs.existsSync(tmpOutPath)) {
+        try {
+          if (fs.existsSync(tmpOutPath)) fs.unlinkSync(tmpOutPath);
+        } catch {
+          // ignore
+        }
+        resolve({ ok: false, filePath: inputMp4Path });
+        return;
+      }
+      try {
+        const finalSize = fs.statSync(tmpOutPath).size;
+        if (finalSize > 1024) {
+          fs.renameSync(tmpOutPath, inputMp4Path);
+          recordedFilePaths.add(inputMp4Path);
+          resolve({
+            ok: true,
+            filePath: inputMp4Path,
+            totalBytes: finalSize,
+            remuxMs: Math.max(1, Date.now() - startedAt),
+          });
+          return;
+        }
+      } catch {
+        // keep original crash-safe fragmented MP4 if locked
+      }
+      try {
+        if (fs.existsSync(tmpOutPath)) fs.unlinkSync(tmpOutPath);
+      } catch {
+        // ignore
+      }
+      resolve({ ok: false, filePath: inputMp4Path });
     });
   });
 }
@@ -2621,11 +2761,15 @@ function setupIpcHandlers() {
   });
 
   // Zero-setup local loopback PCM audio pipe for feeding Windows WASAPI audio straight into FFmpeg
+  // Includes a 20ms stereo s16le comfort-silence keepalive (3,840 bytes @ 48kHz) if an audio device
+  // unplugs or renderer stalls during heavy DX12 loading screens, preventing FFmpeg audio queue hangs.
+  const COMFORT_SILENCE_20MS_48K_STEREO = Buffer.alloc(3840);
   ipcMain.handle('kexo:audio-pipe-open', async (_event, opts) => {
     const channel = opts?.channel === 'mic' ? 'mic' : 'game';
     const existing = nativeAudioPipes.get(channel);
     if (existing) {
       try {
+        if (existing.keepaliveTimer) clearInterval(existing.keepaliveTimer);
         existing.socket?.destroy();
         existing.server?.close();
       } catch {
@@ -2640,10 +2784,13 @@ function setupIpcHandlers() {
         socket: null,
         pendingChunks: [],
         pendingBytes: 0,
+        lastPcmTs: Date.now(),
+        keepaliveTimer: null,
       };
       const server = net.createServer((socket) => {
         socket.setNoDelay(true);
         entry.socket = socket;
+        entry.lastPcmTs = Date.now();
         if (entry.pendingChunks.length > 0) {
           for (const chunk of entry.pendingChunks) {
             try {
@@ -2663,13 +2810,32 @@ function setupIpcHandlers() {
         });
       });
       entry.server = server;
+      entry.keepaliveTimer = setInterval(() => {
+        try {
+          if (!entry.socket || entry.socket.destroyed) return;
+          const now = Date.now();
+          if (now - entry.lastPcmTs >= 140 && entry.socket.writableLength <= 32 * 1024) {
+            entry.socket.write(COMFORT_SILENCE_20MS_48K_STEREO);
+          }
+        } catch {
+          // ignore transient socket keepalive errors
+        }
+      }, 40);
       server.on('error', (err) => {
+        if (entry.keepaliveTimer) {
+          clearInterval(entry.keepaliveTimer);
+          entry.keepaliveTimer = null;
+        }
         resolve({ ok: false, error: err?.message || 'Unable to bind local audio pipe.' });
       });
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address();
         const port = addr && typeof addr === 'object' ? addr.port : 0;
         if (!port) {
+          if (entry.keepaliveTimer) {
+            clearInterval(entry.keepaliveTimer);
+            entry.keepaliveTimer = null;
+          }
           server.close();
           resolve({ ok: false, error: 'Failed to allocate local audio pipe port.' });
           return;
@@ -2690,6 +2856,7 @@ function setupIpcHandlers() {
           ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
           : Buffer.from(bytes);
       if (buf.length === 0) return;
+      entry.lastPcmTs = Date.now();
       if (entry.socket && !entry.socket.destroyed) {
         if (entry.socket.writableLength > 96 * 1024) return;
         entry.socket.write(buf);
@@ -2795,8 +2962,14 @@ function setupIpcHandlers() {
     return { ok: true, path: clean };
   });
 
+  ipcMain.handle('kexo:disk-free-space', (_event, dirPath) => {
+    const targetDir = resolveRecordingTargetDir(dirPath);
+    const freeBytes = queryDiskFreeBytes(targetDir);
+    return { ok: true, path: targetDir, freeBytes };
+  });
+
   // Permanent Native Disk Settings Vault (%APPDATA%\Kexo Studio\kexo-studio-storage.json)
-  // Survives every app update, reinstall, cache clear, or fallback port automatically.
+  // Includes a rolling `.bak` mirror so an OS crash or power cut during write never loses user settings.
   function getPersistentVaultPath() {
     return path.join(app.getPath('userData'), 'kexo-studio-storage.json');
   }
@@ -2812,12 +2985,11 @@ function setupIpcHandlers() {
     );
   }
 
-  function readPersistentVault() {
+  function parseVaultJsonSafe(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
     try {
-      const vaultPath = getPersistentVaultPath();
-      if (!fs.existsSync(vaultPath)) return {};
-      const parsed = JSON.parse(fs.readFileSync(vaultPath, 'utf8'));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       const clean = {};
       for (const [k, v] of Object.entries(parsed)) {
         if (isAllowedVaultKey(k) && typeof v === 'string') {
@@ -2826,16 +2998,61 @@ function setupIpcHandlers() {
       }
       return clean;
     } catch {
-      return {};
+      return null;
     }
+  }
+
+  function readPersistentVault() {
+    const vaultPath = getPersistentVaultPath();
+    const bakPath = `${vaultPath}.bak`;
+    let primaryRaw = null;
+    let bakRaw = null;
+    try {
+      if (fs.existsSync(vaultPath)) primaryRaw = fs.readFileSync(vaultPath, 'utf8');
+    } catch {
+      primaryRaw = null;
+    }
+    try {
+      if (fs.existsSync(bakPath)) bakRaw = fs.readFileSync(bakPath, 'utf8');
+    } catch {
+      bakRaw = null;
+    }
+    const primary = parseVaultJsonSafe(primaryRaw);
+    if (primary && Object.keys(primary).length > 0) {
+      return primary;
+    }
+    const backup = parseVaultJsonSafe(bakRaw);
+    if (backup && Object.keys(backup).length > 0) {
+      // Self-heal corrupted or truncated primary vault immediately
+      try {
+        fs.writeFileSync(vaultPath, JSON.stringify(backup, null, 2), 'utf8');
+      } catch {
+        // ignore
+      }
+      return backup;
+    }
+    return primary || backup || {};
   }
 
   function writePersistentVaultAtomic(vaultObj) {
     try {
       const vaultPath = getPersistentVaultPath();
+      const bakPath = `${vaultPath}.bak`;
       fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
+      const payload = JSON.stringify(vaultObj, null, 2);
       const tmpPath = `${vaultPath}.tmp-${process.pid}-${Date.now()}`;
-      fs.writeFileSync(tmpPath, JSON.stringify(vaultObj, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      // Rotate current healthy primary into .bak before replacing
+      if (fs.existsSync(vaultPath)) {
+        try {
+          const existingStat = fs.statSync(vaultPath);
+          if (existingStat.size > 4) {
+            fs.copyFileSync(vaultPath, bakPath);
+          }
+        } catch {
+          // ignore backup copy race
+        }
+      }
       fs.renameSync(tmpPath, vaultPath);
       return true;
     } catch {
@@ -3494,6 +3711,7 @@ function setupIpcHandlers() {
         activeGpuCaptureProcess = proc;
         activeGpuCaptureFilePath = outPath;
         activeGpuCaptureAutoRemux = Boolean(opts?.autoRemuxToMp4 && /\.mkv$/i.test(outPath));
+        activeGpuCaptureHybridFaststart = Boolean(opts?.hybridFaststart && /\.mp4$/i.test(outPath));
         activeGpuCaptureDeleteMkv = opts?.deleteMkvAfterRemux !== false;
         activeGpuCaptureStats = {
           active: true,
@@ -3596,12 +3814,24 @@ function setupIpcHandlers() {
           resolveExit?.();
           if (startupWindowDone && wasCurrent && mainWindow && !mainWindow.isDestroyed()) {
             const cleanExit = code === 0 || wasIntentional;
+            let rescuedBytes = 0;
+            try {
+              if (outPath && fs.existsSync(outPath)) {
+                rescuedBytes = fs.statSync(outPath).size;
+              }
+            } catch {
+              rescuedBytes = 0;
+            }
+            const freeDiskBytes = queryDiskFreeBytes(targetDir);
             mainWindow.webContents.send('kexo:gpu-capture-status', {
               state: cleanExit ? 'ended' : 'error',
               code,
               signal,
               intentional: wasIntentional,
               usedFallback: isFallback,
+              filePath: rescuedBytes > 4096 ? outPath : null,
+              totalBytes: rescuedBytes,
+              freeDiskBytes,
               message:
                 stderrTail.trim() ||
                 (cleanExit
@@ -3663,37 +3893,50 @@ function setupIpcHandlers() {
         // ignore
       }
     }
+    const freeDiskBytes = activeGpuCaptureFilePath
+      ? queryDiskFreeBytes(path.dirname(activeGpuCaptureFilePath))
+      : null;
     return {
       ok: true,
       ...activeGpuCaptureStats,
       totalBytes,
+      freeDiskBytes,
     };
   });
 
   ipcMain.handle('kexo:gpu-capture-stop', async () => {
     const res = stopActiveGpuCaptureProcess();
-    // Wait cleanly (up to 3s) for FFmpeg to finalize the last MKV/MP4 cluster
+    // Wait cleanly (up to 4s) for FFmpeg to finalize the last MKV/MP4 cluster
     await Promise.race([
       res.exitPromise,
-      new Promise((resolve) => setTimeout(resolve, 3000)),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
     ]);
 
     let finalPath = res.filePath;
     let remuxed = false;
     let remuxMs = 0;
 
-    if (finalPath && res.autoRemux && /\.mkv$/i.test(finalPath) && fs.existsSync(finalPath)) {
+    if (finalPath && fs.existsSync(finalPath)) {
       const probe = await probeFfmpegCapabilities();
       if (probe.available && probe.ffmpegPath) {
-        const remuxRes = await remuxMkvToMp4Lossless(
-          probe.ffmpegPath,
-          finalPath,
-          Boolean(res.deleteMkv)
-        );
-        if (remuxRes.ok && remuxRes.filePath) {
-          finalPath = remuxRes.filePath;
-          remuxed = true;
-          remuxMs = remuxRes.remuxMs || 0;
+        if (res.autoRemux && /\.mkv$/i.test(finalPath)) {
+          const remuxRes = await remuxMkvToMp4Lossless(
+            probe.ffmpegPath,
+            finalPath,
+            Boolean(res.deleteMkv)
+          );
+          if (remuxRes.ok && remuxRes.filePath) {
+            finalPath = remuxRes.filePath;
+            remuxed = true;
+            remuxMs = remuxRes.remuxMs || 0;
+          }
+        } else if (res.hybridFaststart && /\.mp4$/i.test(finalPath)) {
+          const fastRes = await finalizeHybridMp4Faststart(probe.ffmpegPath, finalPath);
+          if (fastRes.ok && fastRes.filePath) {
+            finalPath = fastRes.filePath;
+            remuxed = true;
+            remuxMs = fastRes.remuxMs || 0;
+          }
         }
       }
     }

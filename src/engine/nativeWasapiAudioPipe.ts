@@ -118,7 +118,7 @@ export class NativeWasapiAudioPipe {
           const pipeRes = await api.openNativeAudioPipe({ channel: 'mic' });
           if (pipeRes?.ok && pipeRes.port) {
             micPort = pipeRes.port;
-            await this.attachPcmPump('mic', micStream, ownsMicStream);
+            await this.attachPcmPump('mic', micStream, ownsMicStream, opts.micDeviceId);
           } else if (ownsMicStream) {
             micStream.getTracks().forEach((t) => t.stop());
           }
@@ -144,7 +144,8 @@ export class NativeWasapiAudioPipe {
   private async attachPcmPump(
     channel: NativeAudioPipeChannel,
     mediaStream: MediaStream,
-    ownsMediaStream: boolean
+    ownsMediaStream: boolean,
+    micDeviceId?: string
   ): Promise<void> {
     const api = window.kexoDesktop;
     if (!api?.writeNativeAudioPcm) return;
@@ -157,41 +158,118 @@ export class NativeWasapiAudioPipe {
       await audioCtx.resume().catch(() => {});
     }
 
-    const sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+    let currentStream = mediaStream;
+    let currentOwnsStream = ownsMediaStream;
+    let sourceNode = audioCtx.createMediaStreamSource(currentStream);
     // 1024 frames @ 48 kHz = ~21.3 ms per packet (~4 KB IPC chunk, ultra-stable under DX12 load)
     const processorNode = audioCtx.createScriptProcessor(1024, 2, 2);
     const silentGain = audioCtx.createGain();
     silentGain.gain.value = 0;
 
+    // Pre-allocate stereo s16le buffer once per channel to eliminate 47 allocs/sec GC jitter
+    let pcmInt16 = new Int16Array(1024 * 2);
+    let pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+
     processorNode.onaudioprocess = (event) => {
       if (!this.running) return;
       const input = event.inputBuffer;
       const frames = input.length;
+      const neededSamples = frames * 2;
+      if (pcmInt16.length !== neededSamples) {
+        pcmInt16 = new Int16Array(neededSamples);
+        pcmBytes = new Uint8Array(pcmInt16.buffer, pcmInt16.byteOffset, pcmInt16.byteLength);
+      }
       const ch0 = input.getChannelData(0);
       const ch1 = input.numberOfChannels > 1 ? input.getChannelData(1) : ch0;
-      const out = new Int16Array(frames * 2);
       for (let i = 0; i < frames; i++) {
-        const l = Math.max(-1, Math.min(1, ch0[i] || 0));
-        const r = Math.max(-1, Math.min(1, ch1[i] || 0));
-        out[i * 2] = l < 0 ? l * 0x8000 : l * 0x7fff;
-        out[i * 2 + 1] = r < 0 ? r * 0x8000 : r * 0x7fff;
+        const rawL = ch0[i];
+        const rawR = ch1[i];
+        const l = Number.isFinite(rawL) ? Math.max(-1, Math.min(1, rawL)) : 0;
+        const r = Number.isFinite(rawR) ? Math.max(-1, Math.min(1, rawR)) : 0;
+        pcmInt16[i * 2] = l < 0 ? l * 0x8000 : l * 0x7fff;
+        pcmInt16[i * 2 + 1] = r < 0 ? r * 0x8000 : r * 0x7fff;
       }
-      const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
-      api.writeNativeAudioPcm?.(channel, bytes);
+      api.writeNativeAudioPcm?.(channel, pcmBytes);
     };
 
     sourceNode.connect(processorNode);
     processorNode.connect(silentGain);
     silentGain.connect(audioCtx.destination);
 
+    // Watchdog: auto-resume AudioContext if Windows suspends it on HDMI/DP audio endpoint switch
+    const onStateChange = () => {
+      if (this.running && audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+    };
+    audioCtx.addEventListener('statechange', onStateChange);
+
+    // Hot-plug recovery: if a USB headset/mic briefly disconnects mid-recording, re-acquire default/target mic automatically
+    const bindMicHotplug = (streamToWatch: MediaStream) => {
+      if (channel !== 'mic') return;
+      const track = streamToWatch.getAudioTracks()[0];
+      if (!track) return;
+      track.addEventListener(
+        'ended',
+        () => {
+          if (!this.running) return;
+          window.setTimeout(async () => {
+            if (!this.running) return;
+            try {
+              const replacement = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  deviceId: micDeviceId ? { ideal: micDeviceId } : undefined,
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                  channelCount: { ideal: 2 },
+                  sampleRate: { ideal: 48000 },
+                },
+                video: false,
+              });
+              if (!this.running) {
+                replacement.getTracks().forEach((t) => t.stop());
+                return;
+              }
+              if (replacement.getAudioTracks().length > 0) {
+                try {
+                  sourceNode.disconnect();
+                } catch {
+                  // ignore
+                }
+                if (currentOwnsStream) {
+                  currentStream.getTracks().forEach((t) => t.stop());
+                }
+                currentStream = replacement;
+                currentOwnsStream = true;
+                sourceNode = audioCtx.createMediaStreamSource(currentStream);
+                sourceNode.connect(processorNode);
+                const pipeEntry = this.pipes.get(channel);
+                if (pipeEntry) {
+                  pipeEntry.mediaStream = currentStream;
+                  pipeEntry.sourceNode = sourceNode;
+                  pipeEntry.ownsMediaStream = true;
+                }
+                bindMicHotplug(currentStream);
+              }
+            } catch {
+              // Main process comfort-silence watchdog keeps FFmpeg audio clock alive until mic returns
+            }
+          }, 850);
+        },
+        { once: true }
+      );
+    };
+    bindMicHotplug(currentStream);
+
     this.pipes.set(channel, {
       channel,
-      mediaStream,
+      mediaStream: currentStream,
       audioCtx,
       sourceNode,
       processorNode,
       silentGain,
-      ownsMediaStream,
+      ownsMediaStream: currentOwnsStream,
     });
   }
 

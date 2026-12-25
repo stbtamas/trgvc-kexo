@@ -48,16 +48,41 @@ export class ErrorBoundary extends React.Component<
               Studio View Interrupted
             </h1>
             <p className="text-xs text-[#A1A1AA] leading-relaxed">{this.state.message}</p>
-            <button
-              type="button"
-              onClick={() => {
-                this.setState({ hasError: false, message: '' });
-              }}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Return to Kexo</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Return to Kexo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const raw = window.localStorage.getItem('trgvc_capvyr_state_v1');
+                    if (raw) {
+                      const parsed = JSON.parse(raw);
+                      if (parsed && typeof parsed === 'object' && parsed.settings) {
+                        parsed.settings.nativeGpuCaptureCodec = 'h264-8bit';
+                        parsed.settings.nvencProfile = 'safe-gaming';
+                        parsed.settings.hdrToneMapping = 'off';
+                        window.localStorage.setItem('trgvc_capvyr_state_v1', JSON.stringify(parsed));
+                      }
+                    }
+                  } catch {
+                    // ignore if storage JSON itself was invalid
+                  }
+                  window.location.reload();
+                }}
+                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-xs font-medium text-[#D4D4D8] transition-colors"
+              >
+                <span>Reload in Safe Mode</span>
+              </button>
+            </div>
           </div>
         </div>
       );

@@ -239,6 +239,11 @@ import {
 } from './utils/nativeGpuPipeline';
 import { NativeWasapiAudioPipe } from './engine/nativeWasapiAudioPipe';
 import {
+  evaluateMidSessionCrashRecovery,
+  evaluatePreflightDiskCheck,
+  RUNTIME_CRITICAL_AUTO_STOP_MB,
+} from './utils/coreStability';
+import {
   createMatchEventMarker,
   DEFAULT_DISK_QUOTA_CONFIG,
   DEFAULT_HARDWARE_TELEMETRY_CONFIG,
@@ -522,7 +527,12 @@ export default function App() {
     encoderLabel: string;
     filePath?: string;
     remuxToMp4?: boolean;
+    usedFallback?: boolean;
   }>({ active: false, filename: '', encoderLabel: '' });
+  const captureAutoResumeAttemptsRef = useRef(0);
+  const captureAutoResumeTimerRef = useRef<number | null>(null);
+  const captureForceSafeNextRef = useRef(false);
+  const startRecordingNowRef = useRef<() => Promise<void>>(async () => {});
   const [liveEncoderStats, setLiveEncoderStats] = useState<{
     fps: number;
     frames: number;
@@ -734,9 +744,21 @@ export default function App() {
     );
   }, [flashStatus]);
 
-  // Query real available browser/disk storage quota for the Private HUD & Storage Calculator
+  // Query real available OS SSD / browser storage quota for the Private HUD, Stats Bar & Storage Calculator
   useEffect(() => {
     const queryStorage = async () => {
+      const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      if (desktopApi?.isNativeDesktop && desktopApi.queryDiskFreeSpace) {
+        try {
+          const diskRes = await desktopApi.queryDiskFreeSpace(state.settings.recordingFolderPath);
+          if (diskRes?.ok && typeof diskRes.freeBytes === 'number' && diskRes.freeBytes >= 0) {
+            setAvailableStorageBytes(diskRes.freeBytes);
+            return;
+          }
+        } catch {
+          // fall back to navigator.storage
+        }
+      }
       if (navigator.storage && typeof navigator.storage.estimate === 'function') {
         try {
           const est = await navigator.storage.estimate();
@@ -749,8 +771,8 @@ export default function App() {
         }
       }
     };
-    queryStorage();
-  }, [recordings.length]);
+    void queryStorage();
+  }, [recordings.length, state.settings.recordingFolderPath]);
 
   // Persist studio configuration to localStorage
   useEffect(() => {
@@ -845,6 +867,17 @@ export default function App() {
             });
             if (st.totalBytes > 0) {
               setRecordedBytes(st.totalBytes);
+            }
+            if (typeof st.freeDiskBytes === 'number' && st.freeDiskBytes >= 0) {
+              setAvailableStorageBytes(st.freeDiskBytes);
+              const freeMb = st.freeDiskBytes / (1024 * 1024);
+              if (freeMb < RUNTIME_CRITICAL_AUTO_STOP_MB && !autoPausedForDiskRef.current) {
+                autoPausedForDiskRef.current = true;
+                flashStatus(
+                  `SSD reached ${Math.round(freeMb)} MB free — finalizing & saving recording cleanly to prevent corruption.`
+                );
+                void stopRecordingRef.current();
+              }
             }
           }
         } catch {
@@ -1288,6 +1321,26 @@ export default function App() {
               return;
             }
           } else {
+            // Preflight SSD disk space guard: verify target drive has >= 256 MB free before spawning FFmpeg
+            if (desktopApi.queryDiskFreeSpace) {
+              const diskRes = await desktopApi.queryDiskFreeSpace(chosenNativeDir).catch(() => null);
+              if (diskRes?.ok && typeof diskRes.freeBytes === 'number') {
+                setAvailableStorageBytes(diskRes.freeBytes);
+                const preflight = evaluatePreflightDiskCheck({
+                  freeDiskBytes: diskRes.freeBytes,
+                  estimatedBitrateKbps: state.settings.videoBitrateKbps,
+                  lowWarningGb: state.settings.lowDiskWarningGb,
+                });
+                if (!preflight.canStart) {
+                  flashStatus(preflight.reason || 'Insufficient SSD space to start recording.');
+                  return;
+                }
+                if (preflight.level === 'low' && preflight.reason) {
+                  flashStatus(preflight.reason);
+                }
+              }
+            }
+
             // Refresh monitors so ddagrab targets the exact selected monitor & native dimensions
             let monitors = nativeMonitors;
             if (monitors.length === 0 && desktopApi.listMonitors) {
@@ -1417,16 +1470,21 @@ export default function App() {
               nvencProfile: 'safe-gaming',
             });
 
+            const forceSafeThisAttempt = captureForceSafeNextRef.current;
+            captureForceSafeNextRef.current = false;
+
             const nativeRes = await desktopApi.startGpuCapture({
               filename: named.filename,
               directoryPath: chosenNativeDir,
-              ffmpegArgs: plan.ffmpegArgs,
-              fallbackFfmpegArgs: safeFallbackPlan.ffmpegArgs,
+              ffmpegArgs: forceSafeThisAttempt ? safeFallbackPlan.ffmpegArgs : plan.ffmpegArgs,
+              fallbackFfmpegArgs: forceSafeThisAttempt ? undefined : safeFallbackPlan.ffmpegArgs,
               autoRemuxToMp4: containerMode === 'mkv-auto-remux',
+              hybridFaststart: containerMode === 'hybrid-mp4',
               deleteMkvAfterRemux: state.settings.autoDeleteMkvAfterRemux !== false,
             });
             if (nativeRes?.ok) {
-              const activeLabel = nativeRes.usedFallback
+              const usedSafe = Boolean(forceSafeThisAttempt || nativeRes.usedFallback);
+              const activeLabel = usedSafe
                 ? `${safeFallbackPlan.summaryLabel} (Safe Mode)`
                 : plan.summaryLabel;
               nativeGpuCaptureRef.current = {
@@ -1435,6 +1493,7 @@ export default function App() {
                 encoderLabel: activeLabel,
                 filePath: nativeRes.filePath,
                 remuxToMp4: containerMode === 'mkv-auto-remux',
+                usedFallback: usedSafe,
               };
               recordingStartDateRef.current = new Date();
               activeChaptersRef.current = [];
@@ -1618,8 +1677,16 @@ export default function App() {
     state.widgets.timer.enabled,
   ]);
 
+  startRecordingNowRef.current = startRecordingNow;
+
   const handleStartRecording = useCallback(() => {
     if (isRecording || preRollRemainingSec > 0) return;
+    captureAutoResumeAttemptsRef.current = 0;
+    captureForceSafeNextRef.current = false;
+    if (captureAutoResumeTimerRef.current) {
+      window.clearTimeout(captureAutoResumeTimerRef.current);
+      captureAutoResumeTimerRef.current = null;
+    }
     const delay = state.settings.preRollCountdownSec;
     if (!delay || activeTab !== 'studio') {
       void startRecordingNow();
@@ -1644,6 +1711,12 @@ export default function App() {
   }, [activeTab, isRecording, preRollRemainingSec, startRecordingNow, state.settings.preRollCountdownSec]);
 
   const handleStopRecording = useCallback(async () => {
+    if (captureAutoResumeTimerRef.current) {
+      window.clearTimeout(captureAutoResumeTimerRef.current);
+      captureAutoResumeTimerRef.current = null;
+    }
+    captureAutoResumeAttemptsRef.current = 0;
+    captureForceSafeNextRef.current = false;
     if (!isRecording) return;
     const engine = mediaEngineRef.current;
     const duration = Math.max(1, recordDurationRef.current);
@@ -2101,30 +2174,89 @@ export default function App() {
     };
   }, [flashStatus, streamConfig.autoReconnect, streamReconnectStatus]);
 
-  // Cleanly stop recording UI & show the real error if native FFmpeg exits/crashes mid-recording
+  // Rescue crash-safe MKV/Hybrid-MP4/fMP4 footage & auto-resume if FFmpeg exits mid-session (e.g. game fullscreen/HDR DXGI reset)
   useEffect(() => {
     const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
     if (!desktopApi?.isNativeDesktop || !desktopApi.onGpuCaptureStatus) return;
     const unsub = desktopApi.onGpuCaptureStatus((payload) => {
       if (!nativeGpuCaptureRef.current.active || payload.intentional) return;
+      const prevMeta = { ...nativeGpuCaptureRef.current };
+      const prevDuration = Math.max(1, recordDurationRef.current);
+      const prevChapters = [...activeChaptersRef.current];
+      const prevStartDate = recordingStartDateRef.current;
+
       nativeGpuCaptureRef.current = { active: false, filename: '', encoderLabel: '' };
-      void wasapiAudioPipeRef.current?.stop();
+      if (!nativeGpuStreamActiveRef.current) {
+        void wasapiAudioPipeRef.current?.stop();
+      }
       setIsRecording(false);
       setIsPaused(false);
+
+      // Immediately rescue any crash-safe MKV / Hybrid MP4 / fMP4 bytes already flushed to SSD into Library!
+      if (payload.filePath && (payload.totalBytes ?? 0) > 4096) {
+        const gameName = state.settings.activeGameName.trim() || 'Gameplay';
+        const isMp4 = payload.filePath.toLowerCase().endsWith('.mp4');
+        const finalFilename =
+          payload.filePath.split(/[\\/]/).pop() || prevMeta.filename || 'Gameplay_Rescued.mkv';
+        const rescuedItem: RecordingItem = {
+          id: `rec-rescue-${Date.now().toString(36)}`,
+          title: `${gameName} (Auto-Saved Part)`,
+          filename: finalFilename,
+          gameName,
+          createdAt: prevStartDate.toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+          durationSec: prevDuration,
+          sizeBytes: payload.totalBytes || 0,
+          resolution: state.settings.resolution,
+          fps: state.settings.fps,
+          codecLabel: prevMeta.encoderLabel || 'Native GPU',
+          mimeType: isMp4 ? 'video/mp4' : 'video/x-matroska',
+          kind: 'recording',
+          url: buildNativeRecordingPlaybackUrl(
+            typeof window !== 'undefined' ? window.location.origin : '',
+            payload.filePath
+          ),
+          chapters: prevChapters,
+          storageMode: 'direct-disk',
+          savedPathHint: payload.filePath,
+          nativeFilePath: payload.filePath,
+        };
+        setRecordings((prev) => [rescuedItem, ...prev]);
+      }
+
       if (payload.state === 'error') {
-        flashStatus(
-          payload.message
-            ? `Native GPU capture stopped: ${payload.message.slice(0, 140)}`
-            : 'Native GPU capture exited unexpectedly. Try H.264 8-bit Safe Mode in Settings.'
-        );
+        const decision = evaluateMidSessionCrashRecovery({
+          exitCode: payload.code,
+          stderrMessage: payload.message,
+          attemptCount: captureAutoResumeAttemptsRef.current,
+          maxAutoResumes: 2,
+          recordedDurationSec: prevDuration,
+          freeDiskBytes: payload.freeDiskBytes,
+          alreadySafeMode: Boolean(prevMeta.usedFallback || payload.usedFallback),
+        });
+        captureAutoResumeAttemptsRef.current = decision.nextAttemptCount;
+        flashStatus(decision.userMessage);
+        if (decision.shouldAutoResume) {
+          captureForceSafeNextRef.current = decision.forceSafeMode;
+          if (captureAutoResumeTimerRef.current) {
+            window.clearTimeout(captureAutoResumeTimerRef.current);
+          }
+          captureAutoResumeTimerRef.current = window.setTimeout(() => {
+            captureAutoResumeTimerRef.current = null;
+            void startRecordingNowRef.current();
+          }, decision.delayMs);
+        }
       } else {
-        flashStatus('Native GPU capture ended.');
+        flashStatus('Native GPU capture ended — footage saved to Library.');
       }
     });
     return () => {
       unsub?.();
     };
-  }, [flashStatus]);
+  }, [flashStatus, state.settings.activeGameName, state.settings.fps, state.settings.resolution]);
 
   const handleStartBroadcast = useCallback(
     async (testMode: boolean) => {
