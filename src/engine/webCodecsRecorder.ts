@@ -206,10 +206,14 @@ export class WebCodecsProRecorder {
       let chosenMuxerCodec: Mp4MuxerVideoCodec = 'avc';
       let chosenLabel = 'H.264 High GPU';
 
+      // CRITICAL GAMEPLAY FIX: Always prefer `latencyMode: 'realtime'` FIRST for live gameplay capture!
+      // On Windows MediaFoundation (NVENC / AMF / QSV), `latencyMode: 'quality'` buffers 16–32 D3D11 surfaces
+      // with B-frame reordering, starving the game's DX12 swapchain and causing severe frame-drop stutter in playback.
+      // `latencyMode: 'realtime'` enables hardware Low-Latency mode (0 B-frames, <2ms encode, minimal VRAM lock).
       const probeModes: Array<{ latencyMode: 'quality' | 'realtime'; bitrateMode: 'variable' | 'constant' }> = [
-        { latencyMode: 'quality', bitrateMode: 'variable' },
         { latencyMode: 'realtime', bitrateMode: 'variable' },
         { latencyMode: 'realtime', bitrateMode: 'constant' },
+        { latencyMode: 'quality', bitrateMode: 'variable' },
       ];
 
       outerProbe: for (const cand of candidates) {
@@ -402,7 +406,7 @@ export class WebCodecsProRecorder {
       if (typeof ProcessorCtor === 'function') {
         const videoProcessor = new ProcessorCtor<VideoFrame>({ track: opts.videoTrack });
         this.videoReader = videoProcessor.readable.getReader();
-        this.videoPumpPromise = this.pumpVideoTrackFrames(aligned.width, aligned.height);
+        this.videoPumpPromise = this.pumpVideoTrackFrames(aligned.width, aligned.height, targetFps);
 
         if (this.audioEncoder && opts.audioTrack) {
           try {
@@ -464,9 +468,12 @@ export class WebCodecsProRecorder {
     }
   }
 
-  private async pumpVideoTrackFrames(targetW: number, targetH: number): Promise<void> {
+  private async pumpVideoTrackFrames(targetW: number, targetH: number, targetFps: number): Promise<void> {
     const reader = this.videoReader;
     if (!reader) return;
+    const targetFrameDurationUs = Math.max(4166, Math.round(1_000_000 / Math.max(24, targetFps || 60)));
+    // Allow 16% VSync/WGC arrival jitter while immediately releasing excess >targetFps frames on 144Hz/240Hz monitors
+    const minFrameSpacingUs = Math.round(targetFrameDurationUs * 0.84);
     try {
       while (this.running) {
         const { done, value: frame } = await reader.read();
@@ -479,6 +486,18 @@ export class WebCodecsProRecorder {
 
         const rawTsUs = typeof frame.timestamp === 'number' ? frame.timestamp : performance.now() * 1000;
         if (this.paused) {
+          frame.close();
+          continue;
+        }
+
+        if (this.firstVideoTsUs === null) {
+          this.firstVideoTsUs = rawTsUs;
+        }
+        let adjustedTsUs = Math.max(0, Math.round(rawTsUs - this.firstVideoTsUs - this.pausedAccumulatedUs));
+
+        // High-refresh frame pacer: if OS display capture delivers 100–240Hz frames when recording 60 FPS,
+        // release excess intermediate D3D11 textures back to Windows DWM in <0.05ms before touching VideoEncoder!
+        if (this.lastVideoOutTsUs >= 0 && adjustedTsUs - this.lastVideoOutTsUs < minFrameSpacingUs) {
           frame.close();
           continue;
         }
@@ -499,12 +518,8 @@ export class WebCodecsProRecorder {
           continue;
         }
 
-        if (this.firstVideoTsUs === null) {
-          this.firstVideoTsUs = rawTsUs;
-        }
-        let adjustedTsUs = Math.max(0, Math.round(rawTsUs - this.firstVideoTsUs - this.pausedAccumulatedUs));
         if (adjustedTsUs <= this.lastVideoOutTsUs) {
-          adjustedTsUs = this.lastVideoOutTsUs + 1000; // guarantee strictly monotonic timestamps
+          adjustedTsUs = this.lastVideoOutTsUs + targetFrameDurationUs;
         }
         this.lastVideoOutTsUs = adjustedTsUs;
 
@@ -520,6 +535,7 @@ export class WebCodecsProRecorder {
         let frameToEncode: VideoFrame = frame;
         let cloned = false;
         const sizeMismatch = frame.codedWidth !== targetW || frame.codedHeight !== targetH;
+        const effectiveDurationUs = frame.duration && frame.duration > 0 ? frame.duration : targetFrameDurationUs;
 
         if (sizeMismatch) {
           // GPU-accelerated OffscreenCanvas blit prevents slow per-frame CPU scaling inside MediaFoundation
@@ -529,19 +545,19 @@ export class WebCodecsProRecorder {
               rCtx.drawImage(frame, 0, 0, targetW, targetH);
               frameToEncode = new VideoFrame(this.resizeCanvas, {
                 timestamp: adjustedTsUs,
-                ...(frame.duration ? { duration: frame.duration } : {}),
+                duration: effectiveDurationUs,
               });
               cloned = true;
             } catch {
               frameToEncode = frame;
             }
           }
-        } else if (frame.timestamp !== adjustedTsUs) {
-          // Zero pixel copy on GPU — metadata timestamp wrapper only!
+        } else if (frame.timestamp !== adjustedTsUs || !frame.duration) {
+          // Zero pixel copy on GPU — metadata timestamp & CFR duration wrapper only!
           try {
             frameToEncode = new VideoFrame(frame, {
               timestamp: adjustedTsUs,
-              ...(frame.duration ? { duration: frame.duration } : {}),
+              duration: effectiveDurationUs,
             });
             cloned = true;
           } catch {

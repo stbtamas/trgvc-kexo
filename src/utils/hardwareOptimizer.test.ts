@@ -42,15 +42,17 @@ test('computeHardwareTier grades flagship vs ultralight systems accurately', () 
   assert.ok(high.readinessScore > low.readinessScore);
 });
 
-test('computeOptimizationProfile returns safe tailored patches for every goal', () => {
+test('computeOptimizationProfile returns safe 60 FPS tailored patches for every goal', () => {
   const ultra2k = computeOptimizationProfile(MOCK_RTX_HW, 'ultra-2k');
   assert.equal(ultra2k.settingsPatch.resolution, '2560x1440');
   assert.equal(ultra2k.settingsPatch.fps, 60);
-  assert.equal(ultra2k.settingsPatch.cqLevel, 15);
-  assert.equal(ultra2k.settingsPatch.downscaleFilter, 'lanczos');
+  assert.equal(ultra2k.settingsPatch.format, 'hevc-mp4');
+  assert.equal(ultra2k.settingsPatch.cqLevel, 18);
+  assert.equal(ultra2k.settingsPatch.downscaleFilter, 'bicubic');
 
   const esports = computeOptimizationProfile(MOCK_RTX_HW, 'esports-max-fps');
-  assert.equal(esports.settingsPatch.fps, 120);
+  assert.equal(esports.settingsPatch.fps, 60);
+  assert.equal(esports.settingsPatch.resolution, '2560x1440');
   assert.equal(esports.settingsPatch.hardwareEncoder, 'nvenc');
 
   const cinematic = computeOptimizationProfile(MOCK_RTX_HW, 'cinematic-4k');

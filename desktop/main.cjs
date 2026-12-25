@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.17.2';
+const APP_VERSION = '2.17.3';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -1677,9 +1677,11 @@ function startHudTopmostHeartbeat() {
   hudTopmostTimer = setInterval(() => {
     if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
       hudWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-      hudWindow.setIgnoreMouseEvents(true, { forward: true });
+      // Do NOT pass `{ forward: true }`: Electron implements `forward: true` on Windows with a 100Hz
+      // Win32 cursor-polling timer that spikes main-thread CPU during 1000Hz-8000Hz gaming mouse input!
+      hudWindow.setIgnoreMouseEvents(true);
     }
-  }, 15000);
+  }, 30000);
 }
 
 function stopHudTopmostHeartbeat() {
@@ -1732,8 +1734,9 @@ function startGameDetectionLoop() {
         activeGpuStreamStats.active ||
         (liveState && (liveState.isRecording || liveState.isLive))
     );
-    // Fast lightweight CSV tasklist (<10ms, zero DWM locks): 5s while capturing, 3s idle so HUD hides promptly on game exit
-    const nextDelayMs = isCapturingNow ? 5000 : 3000;
+    // Fast lightweight CSV tasklist (<10ms, zero DWM locks): 12s while capturing to minimize Win32 process spawns
+    // during high-FPS gameplay, 3s idle so HUD hides promptly on game exit.
+    const nextDelayMs = isCapturingNow ? 12000 : 3000;
     gameDetectTimer = setTimeout(scan, nextDelayMs);
   };
 
@@ -1928,9 +1931,11 @@ function syncHudWindow() {
   }
   const win = ensureHudWindow();
   positionHudWindow();
-  win.setIgnoreMouseEvents(true);
-  win.setAlwaysOnTop(true, 'screen-saver', 1);
   if (!win.isVisible()) {
+    // Only invoke Win32 SetWindowPos(HWND_TOPMOST) & WS_EX_TRANSPARENT when transitioning to visible
+    // (calling setAlwaysOnTop every 1s breaks DWM Independent Flip / MPO and causes 1Hz micro-stutters in >120 FPS games).
+    win.setIgnoreMouseEvents(true);
+    win.setAlwaysOnTop(true, 'screen-saver', 1);
     win.showInactive();
     win.setIgnoreMouseEvents(true);
   }
@@ -2925,13 +2930,18 @@ function setupIpcHandlers() {
         socket: null,
         pendingChunks: [],
         pendingBytes: 0,
+        connectTimeMs: 0,
+        totalFramesWritten: 0,
         lastPcmTs: Date.now(),
         keepaliveTimer: null,
       };
       const server = net.createServer((socket) => {
         socket.setNoDelay(true);
+        const now = Date.now();
         entry.socket = socket;
-        entry.lastPcmTs = Date.now();
+        entry.connectTimeMs = now;
+        entry.totalFramesWritten = 0;
+        entry.lastPcmTs = now;
         // Discard any pre-connection PCM chunks buffered while FFmpeg was spawning so audio sample 0
         // (PTS = 0.000s) starts at the exact instant FFmpeg connects and initializes ddagrab!
         entry.pendingChunks = [];
@@ -2944,19 +2954,28 @@ function setupIpcHandlers() {
         });
       });
       entry.server = server;
-      // Disconnect-only comfort silence (>= 950ms without audio packets): prevents false extra-sample
-      // injection during brief DX12 jitter while keeping FFmpeg alive if a USB headset/mic unplugs!
+      // Continuous 1.0x wall-clock 48kHz stereo PCM pacer: Windows WASAPI loopback pauses callbacks
+      // whenever game audio is completely silent, which otherwise starves FFmpeg's MP4 muxer interleave
+      // queue and stalls ddagrab video capture. Whenever real PCM pauses >= 45ms, fill exact wall-clock
+      // deficit frames at 48,000 Hz so A/V muxing stays locked at 1.00x realtime with zero drift.
       entry.keepaliveTimer = setInterval(() => {
         try {
-          if (!entry.socket || entry.socket.destroyed) return;
+          if (!entry.socket || entry.socket.destroyed || entry.connectTimeMs <= 0) return;
           const now = Date.now();
-          if (now - entry.lastPcmTs >= 950 && entry.socket.writableLength <= 64 * 1024) {
-            entry.socket.write(COMFORT_SILENCE_20MS_48K_STEREO);
+          if (now - entry.lastPcmTs < 45) return;
+          const expectedFrames = Math.floor(((now - entry.connectTimeMs) * 48000) / 1000);
+          const deficitFrames = expectedFrames - entry.totalFramesWritten;
+          if (deficitFrames >= 480 && entry.socket.writableLength <= 128 * 1024) {
+            const fillFrames = Math.min(deficitFrames, 4800);
+            const silenceBuf =
+              fillFrames === 960 ? COMFORT_SILENCE_20MS_48K_STEREO : Buffer.alloc(fillFrames * 4);
+            entry.socket.write(silenceBuf);
+            entry.totalFramesWritten += fillFrames;
           }
         } catch {
           // ignore transient socket keepalive errors
         }
-      }, 40);
+      }, 20);
       server.on('error', (err) => {
         if (entry.keepaliveTimer) {
           clearInterval(entry.keepaliveTimer);
@@ -2995,11 +3014,24 @@ function setupIpcHandlers() {
       const alignedLen = rawBuf.length - (rawBuf.length % 4);
       if (alignedLen <= 0) return;
       const buf = alignedLen === rawBuf.length ? rawBuf : rawBuf.subarray(0, alignedLen);
-      entry.lastPcmTs = Date.now();
+      const now = Date.now();
+      entry.lastPcmTs = now;
       if (entry.socket && !entry.socket.destroyed) {
         // 384 KB = ~2.0s of 48kHz stereo PCM headroom so transient SSD/OS stalls never drop audio packets
         if (entry.socket.writableLength > 384 * 1024) return;
-        entry.socket.write(buf);
+        let outBuf = buf;
+        if (entry.connectTimeMs > 0) {
+          const expectedFrames = Math.floor(((now - entry.connectTimeMs) * 48000) / 1000);
+          const maxAllowedFrames = expectedFrames + 7200; // cap burst lead at +150ms
+          const allowedNewFrames = maxAllowedFrames - entry.totalFramesWritten;
+          if (allowedNewFrames <= 0) return;
+          const framesInBuf = outBuf.length >> 2;
+          if (framesInBuf > allowedNewFrames) {
+            outBuf = outBuf.subarray(outBuf.length - allowedNewFrames * 4);
+          }
+        }
+        entry.socket.write(outBuf);
+        entry.totalFramesWritten += outBuf.length >> 2;
       } else {
         entry.pendingChunks.push(buf);
         entry.pendingBytes += buf.length;
@@ -3839,10 +3871,19 @@ function setupIpcHandlers() {
       const lastResortArgs = opts?.lastResortFfmpegArgs ? sanitizeArgs(opts.lastResortFfmpegArgs) : null;
 
       const parseTargetFpsFromArgs = (argsList) => {
-        const rIdx = Array.isArray(argsList) ? argsList.lastIndexOf('-r') : -1;
-        if (rIdx >= 0 && argsList[rIdx + 1]) {
-          const parsed = Number.parseInt(argsList[rIdx + 1], 10);
-          if (Number.isFinite(parsed) && parsed >= 24 && parsed <= 240) return parsed;
+        if (Array.isArray(argsList)) {
+          const rIdx = argsList.lastIndexOf('-r');
+          if (rIdx >= 0 && argsList[rIdx + 1]) {
+            const parsed = Number.parseInt(argsList[rIdx + 1], 10);
+            if (Number.isFinite(parsed) && parsed >= 24 && parsed <= 240) return parsed;
+          }
+          for (const arg of argsList) {
+            const m = typeof arg === 'string' && arg.match(/framerate=(\d+)/);
+            if (m && m[1]) {
+              const parsed = Number.parseInt(m[1], 10);
+              if (Number.isFinite(parsed) && parsed >= 24 && parsed <= 240) return parsed;
+            }
+          }
         }
         return 60;
       };
@@ -3940,12 +3981,18 @@ function setupIpcHandlers() {
                     ) {
                       measured = attemptTargetFps;
                     }
+                    const prevReportedFps = activeGpuCaptureStats.fps;
                     activeGpuCaptureFpsTracker.instFps = Math.max(1, Math.min(240, Math.round(measured)));
                     activeGpuCaptureFpsTracker.lastFrames = n;
                     activeGpuCaptureFpsTracker.lastTs = now;
                     activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
                     activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
-                    if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
+                    if (
+                      activeGpuCaptureStats.fps !== prevReportedFps &&
+                      hudWindow &&
+                      !hudWindow.isDestroyed() &&
+                      hudWindow.isVisible()
+                    ) {
                       syncHudWindow();
                     }
                   }

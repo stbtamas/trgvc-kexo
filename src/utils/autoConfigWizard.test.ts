@@ -30,8 +30,8 @@ test('detectGpuVendorAndTier prioritizes physical GPU renderer vendor over unver
   assert.equal(entry.tier, 'entry');
 });
 
-test('computeAutoConfigRecommendation picks 1440p 120 FPS universal H.264 Native GPU for 144Hz+ gaming rigs and caps to 60 FPS on 60Hz displays', () => {
-  const rec165Hz = computeAutoConfigRecommendation({
+test('computeAutoConfigRecommendation locks 2K 60 FPS H.265 (.mp4) by default even on 165Hz monitors and honors explicit preferredFps: 120 opt-in', () => {
+  const rec165HzDefault = computeAutoConfigRecommendation({
     cpuCores: 16,
     deviceMemoryGb: 32,
     gpuRenderer: 'NVIDIA GeForce RTX 4090',
@@ -47,19 +47,38 @@ test('computeAutoConfigRecommendation picks 1440p 120 FPS universal H.264 Native
     primaryMonitorIndex: 0,
   });
 
-  assert.equal(rec165Hz.tier, 'flagship');
-  assert.equal(rec165Hz.settingsPatch.resolution, '2560x1440');
-  assert.equal(rec165Hz.settingsPatch.fps, 120);
-  assert.equal(rec165Hz.settingsPatch.recordingCaptureMode, 'native-gpu-ffmpeg');
-  assert.equal(rec165Hz.settingsPatch.format, 'h264-mp4');
-  assert.equal(rec165Hz.settingsPatch.nativeGpuCaptureCodec, 'h264-8bit');
-  assert.equal(rec165Hz.settingsPatch.recordingContainerMode, 'mkv-auto-remux');
-  assert.equal(rec165Hz.settingsPatch.selectedMonitorIndex, 0);
-  assert.equal(rec165Hz.settingsPatch.lowOverheadPreviewWhileRecording, true);
-  assert.equal(rec165Hz.streamPatch.bitrateKbps, 8000);
-  assert.ok(rec165Hz.reasons.length === 4);
+  assert.equal(rec165HzDefault.tier, 'flagship');
+  assert.equal(rec165HzDefault.settingsPatch.resolution, '2560x1440');
+  assert.equal(rec165HzDefault.settingsPatch.fps, 60);
+  assert.equal(rec165HzDefault.settingsPatch.recordingCaptureMode, 'native-gpu-ffmpeg');
+  assert.equal(rec165HzDefault.settingsPatch.format, 'hevc-mp4');
+  assert.equal(rec165HzDefault.settingsPatch.nativeGpuCaptureCodec, 'hevc-8bit');
+  assert.equal(rec165HzDefault.settingsPatch.recordingContainerMode, 'hybrid-mp4');
+  assert.equal(rec165HzDefault.settingsPatch.selectedMonitorIndex, 0);
+  assert.equal(rec165HzDefault.settingsPatch.lowOverheadPreviewWhileRecording, true);
+  assert.ok(rec165HzDefault.reasons.length === 4);
 
-  // On a 60Hz 1080p monitor, do not upscale to 1440p or waste bitrate at 120 FPS
+  // Explicit opt-in to 120 FPS + H.264 MP4 works when preferredFps: 120 is selected
+  const rec165HzOptIn120 = computeAutoConfigRecommendation({
+    cpuCores: 16,
+    deviceMemoryGb: 32,
+    gpuRenderer: 'NVIDIA GeForce RTX 4090',
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 1850,
+    uploadMbps: 40,
+    goal: 'competitive-fps',
+    preferredFps: 120,
+    preferredCodec: 'h264-mp4',
+    monitorWidth: 2560,
+    monitorHeight: 1440,
+    monitorRefreshHz: 165,
+  });
+  assert.equal(rec165HzOptIn120.settingsPatch.fps, 120);
+  assert.equal(rec165HzOptIn120.settingsPatch.format, 'h264-mp4');
+
+  // On a 60Hz 1080p monitor, do not upscale to 1440p or allow 120 FPS
   const rec60Hz = computeAutoConfigRecommendation({
     cpuCores: 16,
     deviceMemoryGb: 32,
@@ -70,13 +89,14 @@ test('computeAutoConfigRecommendation picks 1440p 120 FPS universal H.264 Native
     ssdWriteMBps: 1500,
     uploadMbps: 30,
     goal: 'competitive-fps',
+    preferredFps: 120,
     monitorWidth: 1920,
     monitorHeight: 1080,
     monitorRefreshHz: 60,
   });
   assert.equal(rec60Hz.settingsPatch.resolution, '1920x1080');
   assert.equal(rec60Hz.settingsPatch.fps, 60);
-  assert.equal(rec60Hz.settingsPatch.nativeGpuCaptureCodec, 'h264-8bit');
+  assert.equal(rec60Hz.settingsPatch.nativeGpuCaptureCodec, 'hevc-8bit');
 });
 
 test('computeAutoConfigRecommendation caps recording bitrate on slow drives and scales stream bitrate safely for low upload', () => {

@@ -63,7 +63,9 @@ test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args o
   assert.ok(plan.ffmpegArgs.includes('-bf'));
   assert.ok(plan.ffmpegArgs.includes('p1'));
   assert.ok(plan.ffmpegArgs.includes('-fps_mode'));
-  assert.ok(plan.ffmpegArgs.includes('cfr'));
+  assert.ok(plan.ffmpegArgs.includes('vfr'));
+  // CRITICAL: ddagrab VRAM output must NOT pass output `-r`, which triggers FFmpeg software auto_scale crashes on D3D11 surfaces!
+  assert.equal(plan.ffmpegArgs.includes('-r'), false);
   // Zero-copy VRAM path for ddagrab + NVENC must NOT perform CPU hwdownload or lanczos scaling
   const fcIdx = plan.ffmpegArgs.indexOf('-filter_complex');
   assert.ok(fcIdx >= 0);
@@ -326,5 +328,46 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
   const tagIdx = plan.ffmpegArgs.indexOf('-tag:v');
   assert.ok(tagIdx > 0, 'Expected -tag:v hvc1 flag for HEVC .mp4');
   assert.equal(plan.ffmpegArgs[tagIdx + 1], 'hvc1');
+  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-filter_complex_threads') + 1], '1');
+  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-surfaces') + 1], '8');
+  assert.equal(plan.ffmpegArgs[plan.ffmpegArgs.indexOf('-zerolatency') + 1], '1');
+
+  const amfPlan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['hevc_amf', 'h264_amf'],
+    preferredCodec: 'hevc-8bit',
+    supportsDdagrab: true,
+    gameAudioPort: 49300,
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 28000,
+    cqLevel: 20,
+    outputPath: 'D:\\Captures\\AMF_2K60.mp4',
+    crashSafeFragmented: true,
+  });
+  assert.equal(amfPlan.encoder, 'hevc_amf');
+  assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-quality') + 1], 'speed');
+  assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-aac_coder') + 1], 'fast');
+  assert.equal(amfPlan.ffmpegArgs[amfPlan.ffmpegArgs.indexOf('-filter_complex_threads') + 1], '1');
+
+  const qsvPlan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['hevc_qsv', 'h264_qsv'],
+    preferredCodec: 'hevc-8bit',
+    supportsDdagrab: true,
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 28000,
+    cqLevel: 20,
+    outputPath: 'D:\\Captures\\QSV_2K60.mp4',
+    crashSafeFragmented: true,
+  });
+  assert.equal(qsvPlan.encoder, 'hevc_qsv');
+  assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-low_power') + 1], '1');
+  assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-async_depth') + 1], '2');
+  assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-bf') + 1], '0');
+  assert.equal(qsvPlan.ffmpegArgs.includes('-global_quality'), false);
 });
 

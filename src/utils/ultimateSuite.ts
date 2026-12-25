@@ -92,6 +92,7 @@ export function buildNativeGpuCapturePlan(opts: {
   availableEncoders: string[];
   preferredCodec: NativeGpuCaptureCodec;
   supportsDdagrab?: boolean;
+  supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
   forceSafeCpuScale?: boolean;
   forceGdigrab?: boolean;
@@ -166,7 +167,7 @@ export function buildNativeGpuCapturePlan(opts: {
     '-progress',
     'pipe:1',
     '-stats_period',
-    '0.5',
+    '1.0',
     '-y',
   ];
 
@@ -181,38 +182,55 @@ export function buildNativeGpuCapturePlan(opts: {
     threeTrack: Boolean(opts.threeTrackAudio),
   });
 
-  // Explicit D3D11VA hardware device keeps Windows DXGI ddagrab frames 100% inside GPU VRAM!
-  if (captureBackend === 'ddagrab') {
-    args.push('-init_hw_device', 'd3d11va=d3d', '-filter_hw_device', 'd3d');
-  }
-
-  // Input streams MUST precede filter_complex and output mappings in FFmpeg
-  args.push(...audioPlan.inputArgs);
-
   const videoInputIndex = audioPlan.trackCount;
   const hdrFilterSuffix = hdrSpec.videoFilterAppend ? `,${hdrSpec.videoFilterAppend}` : '';
   let usesGpuVramScaling = false;
   let staysInVram = false;
 
+  const ddagrabGraph =
+    captureBackend === 'ddagrab'
+      ? buildDdagrabFilterGraph({
+          monitorIndex,
+          fps: safeFps,
+          targetWidth: safeW,
+          targetHeight: safeH,
+          sourceWidth: opts.sourceWidth,
+          sourceHeight: opts.sourceHeight,
+          encoder,
+          bitDepth: effectiveBitDepth,
+          pixelFormat,
+          supportsScaleD3d11: opts.supportsScaleD3d11,
+          supportsScaleCuda: opts.supportsScaleCuda,
+          forceSafeCpuScale: opts.forceSafeCpuScale,
+          hdrFilterSuffix: hdrSpec.videoFilterAppend,
+          outputPadLabel: 'vout',
+        })
+      : null;
+
+  // Explicit D3D11VA hardware device (+ derived CUDA context only when scale_cuda is active) keeps DXGI ddagrab frames 100% inside GPU VRAM!
   if (captureBackend === 'ddagrab') {
-    const graph = buildDdagrabFilterGraph({
-      monitorIndex,
-      fps: safeFps,
-      targetWidth: safeW,
-      targetHeight: safeH,
-      sourceWidth: opts.sourceWidth,
-      sourceHeight: opts.sourceHeight,
-      encoder,
-      bitDepth: effectiveBitDepth,
-      pixelFormat,
-      supportsScaleCuda: opts.supportsScaleCuda,
-      forceSafeCpuScale: opts.forceSafeCpuScale,
-      hdrFilterSuffix: hdrSpec.videoFilterAppend,
-      outputPadLabel: 'vout',
-    });
-    usesGpuVramScaling = graph.usesGpuVramScaling;
-    staysInVram = graph.staysInVram;
-    args.push('-filter_complex', graph.filterGraph);
+    args.push('-init_hw_device', 'd3d11va=d3d');
+    if (ddagrabGraph?.usesCudaDerive) {
+      args.push('-init_hw_device', 'cuda=cuda@d3d');
+    }
+    args.push('-filter_hw_device', 'd3d');
+  }
+
+  // Input streams MUST precede filter_complex and output mappings in FFmpeg
+  args.push(...audioPlan.inputArgs);
+
+  if (captureBackend === 'ddagrab' && ddagrabGraph) {
+    usesGpuVramScaling = ddagrabGraph.usesGpuVramScaling;
+    staysInVram = ddagrabGraph.staysInVram;
+    const filterThreads = staysInVram ? '1' : '2';
+    args.push(
+      '-filter_threads',
+      filterThreads,
+      '-filter_complex_threads',
+      filterThreads,
+      '-filter_complex',
+      ddagrabGraph.filterGraph
+    );
     args.push('-map', '[vout]');
     for (let i = 0; i < audioPlan.trackCount; i++) {
       args.push('-map', `${i}:a:0`);
@@ -282,6 +300,8 @@ export function buildNativeGpuCapturePlan(opts: {
       'aresample=async=1',
       '-c:a',
       'aac',
+      '-aac_coder',
+      'fast',
       '-b:a',
       '320k',
       '-ar',
@@ -314,7 +334,7 @@ export function buildNativeGpuCapturePlan(opts: {
         '-usage',
         'transcoding',
         '-quality',
-        'balanced',
+        'speed',
         '-rc',
         'cqp',
         '-qp_i',
@@ -327,14 +347,19 @@ export function buildNativeGpuCapturePlan(opts: {
         '-usage',
         'transcoding',
         '-quality',
-        'balanced',
+        'speed',
         '-rc',
         'vbr_peak',
         '-b:v',
         `${safeBitrate}k`,
         '-maxrate',
-        `${Math.round(safeBitrate * 1.4)}k`
+        `${Math.round(safeBitrate * 1.35)}k`,
+        '-bufsize',
+        `${safeBitrate * 2}k`
       );
+    }
+    if (encoder === 'h264_amf') {
+      args.push('-bf', '0');
     }
   } else if (encoder.endsWith('_qsv')) {
     if (useCqp) {
@@ -343,6 +368,10 @@ export function buildNativeGpuCapturePlan(opts: {
         'veryfast',
         '-low_power',
         '1',
+        '-async_depth',
+        '2',
+        '-bf',
+        '0',
         '-global_quality',
         String(safeCq),
         '-look_ahead',
@@ -354,12 +383,16 @@ export function buildNativeGpuCapturePlan(opts: {
         'veryfast',
         '-low_power',
         '1',
-        '-global_quality',
-        String(safeCq),
+        '-async_depth',
+        '2',
+        '-bf',
+        '0',
         '-b:v',
         `${safeBitrate}k`,
         '-maxrate',
-        `${Math.round(safeBitrate * 1.4)}k`
+        `${Math.round(safeBitrate * 1.35)}k`,
+        '-bufsize',
+        `${safeBitrate * 2}k`
       );
     }
   } else if (encoder.endsWith('_videotoolbox')) {
@@ -384,8 +417,15 @@ export function buildNativeGpuCapturePlan(opts: {
     );
   }
 
-  // Modern FFmpeg -fps_mode cfr replaces deprecated -vsync cfr for rock-solid constant frame pacing
-  args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
+  // CRITICAL: When `ddagrab` is active, `ddagrab=...:framerate=${safeFps}` ALREADY clocks frames at `${safeFps}` inside D3D11!
+  // Passing `-r ${safeFps}` on a raw D3D11/CUDA `[vout]` pad makes FFmpeg 6/7 auto-insert a software `fps`/`auto_scale`
+  // filter that crashes D3D11 format negotiation (causing fallback to 5 FPS gdigrab), and `-fps_mode cfr` stalls live
+  // TCP PCM audio muxing. Use `-fps_mode vfr` for ddagrab so 60 FPS GPU frames stream smoothly without muxer stalls!
+  if (captureBackend === 'ddagrab') {
+    args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'vfr');
+  } else {
+    args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
+  }
 
   if (hdrSpec.colorArgs.length > 0) {
     if (effectiveBitDepth === 10 && (encoder.startsWith('hevc_') || encoder.startsWith('av1_'))) {

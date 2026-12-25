@@ -5,10 +5,10 @@
     <strong>TRGVC Native Broadcast Suite · 8K 120 FPS GPU Gameplay Recorder, 2K60 Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.17.0-E11D48?style=flat-square" alt="Version v2.17.0" />
-    <img src="https://img.shields.io/badge/Engine-Native_GPU_DXGI_%7C_OBS_NVENC_%7C_AudioWorklet_WASAPI-10B981?style=flat-square" alt="Native GPU Capture Engine" />
+    <img src="https://img.shields.io/badge/Version-v2.17.3-E11D48?style=flat-square" alt="Version v2.17.3" />
+    <img src="https://img.shields.io/badge/Engine-Native_GPU_DXGI_%7C_2K60_H.265_MP4_%7C_AudioWorklet_WASAPI-10B981?style=flat-square" alt="Native GPU Capture Engine" />
     <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
-    <img src="https://img.shields.io/badge/Tests-200_Passing-A78BFA?style=flat-square" alt="200 Unit Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-205+_Passing-A78BFA?style=flat-square" alt="205+ Unit Tests Passing" />
   </p>
   <p>
     <a href="./DOCS.md"><strong>Documentation (DOCS.md)</strong></a> ·
@@ -21,13 +21,13 @@
 
 ## Overview
 
-**Kexo Studio** is a native-first, obsidian-styled gameplay recorder, 2K 60 FPS live broadcast studio, studio audio mixer, and instant post-production suite built for creators in the **TRGVC** ecosystem. Capture **60–120 FPS hardware-encoded footage up to 8K** directly from GPU VRAM, broadcast via **Enhanced RTMP (HEVC / AV1)** or **SRT**, record **bit-perfect zero-setup native WASAPI 3-track audio**, monitor live frame-times on an **invisible click-through in-game HUD**, control scenes from a **zero-login Phone QR Stream Deck**, and finish clips with **~1s lossless trimming**, **16:9 / 9:16 thumbnails**, and **Discord `<10 MB` compression**—all from one standalone desktop app for **Windows, macOS, and Linux**.
+**Kexo Studio** is a native-first, obsidian-styled gameplay recorder, 2K 60 FPS H.265 (`.mp4`) live broadcast studio, studio audio mixer, and instant post-production suite built for creators in the **TRGVC** ecosystem. Capture **locked 2K 60 FPS H.265 / HEVC (`.mp4`) hardware-encoded footage** (with optional opt-in 120 FPS up to 8K) directly from GPU VRAM with zero DX12 swapchain contention, broadcast via **Enhanced RTMP (HEVC / AV1)** or **SRT**, record **bit-perfect zero-setup native WASAPI 3-track audio**, monitor live frame-times on an **in-game-only click-through HUD**, control scenes from a **zero-login Phone QR Stream Deck**, and finish clips with **~1s lossless trimming**, **16:9 / 9:16 thumbnails**, and **Discord `<10 MB` compression**—all from one standalone desktop app for **Windows, macOS, and Linux**.
 
 For complete setup guides, hardware encoder tuning, hotkeys, and troubleshooting, read the **[Official Documentation (`DOCS.md`)](./DOCS.md)** (also served interactively at `/docs.html`).
 
 ---
 
-## Core Platform Capabilities (v2.17.0)
+## Core Platform Capabilities (v2.17.3)
 
 ### 1. Native-Only Full-Hardware PC Capture & OBS v32 Engine Architecture
 - **Zero-Overhead GPU Pipeline**: Bypasses browser canvas and MediaRecorder bottlenecks completely on Desktop, capturing directly via Windows **DXGI (`ddagrab`)**, **NVIDIA NVENC**, **AMD AMF**, **Intel QSV**, **Apple VideoToolbox**, and **VA-API / AV1** up to **8K 120 FPS** with expanded **`-extra_hw_frames 16`** VRAM surface pools.

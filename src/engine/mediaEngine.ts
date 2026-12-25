@@ -1065,7 +1065,7 @@ export class StudioMediaEngine {
       const rawAudioConstraints = buildRawDesktopAudioConstraints(isNativeDesktop);
       const displayOpts = {
         video: {
-          frameRate: { ideal: targetFps, max: Math.max(120, targetFps) },
+          frameRate: { ideal: targetFps, max: targetFps },
           width: { ideal: targetW, max: Math.max(3840, targetW) },
           height: { ideal: targetH, max: Math.max(2160, targetH) },
         },

@@ -63,12 +63,15 @@ test('buildHardwareSmartPresets builds 4 hardware-tailored presets with Optimal 
   assert.equal(presets[0].recordingPreset.settings.downscaleFilter, 'bilinear');
   assert.equal(presets[0].recordingPreset.settings.cqLevel, 20);
   assert.equal(presets[1].id, 'smart-competitive');
-  assert.equal(presets[1].fps, 120);
-  assert.equal(presets[1].recordingPreset.settings.format, 'h264-mp4');
+  assert.equal(presets[1].fps, 60);
+  assert.equal(presets[1].recordingPreset.settings.fps, 60);
+  assert.equal(presets[1].recordingPreset.settings.format, 'hevc-mp4');
   assert.equal(presets[2].id, 'smart-quality');
-  assert.equal(presets[2].recordingPreset.settings.format, 'av1-webm');
-  assert.equal(presets[2].recordingPreset.settings.nativeGpuCaptureCodec, 'av1-8bit');
+  assert.equal(presets[2].fps, 60);
+  assert.equal(presets[2].recordingPreset.settings.format, 'hevc-mp4');
+  assert.equal(presets[2].recordingPreset.settings.nativeGpuCaptureCodec, 'hevc-8bit');
   assert.equal(presets[3].id, 'smart-compact');
+  assert.equal(presets[3].fps, 60);
   assert.equal(presets[3].recordingPreset.settings.format, 'h264-mp4');
 });
 

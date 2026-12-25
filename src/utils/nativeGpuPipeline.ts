@@ -106,11 +106,12 @@ export function buildDdagrabFilterGraph(opts: {
   encoder: NativeGpuEncoderId;
   bitDepth: 8 | 10;
   pixelFormat: 'nv12' | 'p010le' | 'yuv420p';
+  supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
   forceSafeCpuScale?: boolean;
   hdrFilterSuffix?: string | null;
   outputPadLabel?: string;
-}): { filterGraph: string; usesGpuVramScaling: boolean; staysInVram: boolean } {
+}): { filterGraph: string; usesGpuVramScaling: boolean; staysInVram: boolean; usesCudaDerive?: boolean } {
   const safeMonitor = Math.max(0, Math.min(8, Math.floor(opts.monitorIndex || 0)));
   const safeFps = Math.max(24, Math.min(240, Math.round(opts.fps || 60)));
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.targetWidth || 2560) & ~1));
@@ -124,33 +125,49 @@ export function buildDdagrabFilterGraph(opts: {
   );
   const hdrSuffix = opts.hdrFilterSuffix ? `,${opts.hdrFilterSuffix.replace(/^,/, '')}` : '';
   const isNvenc = opts.encoder.endsWith('_nvenc');
+  const isAmf = opts.encoder.endsWith('_amf');
+  // Both NVIDIA NVENC (8/10-bit) and AMD AMF (8-bit D3D11 InitDX11) accept AV_PIX_FMT_D3D11 directly in VRAM
+  const supportsDirectD3d11 = isNvenc || (isAmf && opts.bitDepth === 8);
 
-  // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
-  // CRITICAL: `setpts=PTS-STARTPTS` is metadata-only in FFmpeg (zero VRAM download!) and rebases
+  // Best case 1: Native resolution on NVENC or 8-bit AMF with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
+  // `setpts=PTS-STARTPTS` is metadata-only in FFmpeg (zero VRAM download!) and rebases
   // ddagrab's Windows QPC boot-uptime timestamps to 0.000s so video & PCM audio start in exact lockstep.
-  if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
+  if (supportsDirectD3d11 && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: false,
       staysInVram: true,
+      usesCudaDerive: false,
     };
   }
 
-  // Best case 2: Resizing on NVIDIA GPU -> keep frame in VRAM via CUDA hwmap + low-cost bilinear scale_cuda
+  // Best case 2: Resizing directly in D3D11 VRAM via `scale_d3d11` (zero CUDA context derivation or PCIe copy needed!)
+  if (supportsDirectD3d11 && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
+    return {
+      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},scale_d3d11=width=${safeW}:height=${safeH},setpts=PTS-STARTPTS[${outLabel}]`,
+      usesGpuVramScaling: true,
+      staysInVram: true,
+      usesCudaDerive: false,
+    };
+  }
+
+  // Best case 3: Resizing on NVIDIA GPU via CUDA hwmap + low-cost bilinear scale_cuda
   if (isNvenc && needsScale && opts.supportsScaleCuda && !hdrSuffix && !opts.forceSafeCpuScale) {
     const cudaFmt = opts.bitDepth === 10 ? 'p010le' : 'nv12';
     return {
       filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear,setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
       staysInVram: true,
+      usesCudaDerive: true,
     };
   }
 
-  // Safe fallback for AMD AMF, Intel QSV, HDR tone-mapping, Safe Mode retry, or builds without scale_cuda
+  // Safe DXGI hardware capture + fast async DMA download for AMD AMF, Intel QSV, HDR tone-mapping, or Tier 2 DXGI Safe Mode
   return {
     filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
     usesGpuVramScaling: false,
     staysInVram: false,
+    usesCudaDerive: false,
   };
 }
 
@@ -282,6 +299,7 @@ export function buildNativeGpuStreamPlan(opts: {
   platform: 'win32' | 'darwin' | 'linux' | string;
   availableEncoders: string[];
   supportsDdagrab?: boolean;
+  supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
   monitorIndex?: number;
   sourceWidth?: number;
@@ -348,34 +366,45 @@ export function buildNativeGpuStreamPlan(opts: {
     '1.0',
   ];
 
+  let usesGpuVramScaling = false;
+  let staysInVram = false;
+  const hasMultipleAudioInputs = audioPlan.trackCount > 1;
+  const filterSegments: string[] = [];
+
+  const precomputedGraph =
+    captureBackend === 'ddagrab'
+      ? buildDdagrabFilterGraph({
+          monitorIndex,
+          fps: safeFps,
+          targetWidth: safeW,
+          targetHeight: safeH,
+          sourceWidth: opts.sourceWidth,
+          sourceHeight: opts.sourceHeight,
+          encoder,
+          bitDepth: 8,
+          pixelFormat,
+          supportsScaleD3d11: opts.supportsScaleD3d11,
+          supportsScaleCuda: opts.supportsScaleCuda,
+          hdrFilterSuffix: hdrSpec.videoFilterAppend,
+          outputPadLabel: 'vout',
+        })
+      : null;
+
   if (captureBackend === 'ddagrab') {
-    args.push('-init_hw_device', 'd3d11va=d3d', '-filter_hw_device', 'd3d');
+    args.push('-init_hw_device', 'd3d11va=d3d');
+    if (precomputedGraph?.usesCudaDerive) {
+      args.push('-init_hw_device', 'cuda=cuda@d3d');
+    }
+    args.push('-filter_hw_device', 'd3d');
   }
 
   // Audio inputs first
   args.push(...audioPlan.inputArgs);
 
-  let usesGpuVramScaling = false;
-  const hasMultipleAudioInputs = audioPlan.trackCount > 1;
-  const filterSegments: string[] = [];
-
-  if (captureBackend === 'ddagrab') {
-    const graph = buildDdagrabFilterGraph({
-      monitorIndex,
-      fps: safeFps,
-      targetWidth: safeW,
-      targetHeight: safeH,
-      sourceWidth: opts.sourceWidth,
-      sourceHeight: opts.sourceHeight,
-      encoder,
-      bitDepth: 8,
-      pixelFormat,
-      supportsScaleCuda: opts.supportsScaleCuda,
-      hdrFilterSuffix: hdrSpec.videoFilterAppend,
-      outputPadLabel: 'vout',
-    });
-    usesGpuVramScaling = graph.usesGpuVramScaling;
-    filterSegments.push(graph.filterGraph);
+  if (captureBackend === 'ddagrab' && precomputedGraph) {
+    usesGpuVramScaling = precomputedGraph.usesGpuVramScaling;
+    staysInVram = precomputedGraph.staysInVram;
+    filterSegments.push(precomputedGraph.filterGraph);
   } else if (captureBackend === 'gdigrab') {
     args.push(
       '-thread_queue_size',
@@ -437,7 +466,15 @@ export function buildNativeGpuStreamPlan(opts: {
   }
 
   if (filterSegments.length > 0) {
-    args.push('-filter_complex', filterSegments.join(';'));
+    const filterThreads = staysInVram ? '1' : '2';
+    args.push(
+      '-filter_threads',
+      filterThreads,
+      '-filter_complex_threads',
+      filterThreads,
+      '-filter_complex',
+      filterSegments.join(';')
+    );
   }
 
   const includesLocalMaster = Boolean(opts.localMasterMkvPath && opts.localMasterMkvPath.trim());
@@ -459,7 +496,7 @@ export function buildNativeGpuStreamPlan(opts: {
         '-usage',
         isCbr ? 'lowlatency' : 'transcoding',
         '-quality',
-        'balanced',
+        'speed',
         '-rc',
         isCbr ? 'cbr' : 'vbr_peak',
         '-b:v',
@@ -469,12 +506,19 @@ export function buildNativeGpuStreamPlan(opts: {
         '-bufsize',
         `${bitrateKbps * 2}k`
       );
+      if (encoder === 'h264_amf') {
+        args.push('-bf', '0');
+      }
     } else if (encoder.endsWith('_qsv')) {
       args.push(
         '-preset',
         'veryfast',
         '-low_power',
         '1',
+        '-async_depth',
+        '2',
+        '-bf',
+        '0',
         '-b:v',
         `${bitrateKbps}k`,
         '-maxrate',
@@ -507,7 +551,14 @@ export function buildNativeGpuStreamPlan(opts: {
         `${bitrateKbps * 2}k`
       );
     }
-    args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
+    // CRITICAL: When `[vout]` stays in D3D11/CUDA VRAM, ddagrab already enforces constant `framerate=${safeFps}`
+    // natively on the GPU. Never pass output `-r` on raw D3D11/CUDA surfaces, which makes FFmpeg 6/7 insert a
+    // software `fps`/`auto_scale` filter that fails format negotiation!
+    if (staysInVram) {
+      args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'vfr');
+    } else {
+      args.push('-g', String(gop), '-keyint_min', String(gop), '-fps_mode', 'cfr', '-r', String(safeFps));
+    }
   };
 
   // Map video + clock-synced live audio mix
@@ -523,7 +574,7 @@ export function buildNativeGpuStreamPlan(opts: {
   pushEncoderArgs(safeBitrate, true);
 
   if (audioPlan.trackCount > 0 || captureBackend === 'avfoundation') {
-    args.push('-c:a', 'aac', '-b:a', `${safeAudioBitrate}k`, '-ar', '48000', '-ac', '2');
+    args.push('-c:a', 'aac', '-aac_coder', 'fast', '-b:a', `${safeAudioBitrate}k`, '-ar', '48000', '-ac', '2');
   }
 
   args.push('-max_muxing_queue_size', '4096');

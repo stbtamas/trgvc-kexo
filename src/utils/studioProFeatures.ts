@@ -612,17 +612,42 @@ export function applyCloudBackupToState(
     }
   }
 
-  const safeFps = Math.max(
+  const rawVer = String(backup.appVersion || '').trim().replace(/^v/i, '');
+  const verParts = rawVer.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const isLegacyPre2173Backup =
+    !rawVer ||
+    verParts[0] < 2 ||
+    (verParts[0] === 2 && verParts[1] < 17) ||
+    (verParts[0] === 2 && verParts[1] === 17 && (verParts[2] || 0) < 3);
+
+  const rawBackupFps = Math.max(
     15,
     Math.min(240, Math.round(Number(backup.settings.fps) || current.settings.fps))
   );
+  // Prevent stale pre-2.17.3 cloud backups with forced 120 FPS from reverting 60 FPS back to 120 FPS on auto-sync,
+  // while preserving custom ultrawide resolutions and explicit non-120 custom settings.
+  const hadLegacyForced120 = isLegacyPre2173Backup && rawBackupFps === 120;
+  const safeFps = hadLegacyForced120 ? 60 : rawBackupFps;
+  const effectiveFormat: StudioState['settings']['format'] = hadLegacyForced120
+    ? 'hevc-mp4'
+    : (backup.settings.format as StudioState['settings']['format']);
+  const effectiveResolution: StudioState['settings']['resolution'] =
+    hadLegacyForced120 && backup.settings.resolution !== 'custom'
+      ? '2560x1440'
+      : (backup.settings.resolution as StudioState['settings']['resolution']);
 
   const mergedSettings: StudioState['settings'] = {
     ...current.settings,
     ...(fullSnapshot?.settings || {}),
-    resolution: backup.settings.resolution as StudioState['settings']['resolution'],
+    resolution: effectiveResolution,
     fps: safeFps,
-    format: backup.settings.format as StudioState['settings']['format'],
+    format: effectiveFormat,
+    ...(hadLegacyForced120
+      ? {
+          nativeGpuCaptureCodec: 'hevc-8bit' as const,
+          recordingContainerMode: 'hybrid-mp4' as const,
+        }
+      : {}),
     rateControl: backup.settings.rateControl as StudioState['settings']['rateControl'],
     studioLayout: backup.settings.studioLayout as StudioState['settings']['studioLayout'],
     dualCanvasVerticalEnabled: backup.settings.dualCanvasVerticalEnabled,

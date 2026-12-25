@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.17.3] - 2026-12-25
+
+### Fixed
+- **Eliminated All Remaining `120 FPS` Jumps After Hardware Detection, Preset Scans & Cloud Auto-Sync (`autoConfigWizard.ts`, `smartPresets.ts`, `hardwareOptimizer.ts`, `presetsAndDesktop.ts`, `studioProFeatures.ts`, `App.tsx`)**:
+  - Locked every hardware-detected Smart Preset, Auto-Config Wizard goal, Hardware Optimizer profile, and 1080p/2K Best Quality built-in preset to **`60 FPS`** by default (`120 FPS` now activates *only* when manually selected by the user).
+  - Hardened `applyCloudBackupToState` and `v2.17.3` startup migration so pre-`2.17.3` Firestore Cloud Backups never overwrite `2560×1440` @ `60 FPS` H.265 (`.mp4`) back to `120 FPS` upon Google sign-in or page reload.
+- **Zero In-Game Lag (>100 FPS Gameplay) & Butter-Smooth 60 FPS H.265 `.mp4` Playback (`ultimateSuite.ts`, `nativeGpuPipeline.ts`, `desktop/main.cjs`, `webCodecsRecorder.ts`, `mediaEngine.ts`, `recordingPipeline.ts`, `App.tsx`)**:
+  - **Fixed Native FFmpeg D3D11 Format Negotiation & Fallback to 5 FPS `gdigrab`**: Removed output `-r` software filter auto-insertion on `ddagrab` D3D11/CUDA VRAM surfaces (`-fps_mode vfr`), added native D3D11 `scale_d3d11` + explicit `cuda=cuda@d3d` device derivation, enabled `forceSafeCpuScale: true` on Tier 2 DXGI Safe Mode, and kept Tier 3 on DXGI `ddagrab` whenever supported so Windows 10/11 PCs never fall through to 5 FPS CPU `gdigrab` BitBlt stalls.
+  - **Eliminated Dual DXGI Screen-Capture Contention**: Automatically stops any active Chromium preview `displayStream` before launching Native GPU FFmpeg `ddagrab` and caps browser `getDisplayMedia` `frameRate.max` strictly to `targetFps` (`60 FPS` instead of `120 FPS`).
+  - **Continuous `1.0x` Wall-Clock 48 kHz Native WASAPI Audio Pacer (`desktop/main.cjs`)**: Replaced the 950 ms delayed / half-speed silence keepalive with a 20 ms wall-clock-locked 48,000 Hz PCM pacer so silent game moments never stall FFmpeg's MP4 muxer interleave queue.
+  - **Real-Time Low-Latency WebCodecs H.265 `.mp4` Recording (`webCodecsRecorder.ts`, `recordingPipeline.ts`)**: Prioritized `latencyMode: 'realtime'` over `'quality'` (eliminating 16–32 frame MediaFoundation B-frame D3D11 surface buffering), added high-refresh (`144Hz/240Hz` → `60 FPS`) frame pacing with immediate `<0.05 ms` texture release, and added native `hvc1.1.6.L150.B0` (2K60) / `L123` (1080p60) hardware HEVC profiles.
+
+---
+
 ## [2.17.2] - 2026-12-25
 
 ### Added

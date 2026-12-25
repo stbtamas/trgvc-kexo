@@ -120,12 +120,24 @@ export function buildVideoEncoderCodecCandidates(
     },
   ];
 
-  // HEVC Main Profile Level 5.1 (MP4 hvc1 tag for universal VLC / Premiere / QuickTime / Windows playback)
+  // HEVC Main Profile Level 5.0 / 5.1 / 4.1 (MP4 hvc1 tag for universal VLC / Premiere / QuickTime / Windows playback)
   const hevcCandidates: VideoEncoderCodecCandidate[] = [
+    {
+      codec: pixels > 2560 * 1440 ? 'hvc1.1.6.L153.B0' : 'hvc1.1.6.L150.B0',
+      muxerCodec: 'hevc',
+      label: 'HEVC H.265 GPU (NVENC/AMF/QSV)',
+      hardwareAcceleration: 'prefer-hardware',
+    },
     {
       codec: 'hvc1.1.6.L153.B0',
       muxerCodec: 'hevc',
       label: 'HEVC H.265 L5.1 GPU',
+      hardwareAcceleration: 'prefer-hardware',
+    },
+    {
+      codec: 'hvc1.1.6.L123.B0',
+      muxerCodec: 'hevc',
+      label: 'HEVC H.265 L4.1 GPU',
       hardwareAcceleration: 'prefer-hardware',
     },
     {

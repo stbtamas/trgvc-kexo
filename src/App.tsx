@@ -288,17 +288,17 @@ function loadInitialState(): StudioState {
       ? parsed.previewSceneId!
       : (mergedScenes[1]?.id ?? mergedScenes[0].id);
 
-    const needsV2172Migration = !window.localStorage.getItem('kexo_2k60_hevc_migrated_v2172');
-    if (needsV2172Migration) {
+    const needsV2173Migration = !window.localStorage.getItem('kexo_2k60_hevc_migrated_v2173');
+    if (needsV2173Migration) {
       try {
-        window.localStorage.setItem('kexo_2k60_hevc_migrated_v2172', '1');
+        window.localStorage.setItem('kexo_2k60_hevc_migrated_v2173', '1');
       } catch {
         // ignore storage quota errors
       }
     }
 
-    const effectiveFormat = needsV2172Migration ? 'hevc-mp4' : validFormat;
-    const effectiveNativeCodec = needsV2172Migration
+    const effectiveFormat = needsV2173Migration ? 'hevc-mp4' : validFormat;
+    const effectiveNativeCodec = needsV2173Migration
       ? 'hevc-8bit'
       : resolveEffectiveNativeCaptureCodec({
           format: effectiveFormat,
@@ -322,11 +322,11 @@ function loadInitialState(): StudioState {
               recordingContainerMode: 'hybrid-mp4' as const,
             }
           : {}),
-        resolution: needsV2172Migration ? '2560x1440' : validResolution,
-        fps: needsV2172Migration ? 60 : (parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps),
+        resolution: needsV2173Migration ? '2560x1440' : validResolution,
+        fps: needsV2173Migration ? 60 : (parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps),
         format: effectiveFormat,
         nativeGpuCaptureCodec: effectiveNativeCodec,
-        ...(needsV2172Migration ? { recordingContainerMode: 'hybrid-mp4' as const } : {}),
+        ...(needsV2173Migration ? { recordingContainerMode: 'hybrid-mp4' as const } : {}),
         privateHud: {
           ...INITIAL_STUDIO_STATE.settings.privateHud,
           ...(parsed.settings?.privateHud || {}),
@@ -1375,6 +1375,15 @@ export default function App() {
             const monitorIdx = Math.max(0, state.settings.selectedMonitorIndex ?? 0);
             const activeMonitor = monitors.find((m) => m.index === monitorIdx) || monitors[0];
 
+            // CRITICAL ANTI-LAG FIX: Release any active browser/Chromium screen capture video stream BEFORE spawning
+            // FFmpeg `ddagrab`! Two simultaneous DXGI Desktop Duplication sessions (Chromium 60-120Hz + FFmpeg ddagrab)
+            // contend on the Windows DWM swapchain mutex during >100 FPS DX12 games and starve ddagrab frame pacing.
+            if (engine.isDisplayLive()) {
+              engine.stopDisplayCapture();
+              setDisplayLive(false);
+              setActiveCaptureLabel(null);
+            }
+
             // Start zero-setup native WASAPI audio pipes so Windows FFmpeg ALWAYS records bit-exact native game audio
             // (+ optional separate Mic track) with ZERO virtual cables or Stereo Mix needed!
             let gameAudioPort: number | null = null;
@@ -1396,7 +1405,7 @@ export default function App() {
               const pipeRes = await wasapiAudioPipeRef.current.start({
                 captureGameAudio: wantsGameAudio && !hasManualDshowGame,
                 captureMicAudio: wantsMicAudio && !hasManualDshowMic,
-                existingGameStream: engine.getDisplayStream(),
+                existingGameStream: null,
                 existingMicStream: engine.getMicStream(),
                 micDeviceId: state.settings.selectedMicDeviceId || undefined,
                 primaryScreenSourceId: primaryScreenId,
@@ -1417,6 +1426,7 @@ export default function App() {
               availableEncoders: caps.encoders || [],
               preferredCodec,
               supportsDdagrab: Boolean(caps.supportsDdagrab),
+              supportsScaleD3d11: Boolean(caps.supportsScaleD3d11),
               supportsScaleCuda: Boolean(caps.supportsScaleCuda),
               monitorIndex: monitorIdx,
               sourceWidth: activeMonitor?.width,
@@ -1449,8 +1459,8 @@ export default function App() {
               nvencProfile: state.settings.nvencProfile || 'safe-gaming',
             });
 
-            // Tier 2 Safe Mode fallback: STAY ON 60-120 FPS DXGI ddagrab (8-bit HEVC if requested & available, else H.264 GPU + SDR)
-            // so if AV1/10-bit/scale_cuda fails on startup, Kexo NEVER drops straight to 5 FPS CPU gdigrab!
+            // Tier 2 Safe Mode fallback: STAY ON 60 FPS DXGI ddagrab with explicit `forceSafeCpuScale: true` (hwdownload -> nv12 -> GPU encoder)
+            // so if a GPU driver rejects raw D3D11/CUDA surface sharing, Kexo STILL records at locked 2K 60 FPS via DXGI + NVENC/AMF/QSV!
             const hasVerifiedHevc = (caps.encoders || []).some((e) => e.startsWith('hevc_'));
             const safeFallbackCodec =
               preferredCodec.startsWith('hevc') && hasVerifiedHevc ? 'hevc-8bit' : 'h264-8bit';
@@ -1459,8 +1469,9 @@ export default function App() {
               availableEncoders: caps.encoders || [],
               preferredCodec: safeFallbackCodec,
               supportsDdagrab: Boolean(caps.supportsDdagrab),
+              supportsScaleD3d11: false,
               supportsScaleCuda: false,
-              forceSafeCpuScale: false,
+              forceSafeCpuScale: true,
               forceGdigrab: false,
               monitorIndex: monitorIdx,
               sourceWidth: activeMonitor?.width,
@@ -1493,15 +1504,18 @@ export default function App() {
               nvencProfile: 'safe-gaming',
             });
 
-            // Tier 3 Last-Resort fallback: ONLY used if DXGI ddagrab itself cannot initialize (e.g. legacy OS/RDP adapter), capped to 1080p
+            // Tier 3 Last-Resort fallback: Keep DXGI ddagrab enabled whenever supported (1080p60 H.264 GPU) so Windows 10/11
+            // gaming PCs NEVER drop into legacy 5 FPS CPU `gdigrab` BitBlt stalls! Only fall back to gdigrab if ddagrab is absent.
+            const hasDdagrab = Boolean(caps.supportsDdagrab);
             const lastResortGdigrabPlan = buildNativeGpuCapturePlan({
               platform: desktopApi.platform,
               availableEncoders: caps.encoders || [],
               preferredCodec: 'h264-8bit',
-              supportsDdagrab: false,
+              supportsDdagrab: hasDdagrab,
+              supportsScaleD3d11: false,
               supportsScaleCuda: false,
               forceSafeCpuScale: true,
-              forceGdigrab: true,
+              forceGdigrab: !hasDdagrab,
               monitorIndex: monitorIdx,
               sourceWidth: activeMonitor?.width,
               sourceHeight: activeMonitor?.height,
@@ -2153,6 +2167,7 @@ export default function App() {
       platform: desktopApi.platform,
       availableEncoders: caps.encoders || [],
       supportsDdagrab: Boolean(caps.supportsDdagrab),
+      supportsScaleD3d11: Boolean(caps.supportsScaleD3d11),
       supportsScaleCuda: Boolean(caps.supportsScaleCuda),
       monitorIndex: monitorIdx,
       sourceWidth: activeMonitor?.width,

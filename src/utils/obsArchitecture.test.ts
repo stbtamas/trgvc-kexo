@@ -24,6 +24,9 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
   assert.ok(safe.includes('-rc-lookahead'));
   assert.equal(safe[safe.indexOf('-rc-lookahead') + 1], '0');
   assert.equal(safe[safe.indexOf('-bf') + 1], '0');
+  assert.equal(safe[safe.indexOf('-zerolatency') + 1], '1');
+  assert.equal(safe[safe.indexOf('-no-scenecut') + 1], '1');
+  assert.equal(safe[safe.indexOf('-surfaces') + 1], '8');
   assert.equal(safe.includes('-multipass'), false);
   assert.equal(safe.includes('-split_encode_mode'), false);
 

@@ -33,6 +33,24 @@ test('buildDdagrabFilterGraph includes explicit monitor output_idx and keeps nat
     )
   );
   assert.equal(res.filterGraph.includes('hwdownload'), false);
+
+  // AMD AMF 8-bit also stays 100% in D3D11 VRAM (including scale_d3d11 resizing) without PCIe hwdownload
+  const amfVram = buildDdagrabFilterGraph({
+    monitorIndex: 0,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 3840,
+    sourceHeight: 2160,
+    encoder: 'hevc_amf',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsScaleD3d11: true,
+  });
+  assert.equal(amfVram.staysInVram, true);
+  assert.equal(amfVram.usesGpuVramScaling, true);
+  assert.equal(amfVram.filterGraph.includes('hwdownload'), false);
+  assert.ok(amfVram.filterGraph.includes('scale_d3d11=width=2560:height=1440'));
 });
 
 test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monitor to 2K60 on NVIDIA', () => {
@@ -50,10 +68,29 @@ test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monit
   });
   assert.equal(res.staysInVram, true);
   assert.equal(res.usesGpuVramScaling, true);
+  assert.equal(res.usesCudaDerive, true);
   assert.ok(res.filterGraph.includes('output_idx=1'));
   assert.ok(res.filterGraph.includes('scale_cuda=w=2560:h=1440:format=nv12:interp_algo=bilinear'));
   assert.equal(res.filterGraph.includes('lanczos'), false);
   assert.equal(res.filterGraph.includes('hwdownload'), false);
+
+  const d3dScale = buildDdagrabFilterGraph({
+    monitorIndex: 0,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 3840,
+    sourceHeight: 2160,
+    encoder: 'hevc_nvenc',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsScaleD3d11: true,
+    supportsScaleCuda: true,
+  });
+  assert.equal(d3dScale.staysInVram, true);
+  assert.equal(d3dScale.usesGpuVramScaling, true);
+  assert.equal(d3dScale.usesCudaDerive, false);
+  assert.ok(d3dScale.filterGraph.includes('scale_d3d11=width=2560:height=1440'));
 
   const safeCpu = buildDdagrabFilterGraph({
     monitorIndex: 0,

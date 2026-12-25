@@ -159,6 +159,47 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
   assert.equal(restored.audioChannels.find((c) => c.id === 'ch-mic')?.filters.compressor, false);
   assert.equal(restored.widgets.counter.wins, 7);
   assert.equal(restored.widgets.counter.kills, 42);
+
+  // Pre-v2.17.3 cloud backups that saved forced 120 FPS auto-normalize to 2K 60 FPS H.265 (.mp4)
+  const legacy120Payload = buildCloudBackupPayload(
+    {
+      ...INITIAL_STUDIO_STATE,
+      settings: {
+        ...INITIAL_STUDIO_STATE.settings,
+        resolution: '1920x1080',
+        fps: 120,
+        format: 'av1-webm',
+        nativeGpuCaptureCodec: 'av1-10bit',
+        recordingContainerMode: 'mkv-auto-remux',
+      },
+    },
+    'u-120',
+    'Default Rig',
+    '2.17.1',
+  );
+  const migratedFromLegacy120 = applyCloudBackupToState(INITIAL_STUDIO_STATE, legacy120Payload);
+  assert.equal(migratedFromLegacy120.settings.fps, 60);
+  assert.equal(migratedFromLegacy120.settings.resolution, '2560x1440');
+  assert.equal(migratedFromLegacy120.settings.format, 'hevc-mp4');
+  assert.equal(migratedFromLegacy120.settings.nativeGpuCaptureCodec, 'hevc-8bit');
+  assert.equal(migratedFromLegacy120.settings.recordingContainerMode, 'hybrid-mp4');
+
+  // Explicit 120 FPS saved on v2.17.3+ is preserved
+  const explicit2173Payload = buildCloudBackupPayload(
+    {
+      ...INITIAL_STUDIO_STATE,
+      settings: {
+        ...INITIAL_STUDIO_STATE.settings,
+        resolution: '2560x1440',
+        fps: 120,
+      },
+    },
+    'u-120',
+    'Default Rig',
+    '2.17.3',
+  );
+  const restoredExplicit120 = applyCloudBackupToState(INITIAL_STUDIO_STATE, explicit2173Payload);
+  assert.equal(restoredExplicit120.settings.fps, 120);
 });
 
 test('validateLocalBackupJson rejects invalid JSON and accepts valid Studio backup', () => {

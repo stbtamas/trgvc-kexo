@@ -208,12 +208,8 @@ export function computeAutoConfigRecommendation(
   let containerMode: NonNullable<StudioSettings['recordingContainerMode']> = 'hybrid-mp4';
   let replayBufferSeconds: 15 | 30 | 60 | 120 | 300 = 60;
 
-  const wants120Fps =
-    input.preferredFps === 120
-      ? canCapture120Fps
-      : input.preferredFps === 60
-        ? false
-        : input.goal === 'competitive-fps' && canCapture120Fps;
+  // Never jump to 120 FPS automatically after hardware detection — only use 120 FPS if the user explicitly opted in (`preferredFps === 120`)
+  const wants120Fps = input.preferredFps === 120 && canCapture120Fps;
 
   if (input.goal === 'competitive-fps') {
     if (tier === 'flagship') {
@@ -317,11 +313,14 @@ export function computeAutoConfigRecommendation(
     recordingFormat = 'h264-mp4';
     nativeCodec = 'h264-8bit';
     containerMode = 'hybrid-mp4';
-  } else if (input.goal === 'competitive-fps' && !input.preferredCodec) {
-    // Keep legacy auto behavior for competitive-fps unless preferredCodec was set
+  } else if (hasHevcGpu || !input.isNativeDesktop) {
+    recordingFormat = 'hevc-mp4';
+    nativeCodec = 'hevc-8bit';
+    containerMode = 'hybrid-mp4';
+  } else {
     recordingFormat = 'h264-mp4';
     nativeCodec = 'h264-8bit';
-    containerMode = 'mkv-auto-remux';
+    containerMode = 'hybrid-mp4';
   }
 
   // Never upscale above the user's physical display resolution
@@ -401,11 +400,9 @@ export function computeAutoConfigRecommendation(
         : 'Studio Scene Compositor';
 
   const codecDisplay =
-    nativeCodec === 'av1-8bit'
-      ? `AV1 Hardware (${vendorLabel})`
-      : nativeCodec === 'hevc-8bit'
-        ? `H.265 / HEVC MP4 (${vendorLabel})`
-        : `H.264 Hardware MP4 (${vendorLabel})`;
+    nativeCodec === 'hevc-8bit'
+      ? `H.265 / HEVC MP4 (${vendorLabel})`
+      : `H.264 Hardware MP4 (${vendorLabel})`;
 
   const reasons: AutoConfigReason[] = [
     {
@@ -431,9 +428,7 @@ export function computeAutoConfigRecommendation(
       rationale:
         nativeCodec === 'h264-8bit'
           ? 'Lowest GPU encode overhead & 100% instant hardware playback in every Windows player & editor.'
-          : nativeCodec === 'av1-8bit'
-            ? 'Verified AV1 hardware silicon — 40% smaller archive masters at high clarity.'
-            : 'Native H.265 / HEVC (.mp4) hardware GPU encoding — 40% sharper 2K60 quality & smaller MP4 files.',
+          : 'Native H.265 / HEVC (.mp4) hardware GPU encoding — 40% sharper 2K60 quality & smaller MP4 files.',
     },
     {
       label: 'Live Stream Profile',

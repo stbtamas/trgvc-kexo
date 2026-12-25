@@ -220,66 +220,76 @@ export function computeOptimizationProfile(
 
   switch (goal) {
     case 'ultra-2k': {
+      const preferred2kFormat: RecordingFormatId = hw.supportsHevc ? 'hevc-mp4' : bestLowStorageFormat;
       return {
         goal,
-        title: '2K 60fps Max Quality (1440p Master)',
+        title: '2K 60fps Max Quality (1440p H.265 MP4)',
         summary:
-          'Dedicated 2560×1440 studio mastering profile: CQP 15 visually lossless detail, Lanczos 36-sample scaling, and hardware GPU offload.',
-        estimatedCpuOverheadPct: hw.tier === 'flagship' ? 2.4 : 3.9,
-        estimatedGpuOverheadPct: hw.tier === 'flagship' ? 4.8 : 7.2,
+          'Dedicated 2560×1440 @ 60 FPS H.265 (.mp4) mastering profile: crisp detail, low GPU overhead, and universal MP4 playback.',
+        estimatedCpuOverheadPct: hw.tier === 'flagship' ? 1.8 : 3.2,
+        estimatedGpuOverheadPct: hw.tier === 'flagship' ? 3.4 : 5.8,
         recommendedEncoder: encoder,
         settingsPatch: {
           resolution: '2560x1440',
           fps: 60,
-          format: bestLowStorageFormat,
+          format: preferred2kFormat,
+          nativeGpuCaptureCodec: hw.supportsHevc ? 'hevc-8bit' : 'h264-8bit',
+          recordingContainerMode: 'hybrid-mp4',
           storagePreset: 'archive-quality' as StoragePresetId,
           rateControl: 'CQP' as RateControlMode,
-          cqLevel: 15,
-          downscaleFilter: 'lanczos' as DownscaleFilter,
+          cqLevel: 18,
+          downscaleFilter: 'bicubic' as DownscaleFilter,
           hardwareEncoder: encoder,
-          videoBitrateKbps: 36000,
+          videoBitrateKbps: 28000,
           gameModePriority: true,
           zeroCopyCapture: true,
           audioDuckingEnabled: true,
-          autoSplitMinutes: 30,
-          activePresetId: 'preset-2k-master-av1',
+          autoSplitMinutes: 0,
+          activePresetId: 'preset-1440p-balanced',
         },
         tips: [
-          `Locks 2560×1440 CQP 15 through ${hw.encoderLabel} for crisp text, foliage, and zero macroblocking.`,
-          'Pair with the 2K 60fps Max Quality (18 Mbps) preset in Go Live to trigger YouTube VP9/AV1 transcoding.',
+          `Locks 2560×1440 @ 60 FPS H.265 (.mp4) through ${hw.encoderLabel} for crisp text, foliage, and smooth playback.`,
+          'Pair with the 2K 60fps H.265 preset in Go Live for simultaneous 1440p60 streaming and recording.',
         ],
       };
     }
 
     case 'esports-max-fps': {
-      const targetFps: 60 | 120 = hw.tier === 'flagship' || hw.tier === 'performance' ? 120 : 60;
-      const resolution: ResolutionId = hw.tier === 'ultralight' ? '1280x720' : '1920x1080';
+      const targetFps = 60;
+      const resolution: ResolutionId =
+        hw.tier === 'ultralight'
+          ? '1280x720'
+          : hw.tier === 'flagship' || hw.tier === 'performance'
+            ? '2560x1440'
+            : '1920x1080';
       return {
         goal,
-        title: 'Competitive Esports (Zero Frame-Drop)',
+        title: 'Competitive Esports (Locked 60 FPS Zero-Lag)',
         summary:
-          'Prioritizes raw in-game FPS with hardware offloading, minimal compositor overhead, and crisp high-refresh capture.',
-        estimatedCpuOverheadPct: hw.tier === 'flagship' ? 2.1 : 3.8,
-        estimatedGpuOverheadPct: hw.tier === 'flagship' ? 3.5 : 5.4,
+          'Prioritizes 100+ in-game FPS with minimal GPU/VRAM overhead and butter-smooth 60 FPS .mp4 playback.',
+        estimatedCpuOverheadPct: hw.tier === 'flagship' ? 1.5 : 2.9,
+        estimatedGpuOverheadPct: hw.tier === 'flagship' ? 2.4 : 4.2,
         recommendedEncoder: encoder,
         settingsPatch: {
           resolution,
           fps: targetFps,
           format: fastestFormat,
+          nativeGpuCaptureCodec: hw.supportsHevc ? 'hevc-8bit' : 'h264-8bit',
+          recordingContainerMode: 'hybrid-mp4',
           storagePreset: 'balanced' as StoragePresetId,
           rateControl: 'CQP' as RateControlMode,
           cqLevel: 20,
-          downscaleFilter: 'bicubic' as DownscaleFilter,
+          downscaleFilter: 'bilinear' as DownscaleFilter,
           hardwareEncoder: encoder,
-          videoBitrateKbps: targetFps === 120 ? 30000 : 20000,
+          videoBitrateKbps: resolution === '2560x1440' ? 24000 : 18000,
           gameModePriority: true,
           zeroCopyCapture: true,
-          autoSplitMinutes: 30,
+          autoSplitMinutes: 0,
           activePresetId: 'custom',
         },
         tips: [
-          `Route capture through ${hw.encoderLabel} to keep CPU game threads untouched.`,
-          'Game Mode Priority throttles background studio preview while recording fullscreen.',
+          `Routes capture through ${hw.encoderLabel} at locked 60 FPS so 100–240 FPS gameplay never stutters.`,
+          'Game Mode Priority pauses background studio preview while recording fullscreen.',
           'Disable browser overlays during ranked matches to lock 1% low frame times.',
         ],
       };

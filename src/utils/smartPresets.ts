@@ -77,19 +77,19 @@ function resolveHardwareVendorAndArchiveCodec(
   const hasAv1Hw = lower.some((e) => e.includes('av1_'));
   const hasHevcHw = lower.some((e) => e.includes('hevc_'));
 
-  if (hasAv1Hw) {
-    return {
-      archiveFormat: 'av1-webm',
-      archiveShortLabel: 'AV1 GPU',
-      archiveNativeCodec: 'av1-8bit',
-      encoderTarget,
-    };
-  }
   if (hasHevcHw) {
     return {
       archiveFormat: 'hevc-mp4',
       archiveShortLabel: 'H.265 / HEVC MP4',
       archiveNativeCodec: 'hevc-8bit',
+      encoderTarget,
+    };
+  }
+  if (hasAv1Hw) {
+    return {
+      archiveFormat: 'av1-webm',
+      archiveShortLabel: 'AV1 GPU',
+      archiveNativeCodec: 'av1-8bit',
       encoderTarget,
     };
   }
@@ -196,27 +196,18 @@ export function buildHardwareSmartPresets(
     optRes === '2560x1440' ? 24 : optRes === '1920x1080' ? 18 : 10;
   if (slowDisk) optBitrateMbps = Math.min(optBitrateMbps, 16);
 
-  // 2. Max FPS Competitive — Universal Hardware H.264 MP4, locked 120 FPS on 100Hz+ displays
+  // 2. Competitive Low-Latency — Locked 60 FPS (zero 120 FPS forced jump) so >100 FPS games never stutter
   let compRes: ResolutionId =
-    effectiveTier === 'flagship'
+    effectiveTier === 'flagship' || effectiveTier === 'performance'
       ? '2560x1440'
-      : effectiveTier === 'performance' || effectiveTier === 'balanced'
+      : effectiveTier === 'balanced'
         ? '1920x1080'
         : '1280x720';
   compRes = capResolutionToDisplay(compRes, effectiveScreenWidth);
-  const compFps =
-    (effectiveTier === 'flagship' || effectiveTier === 'performance') && supports120HzCapture
-      ? 120
-      : 60;
+  const compFps = 60;
   let compBitrateMbps =
-    compFps === 120
-      ? compRes === '2560x1440'
-        ? 38
-        : 28
-      : compRes === '1920x1080'
-        ? 16
-        : 10;
-  if (slowDisk) compBitrateMbps = Math.min(compBitrateMbps, 20);
+    compRes === '2560x1440' ? 22 : compRes === '1920x1080' ? 16 : 10;
+  if (slowDisk) compBitrateMbps = Math.min(compBitrateMbps, 18);
 
   // 3. Best Quality Archive — Uses verified AV1 / HEVC hardware encoder when available
   let qualRes: ResolutionId =
@@ -357,23 +348,21 @@ export function buildHardwareSmartPresets(
     }),
     makeEntry({
       id: 'smart-competitive',
-      name: 'Esports High-Refresh (Optional 120 FPS)',
-      badge: `${compFps} FPS Esports`,
+      name: 'Competitive Esports (Zero-Lag 60 FPS)',
+      badge: '60 FPS · Ultra-Low Overhead',
       recommended: false,
       summary:
-        compFps === 120
-          ? 'Optional 120 FPS hardware H.264 capture for slow-motion shooter analysis.'
-          : 'Lowest possible GPU/CPU overhead so your in-game FPS stays locked without stutters.',
-      bestFor: 'Slow-motion 120 FPS clips (CS2, Valorant, Fortnite)',
+        'Lowest possible GPU/VRAM overhead with locked 60 FPS H.265/H.264 .mp4 capture so 100–240 FPS games stay completely smooth.',
+      bestFor: 'Ranked shooters & fast action (CS2, Valorant, Warzone, Apex)',
       fpsImpactLabel: 'Minimal FPS Impact',
       res: compRes,
       fps: compFps,
       bitrateMbps: compBitrateMbps,
-      format: 'h264-mp4',
-      nativeCodec: 'h264-8bit',
-      codecShortLabel: 'H.264 MP4',
+      format: optFormat,
+      nativeCodec: optNativeCodec,
+      codecShortLabel: optCodecShortLabel,
       rateControl: 'CQP',
-      cqLevel: 22,
+      cqLevel: 21,
       storagePreset: 'balanced',
       category: 'gameplay',
     }),
