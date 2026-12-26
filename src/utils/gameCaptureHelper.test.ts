@@ -4,6 +4,7 @@ import {
   cleanWindowTitleForGame,
   inferGameFromProcess,
   rankCaptureSources,
+  selectAutoGameCaptureSource,
 } from './gameCaptureHelper';
 
 test('inferGameFromProcess detects known games and generic Unreal Engine shipping binaries', () => {
@@ -61,3 +62,41 @@ test('rankCaptureSources separates games, windows, and screens and hides Kexo ow
   assert.equal(ranked.screens.length, 1);
   assert.equal(ranked.screens[0].name, 'Screen 1');
 });
+
+test('selectAutoGameCaptureSource auto-selects detected game window or falls back to primary monitor for exclusive fullscreen', () => {
+  const sources = [
+    { id: 'window:1:0', name: 'Kexo Studio', isScreen: false, thumbnailDataUrl: '' },
+    { id: 'screen:0:0', name: 'Display 1', isScreen: true, thumbnailDataUrl: '' },
+    {
+      id: 'window:9:0',
+      name: 'Counter-Strike 2',
+      isScreen: false,
+      thumbnailDataUrl: '',
+      detectedGameTitle: 'Counter-Strike 2',
+      isLikelyGame: true,
+    },
+  ];
+
+  const matched = selectAutoGameCaptureSource(sources, 'Counter-Strike 2', true);
+  assert.equal(matched.matchKind, 'detected-game');
+  assert.equal(matched.source?.id, 'window:9:0');
+
+  // Exclusive fullscreen game before HWND enumerates -> primary screen fallback
+  const screenOnly = selectAutoGameCaptureSource(
+    [{ id: 'screen:0:0', name: 'Display 1', isScreen: true, thumbnailDataUrl: '' }],
+    'Valorant',
+    true
+  );
+  assert.equal(screenOnly.matchKind, 'primary-screen');
+  assert.equal(screenOnly.source?.id, 'screen:0:0');
+
+  // Disabling screen fallback returns none when no game window is present
+  const noScreen = selectAutoGameCaptureSource(
+    [{ id: 'screen:0:0', name: 'Display 1', isScreen: true, thumbnailDataUrl: '' }],
+    'Valorant',
+    false
+  );
+  assert.equal(noScreen.matchKind, 'none');
+  assert.equal(noScreen.source, null);
+});
+

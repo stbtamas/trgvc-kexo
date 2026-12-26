@@ -7,20 +7,18 @@ import {
 } from '../types/studio';
 import { HostHardwareSnapshot } from './hardwareOptimizer';
 
-export type SmartPresetId =
-  | 'smart-optimal'
-  | 'smart-competitive'
-  | 'smart-quality'
-  | 'smart-compact';
+export type SmartPresetId = 'preset-low-pc' | 'preset-balanced' | 'preset-max-quality';
+export type SimplePresetSelectionId = SmartPresetId | 'custom';
 
 export interface SmartHardwarePreset {
   id: SmartPresetId;
   name: string;
+  subtitle: string;
   badge: string;
   recommended: boolean;
   summary: string;
   bestFor: string;
-  fpsImpactLabel: 'Minimal FPS Impact' | 'Very Low Impact' | 'Low Impact' | 'Moderate Impact';
+  fpsImpactLabel: 'Minimal PC Load' | 'Low PC Load' | 'High-End GPU';
   resolutionLabel: string;
   fps: number;
   bitrateMbps: number;
@@ -40,6 +38,13 @@ export interface SmartHardwareContext {
   monitorRefreshHz?: number | null;
 }
 
+export interface PcTestRecommendation {
+  recommendedId: SmartPresetId;
+  recommendedName: 'Low PC' | 'Balanced' | 'Max Quality';
+  hardwareSummary: string;
+  reason: string;
+}
+
 function resolveHardwareVendorAndArchiveCodec(
   hw: HostHardwareSnapshot,
   gpuEncoders: string[]
@@ -52,11 +57,19 @@ function resolveHardwareVendorAndArchiveCodec(
   const lower = gpuEncoders.map((e) => e.toLowerCase());
   const renderer = (hw.gpuRenderer || '').toLowerCase();
 
-  // Check physical GPU renderer string first, then verified hardware encoders
   let encoderTarget: HardwareEncoderTarget = 'auto';
-  if (renderer.includes('nvidia') || renderer.includes('geforce') || renderer.includes('rtx') || renderer.includes('gtx')) {
+  if (
+    renderer.includes('nvidia') ||
+    renderer.includes('geforce') ||
+    renderer.includes('rtx') ||
+    renderer.includes('gtx')
+  ) {
     encoderTarget = 'nvenc';
-  } else if (renderer.includes('amd') || renderer.includes('radeon') || /\brx\s*\d{3,4}/i.test(renderer)) {
+  } else if (
+    renderer.includes('amd') ||
+    renderer.includes('radeon') ||
+    /\brx\s*\d{3,4}/i.test(renderer)
+  ) {
     encoderTarget = 'amf';
   } else if (renderer.includes('apple')) {
     encoderTarget = 'videotoolbox';
@@ -74,13 +87,13 @@ function resolveHardwareVendorAndArchiveCodec(
     encoderTarget = 'vaapi';
   }
 
+  const hasHevcHw = lower.some((e) => e.includes('hevc_')) || Boolean(hw.supportsHevc);
   const hasAv1Hw = lower.some((e) => e.includes('av1_'));
-  const hasHevcHw = lower.some((e) => e.includes('hevc_'));
 
   if (hasHevcHw) {
     return {
       archiveFormat: 'hevc-mp4',
-      archiveShortLabel: 'H.265 / HEVC MP4',
+      archiveShortLabel: 'H.265 MP4',
       archiveNativeCodec: 'hevc-8bit',
       encoderTarget,
     };
@@ -106,7 +119,7 @@ function resolutionShortLabel(res: ResolutionId): string {
     case '1280x720':
       return '720p HD';
     case '1920x1080':
-      return '1080p Full HD';
+      return '1080p';
     case '2560x1440':
       return '1440p 2K';
     case '3840x2160':
@@ -118,11 +131,7 @@ function resolutionShortLabel(res: ResolutionId): string {
   }
 }
 
-function capResolutionToDisplay(
-  desired: ResolutionId,
-  screenWidth: number
-): ResolutionId {
-  // Never force 4K or 1440p upscaling if user's monitor is strictly 1080p or 720p
+function capResolutionToDisplay(desired: ResolutionId, screenWidth: number): ResolutionId {
   if (desired === '3840x2160' && screenWidth > 0 && screenWidth < 2560) {
     return screenWidth >= 1920 ? '1920x1080' : '1280x720';
   }
@@ -132,36 +141,19 @@ function capResolutionToDisplay(
   return desired;
 }
 
-/**
- * Generates 4 crystal-clear, hardware-specific 1-click presets tailored to the user's
- * real detected GPU, CPU, physical display resolution/Hz, and SSD throughput.
- *
- * CRITICAL RELIABILITY GUARANTEE:
- * `Optimal for Your PC` (Recommended) and `Max FPS Competitive` ALWAYS default to universal
- * hardware H.264 (`h264-mp4` / `h264-8bit`) + MKV-Auto-Remux so every GPU generation (RTX 20/30/40/50,
- * GTX 16, AMD RX 5000/6000/7000, Intel Arc) records at locked 60–120 FPS and plays back smoothly in
- * Windows Media Player, Discord, Premiere, and DaVinci with zero AV1 driver/decoder issues.
- */
-export function buildHardwareSmartPresets(
-  ctx: SmartHardwareContext
-): SmartHardwarePreset[] {
-  const { hw, isNativeDesktop, ffmpegAvailable, gpuEncoders, ssdWriteMBps } = ctx;
-  const codec = resolveHardwareVendorAndArchiveCodec(hw, gpuEncoders);
-  const useNativeGpu = isNativeDesktop && ffmpegAvailable;
-  const captureMode: NonNullable<StudioSettings['recordingCaptureMode']> = useNativeGpu
-    ? 'native-gpu-ffmpeg'
-    : 'direct-game';
-  const captureModeLabel = useNativeGpu ? 'Native GPU Engine' : 'Direct Game Capture';
-  const slowDisk = ssdWriteMBps !== null && ssdWriteMBps < 120;
-  const effectiveScreenWidth =
-    ctx.monitorWidth && ctx.monitorWidth > 0 ? ctx.monitorWidth : hw.screenWidth;
-  const monitorHz =
-    ctx.monitorRefreshHz && ctx.monitorRefreshHz > 0 ? ctx.monitorRefreshHz : null;
-  const supports120HzCapture = monitorHz === null || monitorHz >= 100;
-
-  const hasDedicatedHwEncoder = gpuEncoders.some(
-    (e) => /nvenc|amf|videotoolbox|qsv/i.test(e)
-  );
+function computeEffectiveTier(ctx: SmartHardwareContext): {
+  effectiveTier: HostHardwareSnapshot['tier'];
+  hasDedicatedHwEncoder: boolean;
+  slowDisk: boolean;
+  verySlowDisk: boolean;
+} {
+  const { hw, gpuEncoders, ssdWriteMBps } = ctx;
+  const renderer = (hw.gpuRenderer || '').toLowerCase();
+  const hasDedicatedGpuString =
+    /rtx|gtx|radeon\s+rx|arc\s+a\d|apple\s+m[1-9]/i.test(renderer) &&
+    !/uhd\s+graphics|iris\s+xe|hd\s+graphics/i.test(renderer);
+  const hasDedicatedHwEncoder =
+    gpuEncoders.some((e) => /nvenc|amf|videotoolbox|qsv/i.test(e)) || hasDedicatedGpuString;
   const hasAv1Desktop = gpuEncoders.some((e) => /av1_/i.test(e));
 
   const effectiveTier: HostHardwareSnapshot['tier'] =
@@ -173,16 +165,120 @@ export function buildHardwareSmartPresets(
           ? 'performance'
           : hw.tier;
 
-  // 1. Optimal for Your PC (Recommended) — 2K 60 FPS H.265 / HEVC (.mp4) when HEVC GPU is available (or H.264 .mp4 fallback)
-  const hasHevcDesktop =
+  const slowDisk = ssdWriteMBps !== null && ssdWriteMBps < 120;
+  const verySlowDisk = ssdWriteMBps !== null && ssdWriteMBps < 60;
+
+  return { effectiveTier, hasDedicatedHwEncoder, slowDisk, verySlowDisk };
+}
+
+/**
+ * Evaluates a PC Test snapshot (GPU, CPU threads, RAM, display, and disk write speed)
+ * and recommends the single clearest starting preset: Low PC, Balanced, or Max Quality.
+ */
+export function recommendPresetFromPcTest(ctx: SmartHardwareContext): PcTestRecommendation {
+  const { hw, ssdWriteMBps } = ctx;
+  const { effectiveTier, hasDedicatedHwEncoder, slowDisk, verySlowDisk } =
+    computeEffectiveTier(ctx);
+
+  const ssdPart = ssdWriteMBps !== null ? ` · ${Math.round(ssdWriteMBps)} MB/s storage` : '';
+  const hardwareSummary = `${hw.gpuRenderer} · ${hw.cpuThreads} threads${ssdPart}`;
+
+  if (
+    effectiveTier === 'ultralight' ||
+    verySlowDisk ||
+    (hw.cpuThreads <= 4 && !hasDedicatedHwEncoder)
+  ) {
+    return {
+      recommendedId: 'preset-low-pc',
+      recommendedName: 'Low PC',
+      hardwareSummary,
+      reason: verySlowDisk
+        ? 'Storage write speed is below 60 MB/s — Low PC keeps files light so recordings never drop frames.'
+        : 'Low PC keeps CPU and GPU usage minimal so your games stay smooth with zero stutter.',
+    };
+  }
+
+  if (effectiveTier === 'flagship' && !slowDisk && hw.cpuThreads >= 12) {
+    return {
+      recommendedId: 'preset-max-quality',
+      recommendedName: 'Max Quality',
+      hardwareSummary,
+      reason:
+        'Your high-end GPU and fast storage can record at Max Quality with full in-game FPS.',
+    };
+  }
+
+  return {
+    recommendedId: 'preset-balanced',
+    recommendedName: 'Balanced',
+    hardwareSummary,
+    reason: slowDisk
+      ? 'Balanced delivers crisp 60 FPS gameplay while keeping bitrates safe for your drive.'
+      : 'Best balance of sharp 60 FPS video, zero in-game lag, and reasonable MP4 file sizes for your PC.',
+  };
+}
+
+/**
+ * Maps any activePresetId (including legacy preset IDs or saved custom preset IDs)
+ * onto the 4 simple cards: Low PC, Balanced, Max Quality, or Custom.
+ */
+export function resolveActiveSimplePresetId(
+  activePresetId: string | undefined | null
+): SimplePresetSelectionId {
+  const id = (activePresetId || '').trim();
+  if (id === 'preset-low-pc' || id === 'smart-compact') {
+    return 'preset-low-pc';
+  }
+  if (
+    id === 'preset-balanced' ||
+    id === 'smart-optimal' ||
+    id === 'smart-competitive' ||
+    id === 'preset-1440p-balanced'
+  ) {
+    return 'preset-balanced';
+  }
+  if (id === 'preset-max-quality' || id === 'smart-quality') {
+    return 'preset-max-quality';
+  }
+  return 'custom';
+}
+
+/**
+ * Builds the 3 simple, hardware-tuned presets (Low PC, Balanced, Max Quality).
+ * The 4th option in the UI is Custom (allowing immediate manual tuning after a PC test).
+ */
+export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardwarePreset[] {
+  const { hw, isNativeDesktop, ffmpegAvailable, gpuEncoders } = ctx;
+  const codec = resolveHardwareVendorAndArchiveCodec(hw, gpuEncoders);
+  const useNativeGpu = isNativeDesktop && ffmpegAvailable;
+  const captureMode: NonNullable<StudioSettings['recordingCaptureMode']> = useNativeGpu
+    ? 'native-gpu-ffmpeg'
+    : 'direct-game';
+  const captureModeLabel = useNativeGpu ? 'Native GPU Engine' : 'Direct Game Capture';
+  const effectiveScreenWidth =
+    ctx.monitorWidth && ctx.monitorWidth > 0 ? ctx.monitorWidth : hw.screenWidth;
+
+  const { effectiveTier, slowDisk } = computeEffectiveTier(ctx);
+  const pcTestRec = recommendPresetFromPcTest(ctx);
+
+  const hasHevc =
     gpuEncoders.some((e) => /hevc_/i.test(e)) || Boolean(!isNativeDesktop && hw.supportsHevc);
-  const optFormat: RecordingFormatId = hasHevcDesktop ? 'hevc-mp4' : 'h264-mp4';
-  const optNativeCodec: NonNullable<StudioSettings['nativeGpuCaptureCodec']> = hasHevcDesktop
+  const balancedFormat: RecordingFormatId = hasHevc ? 'hevc-mp4' : 'h264-mp4';
+  const balancedNativeCodec: NonNullable<StudioSettings['nativeGpuCaptureCodec']> = hasHevc
     ? 'hevc-8bit'
     : 'h264-8bit';
-  const optCodecShortLabel = hasHevcDesktop ? 'H.265 / HEVC MP4' : 'H.264 MP4';
+  const balancedCodecLabel = hasHevc ? 'H.265 MP4' : 'H.264 MP4';
 
-  let optRes: ResolutionId =
+  // 1. Low PC Requirement — Smooth, light, universal H.264 MP4
+  const lowRes: ResolutionId = capResolutionToDisplay(
+    effectiveTier === 'ultralight' ? '1280x720' : '1920x1080',
+    effectiveScreenWidth
+  );
+  const lowFps = 60;
+  const lowBitrateMbps = lowRes === '1920x1080' ? 10 : 6;
+
+  // 2. Balanced — Crisp 1080p / 2K 60 FPS with zero in-game lag
+  let balRes: ResolutionId =
     effectiveTier === 'flagship' || effectiveTier === 'performance'
       ? '2560x1440'
       : effectiveTier === 'balanced'
@@ -190,55 +286,34 @@ export function buildHardwareSmartPresets(
           ? '2560x1440'
           : '1920x1080'
         : '1280x720';
-  optRes = capResolutionToDisplay(optRes, effectiveScreenWidth);
-  const optFps = 60;
-  let optBitrateMbps =
-    optRes === '2560x1440' ? 24 : optRes === '1920x1080' ? 18 : 10;
-  if (slowDisk) optBitrateMbps = Math.min(optBitrateMbps, 16);
+  balRes = capResolutionToDisplay(balRes, effectiveScreenWidth);
+  const balFps = 60;
+  let balBitrateMbps = balRes === '2560x1440' ? 24 : balRes === '1920x1080' ? 18 : 10;
+  if (slowDisk) balBitrateMbps = Math.min(balBitrateMbps, 16);
 
-  // 2. Competitive Low-Latency — Locked 60 FPS (zero 120 FPS forced jump) so >100 FPS games never stutter
-  let compRes: ResolutionId =
-    effectiveTier === 'flagship' || effectiveTier === 'performance'
-      ? '2560x1440'
-      : effectiveTier === 'balanced'
-        ? '1920x1080'
-        : '1280x720';
-  compRes = capResolutionToDisplay(compRes, effectiveScreenWidth);
-  const compFps = 60;
-  let compBitrateMbps =
-    compRes === '2560x1440' ? 22 : compRes === '1920x1080' ? 16 : 10;
-  if (slowDisk) compBitrateMbps = Math.min(compBitrateMbps, 18);
-
-  // 3. Best Quality Archive — Uses verified AV1 / HEVC hardware encoder when available
-  let qualRes: ResolutionId =
+  // 3. Max Quality — Maximum sharpness capped to physical display
+  let maxRes: ResolutionId =
     effectiveTier === 'flagship'
       ? '3840x2160'
       : effectiveTier === 'performance'
         ? '2560x1440'
         : '1920x1080';
-  qualRes = capResolutionToDisplay(qualRes, effectiveScreenWidth);
-  const qualFps = effectiveTier === 'ultralight' ? 30 : 60;
-  let qualBitrateMbps =
-    qualRes === '3840x2160'
+  maxRes = capResolutionToDisplay(maxRes, effectiveScreenWidth);
+  const maxFps = effectiveTier === 'ultralight' ? 30 : 60;
+  let maxBitrateMbps =
+    maxRes === '3840x2160'
       ? 52
-      : qualRes === '2560x1440'
-        ? 38
-        : qualFps === 60
+      : maxRes === '2560x1440'
+        ? 36
+        : maxFps === 60
           ? 24
           : 16;
-  if (slowDisk) qualBitrateMbps = Math.min(qualBitrateMbps, 24);
-
-  // 4. Compact & Stream-Ready
-  const compactRes: ResolutionId =
-    effectiveTier === 'ultralight' ? '1280x720' : '1920x1080';
-  const compactFps = 60;
-  const compactBitrateMbps = compactRes === '1920x1080' ? 10 : 6;
+  if (slowDisk) maxBitrateMbps = Math.min(maxBitrateMbps, 24);
 
   const makeEntry = (opts: {
     id: SmartPresetId;
     name: string;
-    badge: string;
-    recommended: boolean;
+    subtitle: string;
     summary: string;
     bestFor: string;
     fpsImpactLabel: SmartHardwarePreset['fpsImpactLabel'];
@@ -253,6 +328,7 @@ export function buildHardwareSmartPresets(
     storagePreset: StudioSettings['storagePreset'];
     category: RecordingPreset['category'];
   }): SmartHardwarePreset => {
+    const isRecommended = pcTestRec.recommendedId === opts.id;
     const gbPerHour = Number(((opts.bitrateMbps * 3600) / 8 / 1024).toFixed(1));
     const recordingPreset: RecordingPreset = {
       id: opts.id,
@@ -269,14 +345,9 @@ export function buildHardwareSmartPresets(
         storagePreset: opts.storagePreset,
         rateControl: opts.rateControl,
         cqLevel: opts.cqLevel,
-        downscaleFilter:
-          opts.id === 'smart-quality'
-            ? 'lanczos'
-            : opts.id === 'smart-optimal' || opts.id === 'smart-competitive'
-              ? 'bilinear'
-              : 'bicubic',
+        downscaleFilter: opts.id === 'preset-max-quality' ? 'lanczos' : 'bilinear',
         hardwareEncoder: codec.encoderTarget,
-        nvencProfile: opts.id === 'smart-quality' ? 'balanced' : 'safe-gaming',
+        nvencProfile: opts.id === 'preset-max-quality' ? 'balanced' : 'safe-gaming',
         hdrToneMapping: 'off',
         recordingContainerMode:
           opts.format === 'hevc-mp4' || opts.format === 'h264-mp4'
@@ -298,8 +369,9 @@ export function buildHardwareSmartPresets(
     return {
       id: opts.id,
       name: opts.name,
-      badge: opts.badge,
-      recommended: opts.recommended,
+      subtitle: opts.subtitle,
+      badge: isRecommended ? 'Recommended' : opts.subtitle,
+      recommended: isRecommended,
       summary: opts.summary,
       bestFor: opts.bestFor,
       fpsImpactLabel: opts.fpsImpactLabel,
@@ -313,70 +385,56 @@ export function buildHardwareSmartPresets(
     };
   };
 
-  const vendorPrefix =
-    codec.encoderTarget === 'nvenc'
-      ? 'NVIDIA NVENC'
-      : codec.encoderTarget === 'amf'
-        ? 'AMD AMF'
-        : codec.encoderTarget === 'quicksync'
-          ? 'Intel QuickSync'
-          : codec.encoderTarget === 'videotoolbox'
-            ? 'Apple VideoToolbox'
-            : codec.encoderTarget === 'vaapi'
-              ? 'Linux VA-API'
-              : hw.encoderLabel;
-
   return [
     makeEntry({
-      id: 'smart-optimal',
-      name: 'Optimal for Your PC (2K 60 FPS)',
-      badge: 'Recommended · 60 FPS',
-      recommended: true,
-      summary: `Locked 60 FPS ${optCodecShortLabel} tuned for your ${vendorPrefix} — razor-sharp 2K clarity, smooth gameplay, and direct .mp4 saving.`,
-      bestFor: '2K 60 FPS recording & simultaneous live streaming',
-      fpsImpactLabel: 'Very Low Impact',
-      res: optRes,
-      fps: optFps,
-      bitrateMbps: optBitrateMbps,
-      format: optFormat,
-      nativeCodec: optNativeCodec,
-      codecShortLabel: optCodecShortLabel,
+      id: 'preset-low-pc',
+      name: 'Low PC',
+      subtitle: 'Low PC Requirement',
+      summary:
+        'Lowest CPU & GPU usage with small MP4 files so older PCs and laptops keep full in-game FPS.',
+      bestFor: 'Laptops, older GPUs & long sessions',
+      fpsImpactLabel: 'Minimal PC Load',
+      res: lowRes,
+      fps: lowFps,
+      bitrateMbps: lowBitrateMbps,
+      format: 'h264-mp4',
+      nativeCodec: 'h264-8bit',
+      codecShortLabel: 'H.264 MP4',
+      rateControl: 'CBR',
+      cqLevel: 23,
+      storagePreset: 'ultra-efficiency',
+      category: 'streaming',
+    }),
+    makeEntry({
+      id: 'preset-balanced',
+      name: 'Balanced',
+      subtitle: 'Smooth & Clear',
+      summary:
+        'Sharp 60 FPS video with zero in-game lag and balanced file sizes for everyday gaming.',
+      bestFor: 'Everyday gaming, ranked matches & streaming',
+      fpsImpactLabel: 'Low PC Load',
+      res: balRes,
+      fps: balFps,
+      bitrateMbps: balBitrateMbps,
+      format: balancedFormat,
+      nativeCodec: balancedNativeCodec,
+      codecShortLabel: balancedCodecLabel,
       rateControl: 'CQP',
       cqLevel: 20,
       storagePreset: 'balanced',
       category: 'gameplay',
     }),
     makeEntry({
-      id: 'smart-competitive',
-      name: 'Competitive Esports (Zero-Lag 60 FPS)',
-      badge: '60 FPS · Ultra-Low Overhead',
-      recommended: false,
+      id: 'preset-max-quality',
+      name: 'Max Quality',
+      subtitle: 'Highest Sharpness',
       summary:
-        'Lowest possible GPU/VRAM overhead with locked 60 FPS H.265/H.264 .mp4 capture so 100–240 FPS games stay completely smooth.',
-      bestFor: 'Ranked shooters & fast action (CS2, Valorant, Warzone, Apex)',
-      fpsImpactLabel: 'Minimal FPS Impact',
-      res: compRes,
-      fps: compFps,
-      bitrateMbps: compBitrateMbps,
-      format: optFormat,
-      nativeCodec: optNativeCodec,
-      codecShortLabel: optCodecShortLabel,
-      rateControl: 'CQP',
-      cqLevel: 21,
-      storagePreset: 'balanced',
-      category: 'gameplay',
-    }),
-    makeEntry({
-      id: 'smart-quality',
-      name: 'Best Quality Archive',
-      badge: 'YouTube Master',
-      recommended: false,
-      summary: 'Highest sharpness your hardware can sustain smoothly for cinematic uploads and editing.',
-      bestFor: 'YouTube videos, montages & story games',
-      fpsImpactLabel: effectiveTier === 'flagship' ? 'Low Impact' : 'Moderate Impact',
-      res: qualRes,
-      fps: qualFps,
-      bitrateMbps: qualBitrateMbps,
+        'Maximum visual detail your GPU and display support for YouTube uploads and video editing.',
+      bestFor: 'YouTube uploads, highlights & editing',
+      fpsImpactLabel: 'High-End GPU',
+      res: maxRes,
+      fps: maxFps,
+      bitrateMbps: maxBitrateMbps,
       format: codec.archiveFormat,
       nativeCodec: codec.archiveNativeCodec,
       codecShortLabel: codec.archiveShortLabel,
@@ -384,25 +442,6 @@ export function buildHardwareSmartPresets(
       cqLevel: 18,
       storagePreset: 'archive-quality',
       category: 'archive',
-    }),
-    makeEntry({
-      id: 'smart-compact',
-      name: 'Compact & Stream-Ready',
-      badge: 'Small Files',
-      recommended: false,
-      summary: 'Universal H.264 MP4 with small file sizes that upload fast to Discord, Twitch, and YouTube.',
-      bestFor: 'Long sessions, smaller SSDs & live streaming',
-      fpsImpactLabel: 'Minimal FPS Impact',
-      res: compactRes,
-      fps: compactFps,
-      bitrateMbps: compactBitrateMbps,
-      format: 'h264-mp4',
-      nativeCodec: 'h264-8bit',
-      codecShortLabel: 'H.264 MP4',
-      rateControl: 'CBR',
-      cqLevel: 22,
-      storagePreset: 'ultra-efficiency',
-      category: 'streaming',
     }),
   ];
 }

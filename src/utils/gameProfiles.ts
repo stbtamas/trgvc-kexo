@@ -341,7 +341,7 @@ function snapReplaySeconds(sec: number): 15 | 30 | 60 | 120 | 300 {
 }
 
 export function profileToSettingsPatch(profile: GameRecordingProfile): Partial<StudioSettings> {
-  return {
+  const patch: Partial<StudioSettings> = {
     activeGameName: profile.gameName,
     resolution: profile.resolution,
     fps: profile.fps,
@@ -350,12 +350,15 @@ export function profileToSettingsPatch(profile: GameRecordingProfile): Partial<S
     nativeGpuDirectCapture: profile.recordingCaptureMode === 'native-gpu-ffmpeg',
     videoBitrateKbps: Math.min(120000, Math.max(6000, Math.round(profile.videoBitrateKbps))),
     replayBufferSeconds: snapReplaySeconds(profile.replayBufferSeconds),
-    autoRecordOnGameLaunch: profile.autoRecord,
     recordSystemAudio: profile.recordSystemAudio,
     recordMicAudio: profile.recordMicAudio,
     lowOverheadPreviewWhileRecording: profile.lowOverheadPreview,
     gameModePriority: true,
   };
+  if (profile.autoRecord) {
+    patch.autoRecordOnGameLaunch = true;
+  }
+  return patch;
 }
 
 export function upsertGameProfile(

@@ -110,6 +110,16 @@ test('shouldUseDirectDisplayPassthrough respects direct-game vs scene-compositor
     }),
     false
   );
+
+  // native-gpu-ffmpeg browser fallback stays zero-copy when no live camera/widgets/alerts are active
+  assert.equal(
+    shouldUseDirectDisplayPassthrough({
+      ...base,
+      recordingCaptureMode: 'native-gpu-ffmpeg',
+      hasVisibleOverlaySources: true,
+    }),
+    true
+  );
 });
 
 test('computePreviewThrottleIntervalMs throttles hidden/background preview to save game GPU/CPU FPS', () => {

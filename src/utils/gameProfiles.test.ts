@@ -55,6 +55,13 @@ test('profileToSettingsPatch maps profile fields to StudioSettings and clamps bo
   assert.equal(patch.videoBitrateKbps, 120000);
   assert.equal(patch.replayBufferSeconds, 15);
   assert.equal(patch.gameModePriority, true);
+  assert.equal(patch.autoRecordOnGameLaunch, undefined);
+
+  const autoRecPatch = profileToSettingsPatch({
+    ...profile,
+    autoRecord: true,
+  });
+  assert.equal(autoRecPatch.autoRecordOnGameLaunch, true);
 });
 
 test('deleteGameProfile resets built-in defaults and removes custom entries', () => {

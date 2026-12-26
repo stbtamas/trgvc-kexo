@@ -4,7 +4,6 @@ import {
   Circle,
   Cloud,
   CloudUpload,
-  Cpu,
   Download,
   Eye,
   Film,
@@ -79,7 +78,6 @@ export function TopBar({
   onOpenSettingsCategory,
   onOpenRemoteDeck,
   onOpenGuestRoom,
-  onOpenAutoConfig,
   onOpenRecordingSetup,
   onOpenGameProfiles,
   isRecording,
@@ -182,7 +180,7 @@ export function TopBar({
           )}
         </button>
 
-        {/* 2. Record Menu */}
+        {/* 2. Presets & Clips Menu */}
         <div className="relative">
           <button
             type="button"
@@ -196,7 +194,7 @@ export function TopBar({
                 : 'text-[#8E8E98] hover:text-[#E4E4E7]'
             }`}
           >
-            <span>Record</span>
+            <span>Presets &amp; Clips</span>
             <ChevronDown
               className={`w-3 h-3 sm:w-3.5 sm:h-3.5 transition-transform duration-150 ${
                 openMenu === 'record' ? 'rotate-180' : ''
@@ -218,7 +216,7 @@ export function TopBar({
               className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-1.5 sm:w-80 rounded-2xl kexo-menu-popover p-2 z-50 max-h-[calc(100vh-76px)] overflow-y-auto"
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
-                Smart Presets &amp; Setup
+                Quality &amp; Capture
               </div>
               <div className="space-y-0.5">
                 <button
@@ -231,10 +229,10 @@ export function TopBar({
                   <Sparkles className="w-4 h-4 mt-0.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Smart Hardware Presets
+                      Quality Presets &amp; PC Test
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      4 one-click profiles tuned to your GPU &amp; CPU
+                      Low PC · Balanced · Max Quality · Custom
                     </span>
                   </span>
                 </button>
@@ -249,33 +247,10 @@ export function TopBar({
                   <Sliders className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium leading-tight">
-                      Custom Encoder
+                      Custom Settings
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Manual resolution, FPS, bitrate &amp; codec control
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="submenu-record-optimizer"
-                  onClick={() =>
-                    runAndClose(() => {
-                      if (onOpenAutoConfig) onOpenAutoConfig();
-                      else onOpenPresetsSubTab('optimizer', false);
-                    })
-                  }
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
-                >
-                  <Cpu className="w-4 h-4 mt-0.5 text-[#34D399] shrink-0" aria-hidden="true" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium leading-tight">
-                      Auto-Config PC Wizard
-                    </span>
-                    <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Scan GPU, CPU &amp; SSD speed for optimal FPS
+                      Tune resolution, FPS &amp; bitrate after PC test
                     </span>
                   </span>
                 </button>
@@ -288,13 +263,13 @@ export function TopBar({
                     onClick={() => runAndClose(onOpenRecordingSetup)}
                     className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#FAFAFA] transition-colors"
                   >
-                    <Video className="w-4 h-4 mt-0.5 text-[#A1A1AA] shrink-0" aria-hidden="true" />
+                    <Video className="w-4 h-4 mt-0.5 text-[#34D399] shrink-0" aria-hidden="true" />
                     <span className="min-w-0">
                       <span className="block text-xs font-medium leading-tight">
-                        Recording Setup &amp; Pre-Flight
+                        Capture, Audio &amp; SSD Setup
                       </span>
                       <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                        Capture source, game audio &amp; SSD check
+                        Auto game capture, mic &amp; save folder
                       </span>
                     </span>
                   </button>
@@ -323,7 +298,7 @@ export function TopBar({
 
               <div className="my-2 border-t border-white/[0.07]" />
               <div className="px-2.5 py-1 text-[11px] font-medium text-[#71717A]">
-                Library &amp; Automation
+                Clips &amp; Automation
               </div>
               <div className="space-y-0.5">
                 <button
@@ -344,7 +319,7 @@ export function TopBar({
                         Recordings Library
                       </span>
                       <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                        Clip trimmer, thumbnails &amp; Discord export
+                        Play clips, trim highlights &amp; export MP4
                       </span>
                     </span>
                   </span>
@@ -368,7 +343,7 @@ export function TopBar({
                       Automation Triggers
                     </span>
                     <span className="block text-[11px] text-[#71717A] mt-0.5 truncate">
-                      Auto-switch scenes &amp; HUD on game or record
+                      Auto-switch scenes &amp; HUD on game launch
                     </span>
                   </span>
                 </button>

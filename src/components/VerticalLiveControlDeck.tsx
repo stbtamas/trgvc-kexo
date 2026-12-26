@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Camera,
   CameraOff,
-  Circle,
   Columns2,
   Eye,
   History,
@@ -16,7 +15,6 @@ import {
   Shield,
   ShieldAlert,
   Sliders,
-  Square,
   Tv,
 } from 'lucide-react';
 import { LiveBroadcastStats } from '../engine/whipBroadcaster';
@@ -91,7 +89,6 @@ export function VerticalLiveControlDeck({
   onRefreshViewers,
   onStartBroadcast,
   onStopBroadcast,
-  onToggleRecord,
   onTogglePause,
   onToggleStudioMode,
   onToggleReplayBuffer,
@@ -377,40 +374,20 @@ export function VerticalLiveControlDeck({
           </button>
         </div>
 
-        {/* Row 2: Recording (+ Pause when recording) */}
-        <div className={isRecording ? 'grid grid-cols-[1fr_auto] gap-1.5' : 'block'}>
+        {/* Row 2: Active Recording Pause/Resume (Start/Stop lives solely in Top Bar) */}
+        {isRecording && (
           <button
             type="button"
-            onClick={onToggleRecord}
-            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              isRecording
-                ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white'
-                : 'bg-[#FAFAFA] hover:bg-white text-[#09090B]'
-            }`}
+            onClick={onTogglePause}
+            aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap"
           >
-            {isRecording ? (
-              <>
-                <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-                <span>Stop Recording ({formatTimecode(recordDurationSec)})</span>
-              </>
-            ) : (
-              <>
-                <Circle className="w-3 h-3 fill-[#E11D48] text-[#E11D48]" aria-hidden="true" />
-                <span>Start Recording</span>
-              </>
-            )}
+            {isPaused ? <Play className="w-3.5 h-3.5 shrink-0" /> : <Pause className="w-3.5 h-3.5 shrink-0" />}
+            <span>
+              {isPaused ? 'Resume Recording' : 'Pause Recording'} ({formatTimecode(recordDurationSec)})
+            </span>
           </button>
-          {isRecording && (
-            <button
-              type="button"
-              onClick={onTogglePause}
-              aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
-              className="px-2.5 py-2 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-white/[0.1] text-xs text-[#FAFAFA]"
-            >
-              {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-            </button>
-          )}
-        </div>
+        )}
 
         {/* Row 3: Capture Feeds */}
         <div className="grid grid-cols-2 gap-1.5">

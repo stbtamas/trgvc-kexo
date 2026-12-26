@@ -238,9 +238,14 @@ export function shouldUseDirectDisplayPassthrough(input: DirectPassthroughCheckI
   }
 
   if (input.cameraLive || input.secondaryCameraLive || input.guestLive) return false;
-  if (input.hasVisibleOverlaySources) return false;
   if (input.hasActiveWidgetsOrCaptions) return false;
   if (input.hasActiveAlertsOrReplay) return false;
+
+  if (input.recordingCaptureMode === 'native-gpu-ffmpeg') {
+    return true;
+  }
+
+  if (input.hasVisibleOverlaySources) return false;
   return true;
 }
 

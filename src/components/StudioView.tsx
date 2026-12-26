@@ -43,7 +43,6 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
-  Square,
   Trash2,
   Type,
   Unlock,
@@ -229,7 +228,9 @@ interface StudioViewProps {
   onConnectCompanion: () => void;
   onOpenInstaller: () => void;
   onPickDiskDirectory: () => void;
+  onToggleAutoCaptureOnGame?: () => void;
   onToggleAutoRecordOnGame: () => void;
+  onOpenCaptureSourcePicker?: () => void;
   onToggleDualCanvasVertical: () => void;
   onToggleAudioSpikeAutoHighlight: () => void;
   activeAlert: StreamAlertEvent | null;
@@ -371,7 +372,6 @@ export function StudioView({
   onToggleMicCapture,
   onUpdateAudioChannel,
   onToggleRecord,
-  onStopRecording,
   onTogglePause,
   onToggleReplayBuffer,
   onSaveReplay,
@@ -399,7 +399,9 @@ export function StudioView({
   onConnectCompanion,
   onOpenInstaller,
   onPickDiskDirectory,
+  onToggleAutoCaptureOnGame,
   onToggleAutoRecordOnGame,
+  onOpenCaptureSourcePicker,
   onToggleDualCanvasVertical,
   onToggleAudioSpikeAutoHighlight,
   activeAlert,
@@ -1615,6 +1617,30 @@ export function StudioView({
                 Automation &amp; Safety
               </div>
 
+              {onToggleAutoCaptureOnGame && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onToggleAutoCaptureOnGame}
+                  data-testid="toggle-autocapture-game-btn"
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <Monitor className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                    <span>Auto-Capture When Game Launches</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      state.settings.autoCaptureOnGameLaunch !== false
+                        ? 'text-[#34D399]'
+                        : 'text-[#71717A]'
+                    }`}
+                  >
+                    {state.settings.autoCaptureOnGameLaunch !== false ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -2570,6 +2596,37 @@ export function StudioView({
             <span>{displayLive ? 'Stop Capture' : 'Capture Game'}</span>
           </button>
 
+          {onOpenCaptureSourcePicker && (
+            <button
+              type="button"
+              onClick={onOpenCaptureSourcePicker}
+              data-testid="choose-capture-window-btn"
+              title="Manually pick a specific game window or monitor"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-[#181820] text-[#D4D4D8] border border-white/[0.08] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Choose Window</span>
+            </button>
+          )}
+
+          {onToggleAutoCaptureOnGame && (
+            <button
+              type="button"
+              onClick={onToggleAutoCaptureOnGame}
+              aria-pressed={state.settings.autoCaptureOnGameLaunch !== false}
+              data-testid="toggle-auto-capture-game-bar-btn"
+              title="Automatically start Game Capture whenever a game launches"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                state.settings.autoCaptureOnGameLaunch !== false
+                  ? 'bg-[#10B981]/12 text-[#34D399] border border-[#10B981]/28 hover:bg-[#10B981]/20'
+                  : 'bg-[#181820] text-[#A1A1AA] border border-white/[0.08] hover:bg-[#22222C]'
+              }`}
+            >
+              <span>
+                Auto Capture: {state.settings.autoCaptureOnGameLaunch !== false ? 'ON' : 'OFF'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleCameraCapture}
@@ -2600,30 +2657,18 @@ export function StudioView({
           )}
         </div>
 
-        {/* Right: Recording Controls (Pause, Stop, Chapter, Replay Buffer, Screenshot) */}
+        {/* Right: Secondary Session Tools (Pause, Chapter, Replay Buffer, Screenshot — Start/Stop lives solely in Top Bar) */}
         <div className="flex flex-wrap items-center gap-1.5">
           {isRecording && (
-            <>
-              <button
-                type="button"
-                onClick={onTogglePause}
-                title={`Shortcut: ${state.settings.hotkeys.pauseResume}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] border border-white/[0.1] text-[#FAFAFA] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
-              >
-                {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                <span>{isPaused ? 'Resume' : 'Pause'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onStopRecording}
-                title={`Shortcut: ${state.settings.hotkeys.stopRecord}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#E11D48]/20 border border-[#E11D48]/40 text-[#FDA4AF] hover:bg-[#E11D48]/30 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                <span>Stop</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onTogglePause}
+              title={`Shortcut: ${state.settings.hotkeys.pauseResume}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#181820] border border-white/[0.1] text-[#FAFAFA] hover:bg-[#22222C] transition-colors whitespace-nowrap shrink-0"
+            >
+              {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              <span>{isPaused ? 'Resume' : 'Pause'}</span>
+            </button>
           )}
 
           {isRecording && chapterPluginActive && (

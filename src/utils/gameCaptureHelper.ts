@@ -313,3 +313,60 @@ export function rankCaptureSources(
 
   return { games, windows, screens };
 }
+
+export type AutoGameCaptureMatchKind =
+  | 'detected-game'
+  | 'running-game'
+  | 'primary-screen'
+  | 'none';
+
+export interface AutoGameCaptureSelection {
+  source: CaptureSourceItem | null;
+  matchKind: AutoGameCaptureMatchKind;
+}
+
+/**
+ * Automatically selects the best capture target when a game launches or when the user
+ * clicks "Capture Game" — prioritizing the detected game window first, any other active
+ * game window second, and the primary gaming monitor third (e.g. exclusive-fullscreen DX12/Vulkan games).
+ */
+export function selectAutoGameCaptureSource(
+  sources: CaptureSourceItem[],
+  detectedGameTitle?: string | null,
+  allowScreenFallback = true
+): AutoGameCaptureSelection {
+  const ranked = rankCaptureSources(sources, detectedGameTitle);
+  const needle = (detectedGameTitle || '').trim().toLowerCase();
+
+  if (needle) {
+    const exactOrContains = ranked.games.find((g) => {
+      const nameLower = g.name.toLowerCase();
+      const titleLower = (g.detectedGameTitle || '').toLowerCase();
+      return (
+        nameLower.includes(needle) ||
+        needle.includes(nameLower) ||
+        (titleLower && (titleLower.includes(needle) || needle.includes(titleLower)))
+      );
+    });
+    if (exactOrContains) {
+      return { source: exactOrContains, matchKind: 'detected-game' };
+    }
+  }
+
+  if (ranked.games.length > 0) {
+    return {
+      source: ranked.games[0],
+      matchKind: needle ? 'detected-game' : 'running-game',
+    };
+  }
+
+  if (allowScreenFallback && ranked.screens.length > 0) {
+    return {
+      source: ranked.screens[0],
+      matchKind: 'primary-screen',
+    };
+  }
+
+  return { source: null, matchKind: 'none' };
+}
+

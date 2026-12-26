@@ -21,7 +21,10 @@ import {
 import { probeHostHardware } from '../utils/hardwareOptimizer';
 import { SettingsCategoryId } from '../utils/menuConfig';
 import { describeCqpQualityLevel } from '../utils/performanceOpt';
-import { buildHardwareSmartPresets } from '../utils/smartPresets';
+import {
+  buildHardwareSmartPresets,
+  resolveActiveSimplePresetId,
+} from '../utils/smartPresets';
 import { resolveVocalChainConfig } from '../utils/ultimateSuite';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -96,7 +99,6 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
   authUserName,
   autoCloudSync,
   onUpdateSettings,
-  onApply2k60HevcProfile,
   onPickDiskDirectory,
   onOpenAutoConfig,
   onSwitchToAdvanced,
@@ -177,9 +179,7 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
     });
   }, [desktopEncoders, hw, monitors]);
 
-  const captureMode =
-    settings.recordingCaptureMode ||
-    (settings.nativeGpuDirectCapture ? 'native-gpu-ffmpeg' : 'direct-game');
+  const activeSimplePreset = resolveActiveSimplePresetId(settings.activePresetId);
 
   const applySmartPreset = (preset: RecordingPreset) => {
     onUpdateSettings({
@@ -193,46 +193,33 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
       {/* VIDEO & QUALITY (SIMPLE) */}
       {activeCategory === 'video' && (
         <>
-          {/* 1-Click Hardware Presets */}
+          {/* 1-Click Hardware Presets: Low PC, Balanced, Max Quality, Custom */}
           <section className="rounded-2xl border border-white/[0.08] bg-[#111116] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                  Quick Quality Preset (Tuned for Your PC)
+                  Quality Preset
                 </h3>
                 <p className="text-xs text-[#A1A1AA] mt-0.5">
-                  Pick one option below and Kexo handles resolution, codec, and bitrate automatically.
+                  Choose Low PC, Balanced, Max Quality, or Custom — or run a PC Test for recommended settings.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {onApply2k60HevcProfile && (
-                  <button
-                    type="button"
-                    data-testid="simple-lock-2k60-hevc-btn"
-                    onClick={onApply2k60HevcProfile}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Lock 2K 60 FPS · H.265 (.mp4)</span>
-                  </button>
-                )}
-                {onOpenAutoConfig && (
-                  <button
-                    type="button"
-                    data-testid="settings-open-autoconfig-btn"
-                    onClick={onOpenAutoConfig}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 whitespace-nowrap shrink-0"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Auto-Configure for My PC</span>
-                  </button>
-                )}
-              </div>
+              {onOpenAutoConfig && (
+                <button
+                  type="button"
+                  data-testid="settings-open-autoconfig-btn"
+                  onClick={onOpenAutoConfig}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Run PC Test</span>
+                </button>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               {smartPresets.map((p) => {
-                const active = settings.activePresetId === p.id;
+                const active = activeSimplePreset === p.id;
                 return (
                   <button
                     key={p.id}
@@ -247,19 +234,57 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-white">{p.name}</span>
-                      {active ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      ) : (
-                        <span className="text-[11px] text-[#71717A]">{p.badge}</span>
-                      )}
+                      <span
+                        className={`text-[11px] ${
+                          active
+                            ? 'text-emerald-400 font-medium'
+                            : p.recommended
+                              ? 'text-sky-400 font-medium'
+                              : 'text-[#71717A]'
+                        }`}
+                      >
+                        {p.recommended ? 'Recommended' : p.subtitle}
+                      </span>
+                      {active && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                     </div>
+                    <div className="mt-0.5 text-sm font-semibold text-white">{p.name}</div>
                     <div className="mt-1 font-mono text-[11px] tabular-nums text-[#A1A1AA]">
                       {p.resolutionLabel} · {p.fps} FPS · ~{p.estimatedGbPerHour} GB/hr
                     </div>
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                data-testid="simple-preset-custom"
+                aria-pressed={activeSimplePreset === 'custom'}
+                onClick={() => onUpdateSettings({ activePresetId: 'custom' })}
+                className={`rounded-xl border p-3.5 text-left transition-colors ${
+                  activeSimplePreset === 'custom'
+                    ? 'border-emerald-500/60 bg-emerald-500/10'
+                    : 'border-white/[0.08] bg-[#0B0B0E] hover:border-white/[0.18]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-[11px] ${
+                      activeSimplePreset === 'custom'
+                        ? 'text-emerald-400 font-medium'
+                        : 'text-[#71717A]'
+                    }`}
+                  >
+                    Manual Tuning
+                  </span>
+                  {activeSimplePreset === 'custom' && (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  )}
+                </div>
+                <div className="mt-0.5 text-sm font-semibold text-white">Custom</div>
+                <div className="mt-1 font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+                  {settings.resolution} · {settings.fps} FPS
+                </div>
+              </button>
             </div>
           </section>
 
@@ -362,16 +387,13 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <label htmlFor="native-monitor-select" className="block text-xs font-medium text-[#FAFAFA]">
-                    Target Display &amp; Native GPU Engine
+                    Target Display &amp; Crash-Safe Container
                   </label>
                   <p className="text-[11px] text-[#A1A1AA] mt-0.5">
-                    Captures straight from GPU VRAM via DXGI Desktop Duplication with{' '}
+                    Captures straight from GPU VRAM with{' '}
                     {desktopEncoders.supportsScaleCuda ? '100% GPU VRAM scaling' : 'hardware GPU encoding'}.
                   </p>
                 </div>
-                <span className="font-mono text-[11px] text-emerald-400">
-                  {settings.nativeOnlyMode !== false ? 'Native PC Only' : 'Hybrid Mode'}
-                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -439,32 +461,61 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
               <div className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium text-[#FAFAFA]">
-                    Native PC Engine Only (No Browser Recording Fallback)
+                    Auto-Start Game Capture When a Game Launches
                   </div>
                   <p className="text-[11px] text-[#A1A1AA]">
-                    Locks recording and 2K60 streaming strictly to the native hardware GPU engine so Kexo always uses your PC’s full performance.
+                    Automatically attaches Game Capture to any launched game without asking you to pick a window manually.
                   </p>
                 </div>
                 <ToggleSwitch
-                  checked={settings.nativeOnlyMode !== false}
-                  onChange={(v) =>
-                    onUpdateSettings({
-                      nativeOnlyMode: v,
-                      recordingCaptureMode: v ? 'native-gpu-ffmpeg' : captureMode,
-                      nativeGpuDirectCapture: v ? true : settings.nativeGpuDirectCapture,
-                    })
-                  }
-                  ariaLabel="Use Native PC Engine only without browser fallback"
-                  testId="simple-native-only-toggle"
+                  checked={settings.autoCaptureOnGameLaunch !== false}
+                  onChange={(v) => onUpdateSettings({ autoCaptureOnGameLaunch: v })}
+                  ariaLabel="Auto-start game capture when game launches"
+                  testId="simple-auto-capture-game-toggle"
                 />
               </div>
               <div className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium text-[#FAFAFA]">
-                    Disable Live Preview (OBS 0% GPU Performance Mode)
+                    Auto-Record When a Game Launches
                   </div>
                   <p className="text-[11px] text-[#A1A1AA]">
-                    Turns off the studio preview canvas completely so 100% of GPU power stays dedicated to your game.
+                    Also starts recording automatically as soon as Kexo detects a game.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={settings.autoRecordOnGameLaunch}
+                  onChange={(v) => onUpdateSettings({ autoRecordOnGameLaunch: v })}
+                  ariaLabel="Auto-record when game launches"
+                />
+              </div>
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-[#FAFAFA]">
+                    Protect In-Game FPS (Low-Overhead Preview)
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Throttles or pauses the studio preview while gaming so 100% of GPU power stays in your game.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={settings.lowOverheadPreviewWhileRecording !== false}
+                  onChange={(v) =>
+                    onUpdateSettings({
+                      lowOverheadPreviewWhileRecording: v,
+                      autoPausePreviewWhileGaming: v,
+                    })
+                  }
+                  ariaLabel="Low overhead preview while recording"
+                />
+              </div>
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-[#FAFAFA]">
+                    Disable Live Preview Completely (0% GPU)
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    Turns off the studio preview canvas completely during marathon gaming sessions.
                   </p>
                 </div>
                 <ToggleSwitch
@@ -477,27 +528,11 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
               <div className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium text-[#FAFAFA]">
-                    Auto-Pause Preview While Gaming (0% GPU)
-                  </div>
-                  <p className="text-[11px] text-[#A1A1AA]">
-                    Sleeps the live preview when minimized or recording natively so your game gets 100% GPU FPS.
-                  </p>
-                </div>
-                <ToggleSwitch
-                  checked={settings.autoPausePreviewWhileGaming !== false}
-                  onChange={(v) => onUpdateSettings({ autoPausePreviewWhileGaming: v })}
-                  ariaLabel="Auto-pause live preview while gaming"
-                  testId="simple-auto-pause-preview"
-                />
-              </div>
-              <div className="py-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-[#FAFAFA]">
                     Smart Constant Quality (CQP — Smaller Files)
                   </div>
                   <p className="text-[11px] text-[#A1A1AA]">
                     {(() => {
-                      const cqp = describeCqpQualityLevel(settings.cqLevel ?? 18);
+                      const cqp = describeCqpQualityLevel(settings.cqLevel ?? 20);
                       return `${cqp.tierLabel} (CQ ${cqp.cqLevel}) — ${cqp.summary}`;
                     })()}
                   </p>
@@ -507,42 +542,12 @@ export const SettingsSimplePanel: React.FC<SettingsSimplePanelProps> = ({
                   onChange={(v) =>
                     onUpdateSettings({
                       rateControl: v ? 'CQP' : 'VBR',
-                      cqLevel: settings.cqLevel ?? 18,
+                      cqLevel: settings.cqLevel ?? 20,
                       activePresetId: 'custom',
                     })
                   }
                   ariaLabel="Smart constant quality CQP encoding"
                   testId="simple-cqp-toggle"
-                />
-              </div>
-              <div className="py-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-[#FAFAFA]">
-                    Protect In-Game FPS (Low-Overhead Preview)
-                  </div>
-                  <p className="text-[11px] text-[#A1A1AA]">
-                    Slows down the studio preview while recording so your game keeps full FPS.
-                  </p>
-                </div>
-                <ToggleSwitch
-                  checked={settings.lowOverheadPreviewWhileRecording !== false}
-                  onChange={(v) => onUpdateSettings({ lowOverheadPreviewWhileRecording: v })}
-                  ariaLabel="Low overhead preview while recording"
-                />
-              </div>
-              <div className="py-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-[#FAFAFA]">
-                    Auto-Record When a Game Launches
-                  </div>
-                  <p className="text-[11px] text-[#A1A1AA]">
-                    Starts recording automatically as soon as Kexo detects a game.
-                  </p>
-                </div>
-                <ToggleSwitch
-                  checked={settings.autoRecordOnGameLaunch}
-                  onChange={(v) => onUpdateSettings({ autoRecordOnGameLaunch: v })}
-                  ariaLabel="Auto-record when game launches"
                 />
               </div>
             </div>

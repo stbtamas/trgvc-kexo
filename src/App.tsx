@@ -93,7 +93,7 @@ const SessionSummaryModal = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-import { INITIAL_STUDIO_STATE } from './data/defaultStudio';
+import { DEFAULT_FILTERS, INITIAL_STUDIO_STATE } from './data/defaultStudio';
 import { LiveInstantReplayFeed } from './engine/canvasCompositor';
 import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
 import { KexoWhipBroadcaster, LiveBroadcastStats } from './engine/whipBroadcaster';
@@ -112,7 +112,11 @@ import {
 } from './lib/firebase';
 import { CompanionHotkeyAction } from './utils/companionBridge';
 import { DiskWriteTelemetry } from './utils/diskRecording';
-import { CaptureSourceItem, DetectedGamePayload } from './utils/gameCaptureHelper';
+import {
+  CaptureSourceItem,
+  DetectedGamePayload,
+  selectAutoGameCaptureSource,
+} from './utils/gameCaptureHelper';
 import {
   evaluateDiskSpaceHealth,
   formatRecoveredOpfsName,
@@ -2455,7 +2459,7 @@ export default function App() {
   const handleStartBroadcast = useCallback(
     async (testMode: boolean) => {
       const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
-      const nativeOnly = state.settings.nativeOnlyMode !== false;
+      const nativeOnly = Boolean(state.settings.nativeOnlyMode);
 
       if (streamConfig.privacyShieldOnStart && !privacyShieldActive) {
         setPrivacyShieldActive(true);
@@ -2892,6 +2896,64 @@ export default function App() {
     [flashStatus, state.audioChannels, state.settings]
   );
 
+  const autoCaptureRetryTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoCaptureRetryTimerRef.current) {
+        window.clearTimeout(autoCaptureRetryTimerRef.current);
+      }
+    };
+  }, []);
+
+  const autoAttachDesktopGameCapture = useCallback(
+    async (preferredGameTitle?: string | null, allowScreenFallback = true): Promise<boolean> => {
+      const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      const engine = mediaEngineRef.current;
+      if (!api?.isNativeDesktop || typeof api.getCaptureSources !== 'function' || !engine) {
+        return false;
+      }
+      if (nativeGpuCaptureRef.current.active) {
+        return true;
+      }
+      try {
+        const sources = await api.getCaptureSources();
+        const list = Array.isArray(sources) ? sources : [];
+        setCaptureSources(list);
+        const picked = selectAutoGameCaptureSource(list, preferredGameTitle, allowScreenFallback);
+        if (!picked.source) return false;
+        await handleSelectCaptureSource(picked.source);
+        // If the game process just started and its DX12/Vulkan window had not enumerated yet,
+        // upgrade from primary monitor to the game window once it opens ~1.8s later.
+        if (preferredGameTitle && picked.matchKind === 'primary-screen') {
+          if (autoCaptureRetryTimerRef.current) {
+            window.clearTimeout(autoCaptureRetryTimerRef.current);
+          }
+          autoCaptureRetryTimerRef.current = window.setTimeout(() => {
+            autoCaptureRetryTimerRef.current = null;
+            if (!nativeGpuCaptureRef.current.active) {
+              void autoAttachDesktopGameCapture(preferredGameTitle, false);
+            }
+          }, 1800);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [handleSelectCaptureSource]
+  );
+
+  const handleOpenManualCapturePicker = useCallback(() => {
+    const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+    if (desktopApi?.isNativeDesktop && typeof desktopApi.getCaptureSources === 'function') {
+      setCapturePickerOpen(true);
+      void loadDesktopCaptureSources();
+      return;
+    }
+    setRecordingSetupOpen(true);
+  }, [loadDesktopCaptureSources]);
+
   const handleToggleDisplayCapture = useCallback(async () => {
     const engine = mediaEngineRef.current;
     if (!engine) return;
@@ -2903,10 +2965,15 @@ export default function App() {
       return;
     }
 
-    // On Native Desktop (Electron), open the live Game & Display Capture Picker so the user sees
-    // detected games, open windows, and monitors with live thumbnails instead of silently locking to Screen 1.
+    // On Native Desktop, auto-attach directly to the detected running game (or primary gaming monitor)
+    // in 1 click without forcing the manual picker modal open every time.
     const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
     if (desktopApi?.isNativeDesktop && typeof desktopApi.getCaptureSources === 'function') {
+      const attached = await autoAttachDesktopGameCapture(
+        lastDesktopDetectedGameRef.current || state.settings.activeGameName || null,
+        true
+      );
+      if (attached) return;
       setCapturePickerOpen(true);
       void loadDesktopCaptureSources();
       return;
@@ -2947,6 +3014,7 @@ export default function App() {
       flashStatus(res.error || 'Screen capture cancelled');
     }
   }, [
+    autoAttachDesktopGameCapture,
     displayLive,
     flashStatus,
     loadDesktopCaptureSources,
@@ -4478,11 +4546,53 @@ export default function App() {
           (prev.settings.autoSwitchGameplayScene
             ? prev.scenes.find((s) => /game|play/i.test(s.name))
             : null);
+        const targetSceneId = gameplayScene ? gameplayScene.id : prev.activeSceneId;
+        const shouldEnsureDisplay = prev.settings.autoCaptureOnGameLaunch !== false;
+        const nextScenes = shouldEnsureDisplay
+          ? prev.scenes.map((sc) => {
+              if (sc.id !== targetSceneId) return sc;
+              const hasDisplay = sc.sources.some((s) => s.kind === 'display');
+              if (hasDisplay) {
+                return {
+                  ...sc,
+                  sources: sc.sources.map((s) =>
+                    s.kind === 'display' ? { ...s, visible: true } : s
+                  ),
+                };
+              }
+              return {
+                ...sc,
+                sources: [
+                  {
+                    id: `src-game-auto-${Date.now()}`,
+                    name: `Game Capture (${gameName})`,
+                    kind: 'display' as const,
+                    visible: true,
+                    locked: false,
+                    transform: {
+                      x: 0,
+                      y: 0,
+                      width: 1920,
+                      height: 1080,
+                      opacity: 1,
+                      cornerRadius: 0,
+                      rotation: 0,
+                    },
+                    filters: { ...DEFAULT_FILTERS },
+                    settings: {},
+                  },
+                  ...sc.sources,
+                ],
+              };
+            })
+          : prev.scenes;
+
         const nextAutoRecord =
           profilePatch?.autoRecordOnGameLaunch ?? prev.settings.autoRecordOnGameLaunch;
         return {
           ...prev,
-          activeSceneId: gameplayScene ? gameplayScene.id : prev.activeSceneId,
+          scenes: nextScenes,
+          activeSceneId: targetSceneId,
           settings: {
             ...prev.settings,
             ...(profilePatch || {}),
@@ -4522,9 +4632,29 @@ export default function App() {
         handleToggleReplayBuffer();
       }
 
+      const shouldAutoCapture = state.settings.autoCaptureOnGameLaunch !== false;
       const shouldAutoRecord =
         profilePatch?.autoRecordOnGameLaunch ?? state.settings.autoRecordOnGameLaunch;
-      if (shouldAutoRecord && !isRecording) {
+
+      if (shouldAutoCapture && typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop) {
+        void (async () => {
+          if (!isRecording && !nativeGpuCaptureRef.current.active) {
+            await autoAttachDesktopGameCapture(gameName, true);
+          }
+          if (shouldAutoRecord && !isRecording) {
+            autoStartedByGameRef.current = true;
+            await startRecordingNow();
+            flashStatus(
+              resolvedProfile
+                ? `Auto-Captured & Recording ${gameName} (${resolvedProfile.resolution} · ${resolvedProfile.fps} FPS)`
+                : `Auto-Captured & Recording ${gameName}`
+            );
+          }
+        })();
+        if (shouldAutoRecord && !isRecording) {
+          return;
+        }
+      } else if (shouldAutoRecord && !isRecording) {
         autoStartedByGameRef.current = true;
         void startRecordingNow();
         flashStatus(
@@ -4537,12 +4667,15 @@ export default function App() {
 
       flashStatus(
         resolvedProfile
-          ? `Detected ${gameName} — applied ${resolvedProfile.resolution} · ${resolvedProfile.fps} FPS profile`
-          : `Game detected automatically: ${gameName}`
+          ? `Auto-Capturing ${gameName} — applied ${resolvedProfile.resolution} · ${resolvedProfile.fps} FPS`
+          : shouldAutoCapture
+            ? `Game detected: ${gameName} — Game Capture ready`
+            : `Game detected: ${gameName}`
       );
     },
     [
       autoApplyGameProfiles,
+      autoAttachDesktopGameCapture,
       flashStatus,
       gameProfiles,
       handleToggleReplayBuffer,
@@ -4551,6 +4684,7 @@ export default function App() {
       startRecordingNow,
       state.macros,
       state.plugins,
+      state.settings.autoCaptureOnGameLaunch,
       state.settings.autoRecordOnGameLaunch,
       state.settings.autoRecordReplayBuffer,
     ]
@@ -4864,6 +4998,8 @@ export default function App() {
       if (nextGame && nextGame !== prevGame) {
         if (state.settings.autoDetectGame) {
           handleCompanionGameDetected(nextGame);
+        } else if (state.settings.autoCaptureOnGameLaunch !== false && !isRecording) {
+          void autoAttachDesktopGameCapture(nextGame, true);
         }
         if (capturePickerOpen) {
           void loadDesktopCaptureSources();
@@ -4876,10 +5012,13 @@ export default function App() {
       }
     },
     [
+      autoAttachDesktopGameCapture,
       capturePickerOpen,
       handleCompanionGameDetected,
       handleCompanionGameExited,
+      isRecording,
       loadDesktopCaptureSources,
+      state.settings.autoCaptureOnGameLaunch,
       state.settings.autoDetectGame,
     ]
   );
@@ -5626,13 +5765,32 @@ export default function App() {
           onPickDiskDirectory={() => {
             void handlePickDiskDirectory();
           }}
+          onOpenCaptureSourcePicker={
+            typeof window !== 'undefined' && window.kexoDesktop?.isNativeDesktop
+              ? handleOpenManualCapturePicker
+              : undefined
+          }
+          onToggleAutoCaptureOnGame={() => {
+            setState((prev) => {
+              const next = prev.settings.autoCaptureOnGameLaunch === false;
+              flashStatus(
+                next
+                  ? 'Auto Game Capture ON — Kexo attaches automatically when a game launches'
+                  : 'Auto Game Capture OFF — click Capture Game manually'
+              );
+              return {
+                ...prev,
+                settings: { ...prev.settings, autoCaptureOnGameLaunch: next },
+              };
+            });
+          }}
           onToggleAutoRecordOnGame={() => {
             setState((prev) => {
               const next = !prev.settings.autoRecordOnGameLaunch;
               flashStatus(
                 next
-                  ? 'Auto-Record on Game Launch enabled (via Windows Companion)'
-                  : 'Auto-Record on Game Launch disabled'
+                  ? 'Auto-Record on Game Launch ON'
+                  : 'Auto-Record on Game Launch OFF'
               );
               return {
                 ...prev,
@@ -5821,7 +5979,6 @@ export default function App() {
                 settings: { ...prev.settings, ...synced },
               };
             });
-            flashStatus('Applied hardware optimization profile');
           }}
           onSaveCustomPreset={(presetOrName: string | RecordingPreset, tagline?: string) => {
             const created =

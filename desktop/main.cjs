@@ -2149,10 +2149,25 @@ function setupDisplayCaptureHandler() {
         }
         if (!chosen && detectedGameTitle) {
           const needle = detectedGameTitle.toLowerCase();
+          const winNeedle = (detectedGameWindowTitle || '').toLowerCase();
           chosen =
-            sources.find(
-              (s) => !s.id.startsWith('screen:') && s.name.toLowerCase().includes(needle)
-            ) || null;
+            sources.find((s) => {
+              if (s.id.startsWith('screen:')) return false;
+              const lower = (s.name || '').toLowerCase();
+              if (!lower || lower.startsWith('kexo studio')) return false;
+              if (lower.includes(needle) || (winNeedle && lower.includes(winNeedle))) return true;
+              const matched = matchWindowTitleToGame(s.name);
+              return Boolean(matched && matched.toLowerCase() === needle);
+            }) || null;
+        }
+        if (!chosen) {
+          chosen =
+            sources.find((s) => {
+              if (s.id.startsWith('screen:')) return false;
+              const lower = (s.name || '').toLowerCase();
+              if (!lower || lower.startsWith('kexo studio')) return false;
+              return Boolean(matchWindowTitleToGame(s.name));
+            }) || null;
         }
         if (!chosen) {
           chosen = sources.find((s) => s.id.startsWith('screen:')) || sources[0];

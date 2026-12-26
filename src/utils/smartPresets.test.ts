@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HostHardwareSnapshot } from './hardwareOptimizer';
-import { buildHardwareSmartPresets } from './smartPresets';
+import {
+  buildHardwareSmartPresets,
+  recommendPresetFromPcTest,
+  resolveActiveSimplePresetId,
+} from './smartPresets';
 
 const FLAGSHIP_HW: HostHardwareSnapshot = {
   cpuThreads: 16,
@@ -19,6 +23,24 @@ const FLAGSHIP_HW: HostHardwareSnapshot = {
   supportsHevc: true,
   tier: 'flagship',
   readinessScore: 98,
+};
+
+const MAINSTREAM_HW: HostHardwareSnapshot = {
+  cpuThreads: 8,
+  memoryGb: 16,
+  gpuRenderer: 'NVIDIA GeForce RTX 3060',
+  gpuVendor: 'nvidia',
+  detectedEncoder: 'nvenc',
+  encoderLabel: 'NVIDIA NVENC',
+  screenWidth: 1920,
+  screenHeight: 1080,
+  devicePixelRatio: 1,
+  supportsWebCodecs: true,
+  supportsAv1: false,
+  supportsVp9: true,
+  supportsHevc: true,
+  tier: 'balanced',
+  readinessScore: 82,
 };
 
 const ENTRY_HW: HostHardwareSnapshot = {
@@ -39,7 +61,7 @@ const ENTRY_HW: HostHardwareSnapshot = {
   readinessScore: 54,
 };
 
-test('buildHardwareSmartPresets builds 4 hardware-tailored presets with Optimal recommended first', () => {
+test('buildHardwareSmartPresets builds 3 simple presets (Low PC, Balanced, Max Quality) and marks PC Test winner', () => {
   const presets = buildHardwareSmartPresets({
     hw: FLAGSHIP_HW,
     isNativeDesktop: true,
@@ -48,34 +70,58 @@ test('buildHardwareSmartPresets builds 4 hardware-tailored presets with Optimal 
     ssdWriteMBps: 1800,
   });
 
-  assert.equal(presets.length, 4);
-  assert.equal(presets[0].id, 'smart-optimal');
-  assert.equal(presets[0].recommended, true);
-  assert.equal(presets[0].fps, 60);
-  assert.equal(presets[0].recordingPreset.settings.resolution, '2560x1440');
-  assert.equal(presets[0].recordingPreset.settings.fps, 60);
-  assert.equal(presets[0].recordingPreset.settings.format, 'hevc-mp4');
-  assert.equal(presets[0].recordingPreset.settings.nativeGpuCaptureCodec, 'hevc-8bit');
-  assert.equal(presets[0].recordingPreset.settings.recordingContainerMode, 'hybrid-mp4');
-  assert.equal(presets[0].recordingPreset.settings.recordingCaptureMode, 'native-gpu-ffmpeg');
-  assert.equal(presets[0].recordingPreset.settings.nvencProfile, 'safe-gaming');
-  assert.equal(presets[0].recordingPreset.settings.autoPausePreviewWhileGaming, true);
-  assert.equal(presets[0].recordingPreset.settings.downscaleFilter, 'bilinear');
-  assert.equal(presets[0].recordingPreset.settings.cqLevel, 20);
-  assert.equal(presets[1].id, 'smart-competitive');
+  assert.equal(presets.length, 3);
+  assert.equal(presets[0].id, 'preset-low-pc');
+  assert.equal(presets[0].name, 'Low PC');
+  assert.equal(presets[0].recordingPreset.settings.format, 'h264-mp4');
+
+  assert.equal(presets[1].id, 'preset-balanced');
+  assert.equal(presets[1].name, 'Balanced');
   assert.equal(presets[1].fps, 60);
-  assert.equal(presets[1].recordingPreset.settings.fps, 60);
+  assert.equal(presets[1].recordingPreset.settings.resolution, '2560x1440');
   assert.equal(presets[1].recordingPreset.settings.format, 'hevc-mp4');
-  assert.equal(presets[2].id, 'smart-quality');
-  assert.equal(presets[2].fps, 60);
-  assert.equal(presets[2].recordingPreset.settings.format, 'hevc-mp4');
-  assert.equal(presets[2].recordingPreset.settings.nativeGpuCaptureCodec, 'hevc-8bit');
-  assert.equal(presets[3].id, 'smart-compact');
-  assert.equal(presets[3].fps, 60);
-  assert.equal(presets[3].recordingPreset.settings.format, 'h264-mp4');
+  assert.equal(presets[1].recordingPreset.settings.recordingContainerMode, 'hybrid-mp4');
+  assert.equal(presets[1].recordingPreset.settings.recordingCaptureMode, 'native-gpu-ffmpeg');
+  assert.equal(presets[1].recordingPreset.settings.nvencProfile, 'safe-gaming');
+
+  assert.equal(presets[2].id, 'preset-max-quality');
+  assert.equal(presets[2].name, 'Max Quality');
+  assert.equal(presets[2].recommended, true);
 });
 
-test('buildHardwareSmartPresets scales safely down for entry hardware and slow disks', () => {
+test('recommendPresetFromPcTest recommends Low PC for entry rigs, Balanced for mainstream, and Max Quality for flagship', () => {
+  const lowRec = recommendPresetFromPcTest({
+    hw: ENTRY_HW,
+    isNativeDesktop: false,
+    ffmpegAvailable: false,
+    gpuEncoders: [],
+    ssdWriteMBps: 75,
+  });
+  assert.equal(lowRec.recommendedId, 'preset-low-pc');
+  assert.equal(lowRec.recommendedName, 'Low PC');
+
+  const balRec = recommendPresetFromPcTest({
+    hw: MAINSTREAM_HW,
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 500,
+  });
+  assert.equal(balRec.recommendedId, 'preset-balanced');
+  assert.equal(balRec.recommendedName, 'Balanced');
+
+  const maxRec = recommendPresetFromPcTest({
+    hw: FLAGSHIP_HW,
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['av1_nvenc', 'hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 2400,
+  });
+  assert.equal(maxRec.recommendedId, 'preset-max-quality');
+  assert.equal(maxRec.recommendedName, 'Max Quality');
+});
+
+test('buildHardwareSmartPresets scales safely down for entry hardware and slow disks without upscaling past display', () => {
   const presets = buildHardwareSmartPresets({
     hw: ENTRY_HW,
     isNativeDesktop: false,
@@ -84,10 +130,21 @@ test('buildHardwareSmartPresets scales safely down for entry hardware and slow d
     ssdWriteMBps: 75,
   });
 
+  assert.equal(presets[0].recommended, true);
   assert.equal(presets[0].recordingPreset.settings.resolution, '1280x720');
-  assert.equal(presets[0].recordingPreset.settings.recordingCaptureMode, 'direct-game');
-  assert.equal(presets[1].fps, 60);
-  // Quality archive should not upscale past 1080p display
+  assert.equal(presets[1].recordingPreset.settings.recordingCaptureMode, 'direct-game');
   assert.equal(presets[2].recordingPreset.settings.resolution, '1920x1080');
   assert.ok((presets[2].recordingPreset.settings.videoBitrateKbps || 0) <= 24000);
+});
+
+test('resolveActiveSimplePresetId maps current and legacy preset IDs cleanly onto the 4 simple cards', () => {
+  assert.equal(resolveActiveSimplePresetId('preset-low-pc'), 'preset-low-pc');
+  assert.equal(resolveActiveSimplePresetId('smart-compact'), 'preset-low-pc');
+  assert.equal(resolveActiveSimplePresetId('preset-balanced'), 'preset-balanced');
+  assert.equal(resolveActiveSimplePresetId('preset-1440p-balanced'), 'preset-balanced');
+  assert.equal(resolveActiveSimplePresetId('smart-optimal'), 'preset-balanced');
+  assert.equal(resolveActiveSimplePresetId('preset-max-quality'), 'preset-max-quality');
+  assert.equal(resolveActiveSimplePresetId('smart-quality'), 'preset-max-quality');
+  assert.equal(resolveActiveSimplePresetId('custom'), 'custom');
+  assert.equal(resolveActiveSimplePresetId('my-saved-custom-id'), 'custom');
 });

@@ -466,6 +466,7 @@ export interface StudioSettings {
   dualCanvasFraming: 'split-cam' | 'center' | 'gameplay-focus';
   lowDiskWarningGb: number;
   autoPauseOnLowDisk: boolean;
+  autoCaptureOnGameLaunch?: boolean;
   autoRecordOnGameLaunch: boolean;
   autoRecordStopOnGameExit: boolean;
   autoSwitchGameplayScene: boolean;

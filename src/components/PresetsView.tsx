@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Cpu,
+  Gauge,
   Plus,
-  RefreshCw,
   Sliders,
-  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -36,7 +36,11 @@ import {
   buildCustomPresetFromInput,
   PRESET_RESOLUTION_GROUPS,
 } from '../utils/presetsAndDesktop';
-import { buildHardwareSmartPresets } from '../utils/smartPresets';
+import {
+  buildHardwareSmartPresets,
+  recommendPresetFromPcTest,
+  resolveActiveSimplePresetId,
+} from '../utils/smartPresets';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PresetsViewProps {
@@ -58,12 +62,49 @@ interface PresetsViewProps {
   onGoToStudio: () => void;
 }
 
-type SimplifiedSubTab = 'smart' | 'custom' | 'macros';
-
-function mapInitialTab(tab?: 'presets' | 'optimizer' | 'macros'): SimplifiedSubTab {
-  if (tab === 'macros') return 'macros';
-  return 'smart';
+async function runQuickOpfsWriteTestMBps(): Promise<number | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
+      return null;
+    }
+    const root = await navigator.storage.getDirectory();
+    const probeName = `.kexo-pctest-${Date.now()}.tmp`;
+    const handle = await root.getFileHandle(probeName, { create: true });
+    const writable = await handle.createWritable();
+    const bytes = new Uint8Array(4 * 1024 * 1024);
+    for (let i = 0; i < bytes.length; i += 4096) {
+      bytes[i] = (i >> 12) & 0xff;
+    }
+    const start = performance.now();
+    await writable.write(bytes);
+    await writable.close();
+    const elapsedMs = Math.max(1, performance.now() - start);
+    await root.removeEntry(probeName).catch(() => {});
+    return Number(((bytes.byteLength / (1024 * 1024)) / (elapsedMs / 1000)).toFixed(0));
+  } catch {
+    return null;
+  }
 }
+
+const SIMPLE_RES_CHOICES: Array<{ id: ResolutionId; label: string }> = [
+  { id: '1280x720', label: '720p HD' },
+  { id: '1920x1080', label: '1080p Full HD' },
+  { id: '2560x1440', label: '1440p 2K' },
+  { id: '3840x2160', label: '4K UHD' },
+];
+
+const SIMPLE_FPS_CHOICES = [
+  { fps: 30, label: '30 FPS' },
+  { fps: 60, label: '60 FPS' },
+  { fps: 120, label: '120 FPS' },
+] as const;
+
+const BITRATE_QUICK_STEPS = [
+  { kbps: 10000, label: '10 Mbps' },
+  { kbps: 20000, label: '20 Mbps' },
+  { kbps: 36000, label: '36 Mbps' },
+  { kbps: 52000, label: '52 Mbps' },
+] as const;
 
 export function PresetsView({
   settings,
@@ -80,12 +121,8 @@ export function PresetsView({
   onDeleteMacro,
   initialSubTab,
   focusCustomBuilderToken,
-  onOpenAutoConfig,
   onGoToStudio,
 }: PresetsViewProps) {
-  const [activeTab, setActiveTab] = useState<SimplifiedSubTab>(() =>
-    mapInitialTab(initialSubTab)
-  );
   const [hwSnapshot, setHwSnapshot] = useState<HostHardwareSnapshot>(() => probeHostHardware());
   const [desktopProbe, setDesktopProbe] = useState<{
     isNativeDesktop: boolean;
@@ -100,8 +137,21 @@ export function PresetsView({
     monitorWidth: null,
     monitorRefreshHz: null,
   });
+
+  const [ssdWriteMBps, setSsdWriteMBps] = useState<number | null>(null);
+  const [testingPc, setTestingPc] = useState(false);
+  const [hasRunPcTest, setHasRunPcTest] = useState(false);
+  const [pcTestNotice, setPcTestNotice] = useState<string>('');
+
+  const activeSimpleId = resolveActiveSimplePresetId(settings.activePresetId);
+  const [customExpanded, setCustomExpanded] = useState<boolean>(
+    () => activeSimpleId === 'custom' || Boolean(focusCustomBuilderToken)
+  );
   const [showAdvancedCustom, setShowAdvancedCustom] = useState(false);
+  const [showAutomation, setShowAutomation] = useState<boolean>(initialSubTab === 'macros');
+
   const customBuilderRef = useRef<HTMLElement | null>(null);
+  const automationRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
@@ -130,26 +180,21 @@ export function PresetsView({
   }, []);
 
   useEffect(() => {
-    if (initialSubTab) {
-      setActiveTab(mapInitialTab(initialSubTab));
+    if (initialSubTab === 'macros') {
+      setShowAutomation(true);
+      const id = window.setTimeout(() => {
+        automationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+      return () => window.clearTimeout(id);
     }
   }, [initialSubTab]);
 
-  useEffect(() => {
-    if (!focusCustomBuilderToken) return;
-    setActiveTab('custom');
-    const id = window.setTimeout(() => {
-      customBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-    return () => window.clearTimeout(id);
-  }, [focusCustomBuilderToken]);
-
-  // Custom Preset Builder state
+  // Custom Preset Builder state (kept synced when user applies a preset so Custom starts from current/recommended baseline)
   const [customName, setCustomName] = useState('');
   const [customTagline, setCustomTagline] = useState('');
   const [customRes, setCustomRes] = useState<ResolutionId>(settings.resolution);
   const [customWidth, setCustomWidth] = useState<number>(settings.customWidth ?? 2560);
-  const [customHeight, setCustomHeight] = useState<number>(settings.customHeight ?? 1080);
+  const [customHeight, setCustomHeight] = useState<number>(settings.customHeight ?? 1440);
   const [customFps, setCustomFps] = useState<number>(settings.fps);
   const [customBitrate, setCustomBitrate] = useState<number>(settings.videoBitrateKbps);
   const [customFormat, setCustomFormat] = useState<RecordingFormatId>(settings.format);
@@ -165,22 +210,51 @@ export function PresetsView({
   const [presetError, setPresetError] = useState('');
   const [customAppliedNotice, setCustomAppliedNotice] = useState('');
 
+  const syncCustomDraftFromSettings = useCallback((src: Partial<StudioSettings>) => {
+    if (src.resolution) setCustomRes(src.resolution);
+    if (src.customWidth) setCustomWidth(src.customWidth);
+    if (src.customHeight) setCustomHeight(src.customHeight);
+    if (typeof src.fps === 'number') setCustomFps(src.fps);
+    if (typeof src.videoBitrateKbps === 'number') setCustomBitrate(src.videoBitrateKbps);
+    if (src.format) setCustomFormat(src.format);
+    if (src.rateControl) setCustomRateControl(src.rateControl);
+    if (typeof src.cqLevel === 'number') setCustomCq(src.cqLevel);
+    if (src.downscaleFilter) setCustomDownscale(src.downscaleFilter);
+    if (src.storagePreset) setCustomStoragePreset(src.storagePreset);
+    if (src.hardwareEncoder) setCustomHwEncoder(src.hardwareEncoder);
+  }, []);
+
+  useEffect(() => {
+    if (!focusCustomBuilderToken) return;
+    setCustomExpanded(true);
+    const id = window.setTimeout(() => {
+      customBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [focusCustomBuilderToken]);
+
   const [macroTrigger, setMacroTrigger] = useState<AutomationMacro['trigger']>('on-record-start');
   const [macroAction, setMacroAction] = useState<AutomationMacro['action']>('enable-replay');
   const [macroSceneId, setMacroSceneId] = useState<string>(scenes[0]?.id ?? '');
 
-  const smartPresets = useMemo(
-    () =>
-      buildHardwareSmartPresets({
-        hw: hwSnapshot,
-        isNativeDesktop: desktopProbe.isNativeDesktop,
-        ffmpegAvailable: desktopProbe.ffmpegAvailable,
-        gpuEncoders: desktopProbe.gpuEncoders,
-        ssdWriteMBps: null,
-        monitorWidth: desktopProbe.monitorWidth,
-        monitorRefreshHz: desktopProbe.monitorRefreshHz,
-      }),
-    [desktopProbe, hwSnapshot]
+  const hwContext = useMemo(
+    () => ({
+      hw: hwSnapshot,
+      isNativeDesktop: desktopProbe.isNativeDesktop,
+      ffmpegAvailable: desktopProbe.ffmpegAvailable,
+      gpuEncoders: desktopProbe.gpuEncoders,
+      ssdWriteMBps,
+      monitorWidth: desktopProbe.monitorWidth,
+      monitorRefreshHz: desktopProbe.monitorRefreshHz,
+    }),
+    [desktopProbe, hwSnapshot, ssdWriteMBps]
+  );
+
+  const smartPresets = useMemo(() => buildHardwareSmartPresets(hwContext), [hwContext]);
+  const pcTestRec = useMemo(() => recommendPresetFromPcTest(hwContext), [hwContext]);
+  const recommendedPreset = useMemo(
+    () => smartPresets.find((p) => p.id === pcTestRec.recommendedId) || smartPresets[1],
+    [pcTestRec.recommendedId, smartPresets]
   );
 
   const activeResolutionSpec = resolveOutputResolution(settings);
@@ -196,20 +270,108 @@ export function PresetsView({
     [availableStorageBytes, customBitrate, customFormat, customStoragePreset]
   );
 
-  const handleRescanHardware = () => {
-    setHwSnapshot(probeHostHardware());
+  const handleRunPcTest = async () => {
+    setTestingPc(true);
+    setPcTestNotice('');
+    try {
+      const freshHw = probeHostHardware();
+      let measuredSsd: number | null = null;
+      const api = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+
+      if (api?.isNativeDesktop) {
+        const [hwTel, rtmp, monRes, bench] = await Promise.all([
+          api.getHardwareTelemetry ? api.getHardwareTelemetry().catch(() => null) : Promise.resolve(null),
+          api.checkRtmpEngine ? api.checkRtmpEngine().catch(() => null) : Promise.resolve(null),
+          api.listMonitors ? api.listMonitors().catch(() => null) : Promise.resolve(null),
+          api.benchmarkSsd
+            ? api.benchmarkSsd(settings.recordingFolderPath || undefined).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (hwTel?.ok && hwTel.gpuName?.trim()) {
+          freshHw.gpuRenderer = hwTel.gpuName.trim();
+        }
+        if (hwTel?.ok && typeof hwTel.ramTotalGb === 'number' && hwTel.ramTotalGb > 0) {
+          freshHw.memoryGb = Math.round(hwTel.ramTotalGb);
+        }
+        const primary =
+          monRes?.ok && Array.isArray(monRes.monitors)
+            ? monRes.monitors.find((m) => m.isPrimary) || monRes.monitors[0] || null
+            : null;
+        setDesktopProbe({
+          isNativeDesktop: true,
+          ffmpegAvailable: Boolean(rtmp?.available),
+          gpuEncoders: Array.isArray(rtmp?.encoders) ? rtmp.encoders : [],
+          monitorWidth: primary?.width ?? null,
+          monitorRefreshHz: primary?.refreshRate ?? null,
+        });
+        if (bench?.ok && typeof bench.writeMBps === 'number') {
+          measuredSsd = Math.round(bench.writeMBps);
+        }
+      } else {
+        measuredSsd = await runQuickOpfsWriteTestMBps();
+      }
+
+      setHwSnapshot(freshHw);
+      setSsdWriteMBps(measuredSsd);
+      setHasRunPcTest(true);
+    } finally {
+      setTestingPc(false);
+    }
   };
 
-  const handleApplyCustomNow = () => {
+  const handleSelectSimpleTier = (preset: RecordingPreset) => {
+    onApplyPreset(preset);
+    syncCustomDraftFromSettings(preset.settings);
+    setCustomExpanded(false);
+    setCustomAppliedNotice('');
+  };
+
+  const handleApplyRecommendedFromTest = () => {
+    onApplyPreset(recommendedPreset.recordingPreset);
+    syncCustomDraftFromSettings(recommendedPreset.recordingPreset.settings);
+    setCustomExpanded(false);
+    setPcTestNotice(
+      `Applied ${recommendedPreset.name} (${recommendedPreset.resolutionLabel} · ${recommendedPreset.fps} FPS)`
+    );
+  };
+
+  const handleSelectCustomCard = (seedFromRecommended = false) => {
+    const seed = seedFromRecommended ? recommendedPreset.recordingPreset.settings : settings;
+    syncCustomDraftFromSettings(seed);
+    setCustomExpanded(true);
+    onUpdateSettings({
+      ...(seedFromRecommended ? recommendedPreset.recordingPreset.settings : {}),
+      activePresetId: 'custom',
+    });
+    window.setTimeout(() => {
+      customBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 50);
+  };
+
+  const commitCustomDraft = (overrides?: {
+    resolution?: ResolutionId;
+    customWidth?: number;
+    customHeight?: number;
+    fps?: number;
+    videoBitrateKbps?: number;
+    format?: RecordingFormatId;
+  }) => {
+    const nextRes = overrides?.resolution ?? customRes;
+    const nextW = overrides?.customWidth ?? customWidth;
+    const nextH = overrides?.customHeight ?? customHeight;
+    const nextFps = overrides?.fps ?? customFps;
+    const nextBitrate = overrides?.videoBitrateKbps ?? customBitrate;
+    const nextFmt = overrides?.format ?? customFormat;
+
     const draft = buildCustomPresetFromInput({
-      name: customName.trim() || 'Custom Configuration',
+      name: customName.trim() || 'Custom Settings',
       tagline: customTagline,
-      resolution: customRes,
-      customWidth,
-      customHeight,
-      fps: customFps,
-      videoBitrateKbps: customBitrate,
-      format: customFormat,
+      resolution: nextRes,
+      customWidth: nextW,
+      customHeight: nextH,
+      fps: nextFps,
+      videoBitrateKbps: nextBitrate,
+      format: nextFmt,
       storagePreset: customStoragePreset,
       rateControl: customRateControl,
       cqLevel: customCq,
@@ -218,18 +380,24 @@ export function PresetsView({
     });
     onUpdateSettings({
       ...draft.settings,
+      recordingContainerMode:
+        nextFmt === 'hevc-mp4' || nextFmt === 'h264-mp4'
+          ? 'hybrid-mp4'
+          : settings.recordingContainerMode,
       activePresetId: 'custom',
     });
-    const resSpec = getResolutionSpec(customRes, customWidth, customHeight);
+    const resSpec = getResolutionSpec(nextRes, nextW, nextH);
     setCustomAppliedNotice(
-      `Applied ${resSpec.width}×${resSpec.height} · ${draft.settings.fps} FPS · ${((draft.settings.videoBitrateKbps ?? customBitrate) / 1000).toFixed(1)} Mbps`
+      `Custom active: ${resSpec.width}×${resSpec.height} · ${draft.settings.fps} FPS · ${(
+        (draft.settings.videoBitrateKbps ?? nextBitrate) / 1000
+      ).toFixed(1)} Mbps`
     );
   };
 
   const handleSaveCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim()) {
-      setPresetError('Enter a name for your custom preset.');
+      setPresetError('Enter a name to save this custom preset.');
       return;
     }
     setPresetError('');
@@ -284,9 +452,8 @@ export function PresetsView({
     });
   };
 
-  const detectedEngineText = desktopProbe.ffmpegAvailable
-    ? `Native GPU Engine (${desktopProbe.gpuEncoders[0] || hwSnapshot.encoderLabel})`
-    : `${hwSnapshot.encoderLabel} · Direct Game Capture`;
+  const customResSpec = getResolutionSpec(customRes, customWidth, customHeight);
+  const isCustomActive = activeSimpleId === 'custom';
 
   return (
     <main className="flex-1 overflow-y-auto bg-[#09090B]">
@@ -295,10 +462,10 @@ export function PresetsView({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.06] pb-5">
           <div className="min-w-0">
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#FAFAFA]">
-              Recording Presets
+              Quality Presets
             </h1>
             <p className="text-sm text-[#A1A1AA] mt-1">
-              Built automatically for your graphics card and CPU. Pick one click — or customize everything yourself.
+              Run a quick PC Test for recommended settings, then choose Low PC, Balanced, Max Quality, or Custom.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
@@ -311,602 +478,747 @@ export function PresetsView({
               </span>{' '}
               · {settings.fps} FPS · {(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps
             </div>
-            {onOpenAutoConfig && (
-              <button
-                type="button"
-                data-testid="presets-open-autoconfig-btn"
-                onClick={onOpenAutoConfig}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-sky-500/15 border border-sky-500/35 text-sky-300 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Auto-Config PC</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onGoToStudio}
               className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#16161B] border border-white/[0.08] text-[#FAFAFA] hover:bg-[#1E1E24] transition-colors whitespace-nowrap shrink-0"
             >
-              Open Studio
+              Back to Studio
             </button>
           </div>
         </div>
 
-        {/* Simple 3-Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="Preset sections"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111114] border border-white/[0.07]"
+        {/* Step 1: Inline PC Test Banner */}
+        <section
+          data-testid="pc-test-panel"
+          className="rounded-2xl border border-white/[0.08] bg-[#111116] p-5 space-y-4"
         >
-          {(
-            [
-              { id: 'smart', label: 'Recommended for Your PC' },
-              { id: 'custom', label: 'Custom' },
-              { id: 'macros', label: 'Automation' },
-            ] as { id: SimplifiedSubTab; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              data-testid={`presets-tab-${tab.id}`}
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === tab.id
-                  ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
-                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {/* TAB 1: HARDWARE-SPECIFIC SMART PRESETS (SIMPLE, 4 CLEAR CARDS) */}
-        {activeTab === 'smart' && (
-          <div className="space-y-6" data-testid="presets-smart-view">
-            {/* Compact Detected PC Strip */}
-            <section className="rounded-xl border border-white/[0.08] bg-[#111116] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
-                  <Cpu className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#FAFAFA] truncate">
-                    Detected Hardware · {detectedEngineText}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#A1A1AA]">
-                    <span className="truncate max-w-[260px]" title={hwSnapshot.gpuRenderer}>
-                      {hwSnapshot.gpuRenderer}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{hwSnapshot.cpuThreads} CPU threads</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {hwSnapshot.screenWidth}×{hwSnapshot.screenHeight} display
-                    </span>
-                  </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#17171F] text-[#38BDF8]">
+                <Cpu className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                  PC Test — Find Your Recommended Preset
+                </h2>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono tabular-nums text-[#A1A1AA]">
+                  <span className="truncate max-w-[300px]" title={hwSnapshot.gpuRenderer}>
+                    {hwSnapshot.gpuRenderer}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{hwSnapshot.cpuThreads} CPU threads</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {desktopProbe.monitorWidth || hwSnapshot.screenWidth}×
+                    {hwSnapshot.screenHeight} display
+                  </span>
+                  {ssdWriteMBps !== null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-400">{ssdWriteMBps} MB/s storage</span>
+                    </>
+                  )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleRescanHardware}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Rescan PC</span>
-              </button>
-            </section>
+            </div>
 
-            {/* 4 Clean Hardware-Specific Preset Cards */}
-            <section
-              aria-label="Hardware-tuned presets"
-              className="grid grid-cols-1 md:grid-cols-2 gap-4"
+            <button
+              type="button"
+              disabled={testingPc}
+              data-testid="run-pc-test-btn"
+              onClick={() => void handleRunPcTest()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
-              {smartPresets.map((preset) => {
-                const isActive = settings.activePresetId === preset.id;
-                return (
-                  <article
-                    key={preset.id}
-                    data-testid={`smart-preset-card-${preset.id}`}
-                    className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-colors ${
+              <Gauge className={`w-4 h-4 ${testingPc ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{testingPc ? 'Running PC Test…' : hasRunPcTest ? 'Run PC Test Again' : 'Run PC Test'}</span>
+            </button>
+          </div>
+
+          {hasRunPcTest && (
+            <div
+              data-testid="pc-test-result"
+              className="pt-3.5 border-t border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-emerald-400">
+                  Recommended for your PC: {pcTestRec.recommendedName} ({recommendedPreset.resolutionLabel} ·{' '}
+                  {recommendedPreset.fps} FPS)
+                </div>
+                <p className="text-xs text-[#A1A1AA]">{pcTestRec.reason}</p>
+                {pcTestNotice && (
+                  <p className="text-xs text-[#FAFAFA] pt-0.5" role="status">
+                    {pcTestNotice}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="apply-recommended-pc-test-btn"
+                  onClick={handleApplyRecommendedFromTest}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-zinc-950 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Apply {pcTestRec.recommendedName}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="customize-from-pc-test-btn"
+                  onClick={() => handleSelectCustomCard(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.1] bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Customize</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Step 2: 4 Crystal-Clear Preset Cards (Low PC, Balanced, Max Quality, Custom) */}
+        <section
+          aria-label="Recording quality presets"
+          data-testid="presets-smart-view"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        >
+          {smartPresets.map((preset) => {
+            const isActive = activeSimpleId === preset.id;
+            return (
+              <article
+                key={preset.id}
+                data-testid={`smart-preset-card-${preset.id}`}
+                className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-colors ${
+                  isActive
+                    ? 'bg-[#151822] border-emerald-500/55'
+                    : preset.recommended
+                      ? 'bg-[#12141C] border-sky-500/35 hover:border-sky-400/55'
+                      : 'bg-[#111116] border-white/[0.08] hover:border-white/[0.18]'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span
+                      className={`font-medium ${
+                        isActive
+                          ? 'text-emerald-400'
+                          : preset.recommended
+                            ? 'text-sky-400'
+                            : 'text-[#A1A1AA]'
+                      }`}
+                    >
+                      {preset.recommended ? 'Recommended for Your PC' : preset.subtitle}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#FAFAFA]">
+                      {preset.name}
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">
+                      {preset.summary}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs font-mono tabular-nums text-[#E4E4E7]">
+                    <span className="font-semibold text-white">{preset.resolutionLabel}</span>
+                    <span className="text-[#52525B]" aria-hidden="true">·</span>
+                    <span className="font-semibold text-white">{preset.fps} FPS</span>
+                    <span className="text-[#52525B]" aria-hidden="true">·</span>
+                    <span className="text-[#A1A1AA]">~{preset.estimatedGbPerHour} GB/hr</span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                  <div className="text-[11px] text-[#71717A]">
+                    {preset.codecShortLabel} · {preset.fpsImpactLabel}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`apply-smart-preset-${preset.id}`}
+                    onClick={() => handleSelectSimpleTier(preset.recordingPreset)}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                       isActive
-                        ? 'bg-[#151822] border-emerald-500/50'
+                        ? 'bg-emerald-500 text-zinc-950'
                         : preset.recommended
-                          ? 'bg-[#12141C] border-sky-500/35 hover:border-sky-400/55'
-                          : 'bg-[#111116] border-white/[0.08] hover:border-white/[0.18]'
+                          ? 'bg-[#FAFAFA] text-[#09090B] hover:bg-white'
+                          : 'bg-white/[0.08] text-[#FAFAFA] hover:bg-white/[0.14]'
                     }`}
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span
-                          className={`font-medium ${
-                            preset.recommended
-                              ? 'text-sky-400'
-                              : isActive
-                                ? 'text-emerald-400'
-                                : 'text-[#A1A1AA]'
-                          }`}
-                        >
-                          {preset.badge}
-                        </span>
-                        <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
-                          {preset.fpsImpactLabel}
-                        </span>
-                      </div>
-
-                      <div>
-                        <h2 className="font-display text-base font-bold text-[#FAFAFA]">
-                          {preset.name}
-                        </h2>
-                        <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">
-                          {preset.summary}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1 text-xs font-mono tabular-nums text-[#E4E4E7]">
-                        <span className="font-semibold text-white">{preset.resolutionLabel}</span>
-                        <span className="text-[#52525B]" aria-hidden="true">·</span>
-                        <span className="font-semibold text-white">{preset.fps} FPS</span>
-                        <span className="text-[#52525B]" aria-hidden="true">·</span>
-                        <span>{preset.codecShortLabel}</span>
-                        <span className="text-[#52525B]" aria-hidden="true">·</span>
-                        <span className="text-[#A1A1AA]">~{preset.estimatedGbPerHour} GB/hr</span>
-                      </div>
-                    </div>
-
-                    <div className="pt-3.5 border-t border-white/[0.06] flex items-center justify-between gap-3">
-                      <span className="text-[11px] text-[#71717A] truncate">
-                        Best for: {preset.bestFor}
-                      </span>
-                      <button
-                        type="button"
-                        data-testid={`apply-smart-preset-${preset.id}`}
-                        onClick={() => onApplyPreset(preset.recordingPreset)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          isActive
-                            ? 'bg-emerald-500 text-zinc-950'
-                            : preset.recommended
-                              ? 'bg-[#FAFAFA] text-[#09090B] hover:bg-white'
-                              : 'bg-white/[0.08] text-[#FAFAFA] hover:bg-white/[0.14]'
-                        }`}
-                      >
-                        {isActive ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Active</span>
-                          </>
-                        ) : (
-                          <span>Use Preset</span>
-                        )}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
-
-            {/* Clean escape hatch to Custom */}
-            <div className="rounded-xl border border-white/[0.07] bg-[#101014] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-[#A1A1AA]">
-                Want to manually set your own resolution, custom FPS (up to 240), bitrate, or codec?
-              </div>
-              <button
-                type="button"
-                data-testid="goto-custom-preset-btn"
-                onClick={() => setActiveTab('custom')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Custom Settings</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: CUSTOM PRESET BUILDER & SAVED CUSTOM PRESETS */}
-        {activeTab === 'custom' && (
-          <div className="space-y-6" data-testid="presets-custom-view">
-            <section
-              ref={customBuilderRef}
-              data-testid="custom-preset-builder"
-              className="rounded-2xl border border-white/[0.08] bg-[#111116] p-6 space-y-5"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    Custom Recording Settings
-                  </h2>
-                  <p className="text-xs text-[#A1A1AA] mt-0.5">
-                    Dial in exact resolution, frame rate, and quality — or save reusable presets for later.
-                  </p>
+                    {isActive ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Active</span>
+                      </>
+                    ) : (
+                      <span>Select {preset.name}</span>
+                    )}
+                  </button>
                 </div>
-                <span className="font-mono text-xs text-emerald-400 tabular-nums shrink-0">
-                  Est. ~{customPreviewEst.mbPerMinute} MB/min · {customPreviewEst.gbPerHour} GB/hr
+              </article>
+            );
+          })}
+
+          {/* 4th Card: Custom */}
+          <article
+            data-testid="smart-preset-card-custom"
+            className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-colors ${
+              isCustomActive
+                ? 'bg-[#151822] border-emerald-500/55'
+                : 'bg-[#111116] border-white/[0.08] hover:border-white/[0.18]'
+            }`}
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className={`font-medium ${isCustomActive ? 'text-emerald-400' : 'text-[#A1A1AA]'}`}>
+                  Manual Tuning
                 </span>
               </div>
 
-              <form onSubmit={handleSaveCustomSubmit} className="space-y-5">
-                {/* Core 4 everyday custom controls */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  <div>
-                    <label htmlFor="custom-res-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Resolution
-                    </label>
-                    <select
-                      id="custom-res-select"
-                      data-testid="custom-res-select"
-                      value={customRes}
-                      onChange={(e) => {
-                        const next = e.target.value as ResolutionId;
-                        setCustomRes(next);
-                        if (next !== 'custom') {
-                          const spec = getResolutionSpec(next);
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#FAFAFA]">Custom</h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">
+                  Start from your PC Test settings and pick your own resolution, FPS, quality, or format.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs font-mono tabular-nums text-[#E4E4E7]">
+                <span className="font-semibold text-white">
+                  {customResSpec.width}×{customResSpec.height}
+                </span>
+                <span className="text-[#52525B]" aria-hidden="true">·</span>
+                <span className="font-semibold text-white">{customFps} FPS</span>
+                <span className="text-[#52525B]" aria-hidden="true">·</span>
+                <span className="text-[#A1A1AA]">~{customPreviewEst.gbPerHour} GB/hr</span>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+              <div className="text-[11px] text-[#71717A]">
+                {(customBitrate / 1000).toFixed(0)} Mbps · Editable below
+              </div>
+              <button
+                type="button"
+                data-testid="select-custom-preset-btn"
+                onClick={() => handleSelectCustomCard(false)}
+                className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  isCustomActive
+                    ? 'bg-emerald-500 text-zinc-950'
+                    : 'bg-white/[0.08] text-[#FAFAFA] hover:bg-white/[0.14]'
+                }`}
+              >
+                {isCustomActive ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Custom Active</span>
+                  </>
+                ) : (
+                  <>
+                    <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Select Custom</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </article>
+        </section>
+
+        {/* Inline Custom Settings Editor (Visible when Custom is active or expanded) */}
+        {(isCustomActive || customExpanded) && (
+          <section
+            ref={customBuilderRef}
+            data-testid="custom-preset-builder"
+            className="rounded-2xl border border-white/[0.08] bg-[#111116] p-6 space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#FAFAFA]">
+                  Custom Settings
+                </h2>
+                <p className="text-xs text-[#A1A1AA] mt-0.5">
+                  Adjust any setting below — changes apply immediately to your next recording.
+                </p>
+              </div>
+              <span className="font-mono text-xs text-emerald-400 tabular-nums shrink-0">
+                Est. ~{customPreviewEst.mbPerMinute} MB/min · {customPreviewEst.gbPerHour} GB/hr
+              </span>
+            </div>
+
+            {/* Easy 1-Click Custom Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {/* 1. Resolution */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#D4D4D8]">1. Resolution</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {SIMPLE_RES_CHOICES.map((choice) => {
+                    const active = customRes === choice.id;
+                    return (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        data-testid={`custom-res-btn-${choice.id}`}
+                        onClick={() => {
+                          const spec = getResolutionSpec(choice.id);
+                          setCustomRes(choice.id);
                           setCustomWidth(spec.width);
                           setCustomHeight(spec.height);
-                          setCustomBitrate(spec.recommendedBitrateKbps);
-                        }
+                          commitCustomDraft({
+                            resolution: choice.id,
+                            customWidth: spec.width,
+                            customHeight: spec.height,
+                          });
+                        }}
+                        className={`px-3 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-emerald-500/60 bg-emerald-500/12 text-white'
+                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:text-white'
+                        }`}
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Frame Rate */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#D4D4D8]">2. Frame Rate</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SIMPLE_FPS_CHOICES.map((choice) => {
+                    const active = customFps === choice.fps;
+                    return (
+                      <button
+                        key={choice.fps}
+                        type="button"
+                        data-testid={`custom-fps-btn-${choice.fps}`}
+                        onClick={() => {
+                          setCustomFps(choice.fps);
+                          commitCustomDraft({ fps: choice.fps });
+                        }}
+                        className={`px-3 py-2 rounded-lg border text-xs font-mono tabular-nums font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-emerald-500/60 bg-emerald-500/12 text-white'
+                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:text-white'
+                        }`}
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Video Quality / Bitrate */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="custom-bitrate-slider" className="text-xs font-medium text-[#D4D4D8]">
+                    3. Video Quality &amp; Bitrate
+                  </label>
+                  <span className="font-mono text-xs tabular-nums text-white font-semibold">
+                    {(customBitrate / 1000).toFixed(0)} Mbps
+                  </span>
+                </div>
+                <input
+                  id="custom-bitrate-slider"
+                  data-testid="custom-bitrate-input"
+                  type="range"
+                  min={6000}
+                  max={80000}
+                  step={2000}
+                  value={Math.min(80000, Math.max(6000, customBitrate))}
+                  onChange={(e) => {
+                    const next = Number(e.target.value) || 20000;
+                    setCustomBitrate(next);
+                    commitCustomDraft({ videoBitrateKbps: next });
+                  }}
+                  className="studio-slider w-full"
+                />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
+                  {BITRATE_QUICK_STEPS.map((step) => (
+                    <button
+                      key={step.kbps}
+                      type="button"
+                      onClick={() => {
+                        setCustomBitrate(step.kbps);
+                        commitCustomDraft({ videoBitrateKbps: step.kbps });
                       }}
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] focus:outline-none focus:border-white/30"
+                      className={`px-2 py-1 rounded-md border text-[11px] transition-colors truncate ${
+                        Math.abs(customBitrate - step.kbps) < 1500
+                          ? 'border-white/30 bg-white/[0.1] text-white'
+                          : 'border-white/[0.06] bg-[#09090B] text-[#A1A1AA] hover:text-white'
+                      }`}
                     >
-                      {PRESET_RESOLUTION_GROUPS.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.shortLabel} ({g.dimensionsLabel})
-                        </option>
-                      ))}
-                      <option value="custom">Custom Dimensions (W × H)</option>
-                    </select>
+                      {step.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 4. Video Format */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#D4D4D8]">4. Video Format</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'hevc-mp4' as RecordingFormatId,
+                        label: 'H.265 (.mp4)',
+                        note: 'Sharpest · 40% smaller file',
+                      },
+                      {
+                        id: 'h264-mp4' as RecordingFormatId,
+                        label: 'H.264 (.mp4)',
+                        note: 'Plays everywhere',
+                      },
+                    ] as const
+                  ).map((fmt) => {
+                    const active = customFormat === fmt.id;
+                    return (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        data-testid={`custom-format-btn-${fmt.id}`}
+                        onClick={() => {
+                          setCustomFormat(fmt.id);
+                          commitCustomDraft({ format: fmt.id });
+                        }}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'border-emerald-500/60 bg-emerald-500/12 text-white'
+                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:text-white'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-white">{fmt.label}</div>
+                        <div className="text-[11px] text-[#A1A1AA]">{fmt.note}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Collapsible Advanced & Save Custom Profile */}
+            <div className="pt-3 border-t border-white/[0.06] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-testid="toggle-advanced-custom-btn"
+                  onClick={() => setShowAdvancedCustom((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${showAdvancedCustom ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {showAdvancedCustom
+                      ? 'Hide advanced encoder & save options'
+                      : 'Advanced encoder options & save named preset'}
+                  </span>
+                </button>
+                {customAppliedNotice && (
+                  <span className="text-xs text-emerald-400 font-mono tabular-nums" role="status">
+                    {customAppliedNotice}
+                  </span>
+                )}
+              </div>
+
+              {showAdvancedCustom && (
+                <form onSubmit={handleSaveCustomSubmit} className="space-y-4 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label htmlFor="custom-res-select" className="block text-xs text-[#A1A1AA] mb-1">
+                        All Resolutions
+                      </label>
+                      <select
+                        id="custom-res-select"
+                        data-testid="custom-res-select"
+                        value={customRes}
+                        onChange={(e) => {
+                          const next = e.target.value as ResolutionId;
+                          setCustomRes(next);
+                          if (next !== 'custom') {
+                            const spec = getResolutionSpec(next);
+                            setCustomWidth(spec.width);
+                            setCustomHeight(spec.height);
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                      >
+                        {PRESET_RESOLUTION_GROUPS.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.shortLabel} ({g.dimensionsLabel})
+                          </option>
+                        ))}
+                        <option value="custom">Custom W × H</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="custom-format-select" className="block text-xs text-[#A1A1AA] mb-1">
+                        All Formats
+                      </label>
+                      <select
+                        id="custom-format-select"
+                        value={customFormat}
+                        onChange={(e) => setCustomFormat(e.target.value as RecordingFormatId)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                      >
+                        {RECORDING_FORMATS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.codecLabel} (.{f.extension})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="custom-rc-select" className="block text-xs text-[#A1A1AA] mb-1">
+                        Rate Control
+                      </label>
+                      <select
+                        id="custom-rc-select"
+                        value={customRateControl}
+                        onChange={(e) => setCustomRateControl(e.target.value as RateControlMode)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                      >
+                        <option value="CQP">CQP (Constant Quality)</option>
+                        <option value="CBR">CBR (Constant Bitrate)</option>
+                        <option value="VBR">VBR (Variable Bitrate)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="custom-cq-input" className="block text-xs text-[#A1A1AA] mb-1">
+                        CQ Level (14–28)
+                      </label>
+                      <input
+                        id="custom-cq-input"
+                        type="number"
+                        min={14}
+                        max={28}
+                        disabled={customRateControl !== 'CQP'}
+                        value={customCq}
+                        onChange={(e) => setCustomCq(Number(e.target.value) || 20)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] disabled:opacity-40"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="custom-hw-select" className="block text-xs text-[#A1A1AA] mb-1">
+                        GPU Encoder
+                      </label>
+                      <select
+                        id="custom-hw-select"
+                        value={customHwEncoder}
+                        onChange={(e) => setCustomHwEncoder(e.target.value as HardwareEncoderTarget)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
+                      >
+                        <option value="auto">Auto-Detect GPU</option>
+                        <option value="nvenc">NVIDIA NVENC</option>
+                        <option value="amf">AMD AMF</option>
+                        <option value="quicksync">Intel QuickSync</option>
+                        <option value="videotoolbox">Apple VideoToolbox</option>
+                        <option value="vaapi">Linux VA-API</option>
+                      </select>
+                    </div>
                   </div>
 
                   {customRes === 'custom' && (
-                    <>
+                    <div className="grid grid-cols-2 gap-3 max-w-sm">
                       <div>
-                        <label htmlFor="custom-width-input" className="block text-xs text-[#A1A1AA] mb-1.5">
+                        <label htmlFor="custom-width-input" className="block text-xs text-[#A1A1AA] mb-1">
                           Width (px)
                         </label>
                         <input
                           id="custom-width-input"
-                          data-testid="custom-width-input"
                           type="number"
                           min={320}
                           max={7680}
                           step={2}
                           value={customWidth}
                           onChange={(e) => setCustomWidth(Number(e.target.value) || 1920)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                         />
                       </div>
                       <div>
-                        <label htmlFor="custom-height-input" className="block text-xs text-[#A1A1AA] mb-1.5">
+                        <label htmlFor="custom-height-input" className="block text-xs text-[#A1A1AA] mb-1">
                           Height (px)
                         </label>
                         <input
                           id="custom-height-input"
-                          data-testid="custom-height-input"
                           type="number"
                           min={320}
                           max={7680}
                           step={2}
                           value={customHeight}
                           onChange={(e) => setCustomHeight(Number(e.target.value) || 1080)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
                         />
-                      </div>
-                    </>
-                  )}
-
-                  <div>
-                    <label htmlFor="custom-fps-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Frame Rate (FPS)
-                    </label>
-                    <input
-                      id="custom-fps-input"
-                      data-testid="custom-fps-input"
-                      type="number"
-                      min={24}
-                      max={240}
-                      value={customFps}
-                      onChange={(e) => setCustomFps(Number(e.target.value) || 60)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-bitrate-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Video Bitrate (kbps)
-                    </label>
-                    <input
-                      id="custom-bitrate-input"
-                      data-testid="custom-bitrate-input"
-                      type="number"
-                      min={2000}
-                      max={120000}
-                      step={500}
-                      value={customBitrate}
-                      onChange={(e) => setCustomBitrate(Number(e.target.value) || 16000)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="custom-format-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Format &amp; Codec
-                    </label>
-                    <select
-                      id="custom-format-select"
-                      value={customFormat}
-                      onChange={(e) => setCustomFormat(e.target.value as RecordingFormatId)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
-                    >
-                      {RECORDING_FORMATS.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.codecLabel} (.{f.extension})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Collapsible Advanced Encoder Options */}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    data-testid="toggle-advanced-custom-btn"
-                    onClick={() => setShowAdvancedCustom((v) => !v)}
-                    className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors"
-                  >
-                    {showAdvancedCustom
-                      ? 'Hide advanced encoder options'
-                      : 'Show advanced encoder options (Rate Control, CQP, GPU Encoder, Scaling)'}
-                  </button>
-
-                  {showAdvancedCustom && (
-                    <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-3.5 border-t border-white/[0.06]">
-                      <div>
-                        <label htmlFor="custom-rc-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                          Rate Control
-                        </label>
-                        <select
-                          id="custom-rc-select"
-                          value={customRateControl}
-                          onChange={(e) => setCustomRateControl(e.target.value as RateControlMode)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA]"
-                        >
-                          <option value="CQP">CQP (Constant Quality)</option>
-                          <option value="CBR">CBR (Constant Bitrate)</option>
-                          <option value="VBR">VBR (Variable Bitrate)</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label htmlFor="custom-cq-input" className="block text-xs text-[#A1A1AA] mb-1.5">
-                          CQ Level (14–28)
-                        </label>
-                        <input
-                          id="custom-cq-input"
-                          type="number"
-                          min={14}
-                          max={28}
-                          disabled={customRateControl !== 'CQP'}
-                          value={customCq}
-                          onChange={(e) => setCustomCq(Number(e.target.value) || 18)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs font-mono text-[#FAFAFA] disabled:opacity-40"
-                        />
-                      </div>
-
-                      <div>
-                        <label htmlFor="custom-downscale-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                          Downscale Filter
-                        </label>
-                        <select
-                          id="custom-downscale-select"
-                          value={customDownscale}
-                          onChange={(e) => setCustomDownscale(e.target.value as DownscaleFilter)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
-                        >
-                          <option value="lanczos">Lanczos (Sharpest)</option>
-                          <option value="bicubic">Bicubic (Balanced)</option>
-                          <option value="bilinear">Bilinear (Fastest)</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label htmlFor="custom-hw-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                          GPU Encoder
-                        </label>
-                        <select
-                          id="custom-hw-select"
-                          value={customHwEncoder}
-                          onChange={(e) => setCustomHwEncoder(e.target.value as HardwareEncoderTarget)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
-                        >
-                          <option value="auto">Auto-Detect GPU</option>
-                          <option value="nvenc">NVIDIA NVENC</option>
-                          <option value="amf">AMD AMF</option>
-                          <option value="quicksync">Intel QuickSync</option>
-                          <option value="videotoolbox">Apple VideoToolbox</option>
-                          <option value="vaapi">Linux VA-API</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label htmlFor="custom-storage-select" className="block text-xs text-[#A1A1AA] mb-1.5">
-                          Storage Profile
-                        </label>
-                        <select
-                          id="custom-storage-select"
-                          value={customStoragePreset}
-                          onChange={(e) => setCustomStoragePreset(e.target.value as StoragePresetId)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA]"
-                        >
-                          <option value="ultra-efficiency">Small Files</option>
-                          <option value="balanced">Balanced</option>
-                          <option value="archive-quality">Archive Master</option>
-                        </select>
                       </div>
                     </div>
                   )}
-                </div>
 
-                {/* Save & Apply Actions */}
-                <div className="pt-4 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-[1fr_1fr_auto_auto] gap-3 items-end">
-                  <div>
-                    <label htmlFor="custom-preset-name" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Preset Name
-                    </label>
-                    <input
-                      id="custom-preset-name"
-                      data-testid="custom-preset-name-input"
-                      type="text"
-                      value={customName}
-                      onChange={(e) => {
-                        setCustomName(e.target.value);
-                        if (presetError) setPresetError('');
-                      }}
-                      placeholder="e.g. Ultrawide 120 FPS"
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
-                    />
+                  <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto_auto] gap-3 items-end pt-2 border-t border-white/[0.06]">
+                    <div>
+                      <label htmlFor="custom-preset-name" className="block text-xs text-[#A1A1AA] mb-1">
+                        Save Preset Name
+                      </label>
+                      <input
+                        id="custom-preset-name"
+                        data-testid="custom-preset-name-input"
+                        type="text"
+                        value={customName}
+                        onChange={(e) => {
+                          setCustomName(e.target.value);
+                          if (presetError) setPresetError('');
+                        }}
+                        placeholder="e.g. Warzone 120 FPS"
+                        className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="custom-preset-note" className="block text-xs text-[#A1A1AA] mb-1">
+                        Note (Optional)
+                      </label>
+                      <input
+                        id="custom-preset-note"
+                        type="text"
+                        value={customTagline}
+                        onChange={(e) => setCustomTagline(e.target.value)}
+                        placeholder="Short note..."
+                        className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="apply-custom-now-btn"
+                      onClick={() => commitCustomDraft()}
+                      className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-[#FAFAFA] transition-colors whitespace-nowrap h-[36px]"
+                    >
+                      Apply Custom
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="save-custom-preset-btn"
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap h-[36px]"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Save Preset</span>
+                    </button>
                   </div>
-
-                  <div>
-                    <label htmlFor="custom-preset-note" className="block text-xs text-[#A1A1AA] mb-1.5">
-                      Note (Optional)
-                    </label>
-                    <input
-                      id="custom-preset-note"
-                      type="text"
-                      value={customTagline}
-                      onChange={(e) => setCustomTagline(e.target.value)}
-                      placeholder="Short reminder..."
-                      className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] placeholder-[#52525B]"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="apply-custom-now-btn"
-                    onClick={handleApplyCustomNow}
-                    className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 h-[36px]"
-                  >
-                    Apply Now
-                  </button>
-
-                  <button
-                    type="submit"
-                    data-testid="save-custom-preset-btn"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0 h-[36px]"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Save &amp; Apply</span>
-                  </button>
-                </div>
-
-                {presetError && <p className="text-xs text-rose-400">{presetError}</p>}
-                {customAppliedNotice && (
-                  <p className="text-xs text-emerald-400" role="status">
-                    {customAppliedNotice}
-                  </p>
-                )}
-              </form>
-            </section>
-
-            {/* Saved Custom Presets */}
-            {customPresets.length > 0 && (
-              <section className="space-y-3" data-testid="saved-custom-presets">
-                <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                  Your Saved Custom Presets ({customPresets.length})
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {customPresets.map((preset) => {
-                    const isActive = settings.activePresetId === preset.id;
-                    const res = getResolutionSpec(
-                      preset.settings.resolution ?? settings.resolution,
-                      preset.settings.customWidth,
-                      preset.settings.customHeight
-                    );
-                    const fmt = getFormatSpec(preset.settings.format ?? settings.format);
-                    const fps = preset.settings.fps ?? 60;
-                    const bitrate = preset.settings.videoBitrateKbps ?? 16000;
-                    return (
-                      <article
-                        key={preset.id}
-                        className={`rounded-2xl p-4 flex flex-col justify-between gap-3 border ${
-                          isActive
-                            ? 'bg-[#151822] border-emerald-500/50'
-                            : 'bg-[#111116] border-white/[0.08]'
-                        }`}
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                              {preset.name}
-                            </h3>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteCustomPreset(preset.id)}
-                              aria-label={`Delete preset ${preset.name}`}
-                              className="p-1 rounded-lg text-[#71717A] hover:text-rose-400 hover:bg-white/[0.06] shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          {preset.tagline && (
-                            <p className="text-xs text-[#A1A1AA]">{preset.tagline}</p>
-                          )}
-                          <div className="font-mono text-[11px] text-[#D4D4D8] tabular-nums pt-0.5">
-                            {res.width}×{res.height} · {fps} FPS · {(bitrate / 1000).toFixed(1)} Mbps ·{' '}
-                            {fmt.codecLabel.split('/')[0].trim()}
-                          </div>
-                        </div>
-                        <div className="pt-2.5 border-t border-white/[0.06] flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => onApplyPreset(preset)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                              isActive
-                                ? 'bg-emerald-500 text-zinc-950'
-                                : 'bg-white/[0.08] hover:bg-white/[0.14] text-[#FAFAFA]'
-                            }`}
-                          >
-                            {isActive ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Active</span>
-                              </>
-                            ) : (
-                              <span>Use Preset</span>
-                            )}
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-          </div>
+                  {presetError && <p className="text-xs text-rose-400">{presetError}</p>}
+                </form>
+              )}
+            </div>
+          </section>
         )}
 
-        {/* TAB 3: AUTOMATION MACROS */}
-        {activeTab === 'macros' && (
-          <div className="space-y-6" data-testid="presets-macros-view">
-            <section className="rounded-2xl border border-white/[0.08] bg-[#111116] p-6 space-y-4">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
-                    Automatic Triggers
-                  </h2>
-                  <p className="text-xs text-[#A1A1AA] mt-0.5">
-                    Automatically switch scenes, show your game HUD, or drop highlights when you start playing.
-                  </p>
-                </div>
-              </div>
+        {/* Saved Custom Presets (if user created any) */}
+        {customPresets.length > 0 && (
+          <section className="space-y-3" data-testid="saved-custom-presets">
+            <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
+              Saved Custom Presets ({customPresets.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {customPresets.map((preset) => {
+                const isActive = settings.activePresetId === preset.id;
+                const res = getResolutionSpec(
+                  preset.settings.resolution ?? settings.resolution,
+                  preset.settings.customWidth,
+                  preset.settings.customHeight
+                );
+                const fmt = getFormatSpec(preset.settings.format ?? settings.format);
+                const fps = preset.settings.fps ?? 60;
+                const bitrate = preset.settings.videoBitrateKbps ?? 16000;
+                return (
+                  <article
+                    key={preset.id}
+                    className={`rounded-2xl p-4 flex flex-col justify-between gap-3 border ${
+                      isActive
+                        ? 'bg-[#151822] border-emerald-500/50'
+                        : 'bg-[#111116] border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                          {preset.name}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCustomPreset(preset.id)}
+                          aria-label={`Delete preset ${preset.name}`}
+                          className="p-1 rounded-lg text-[#71717A] hover:text-rose-400 hover:bg-white/[0.06] shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="font-mono text-[11px] text-[#D4D4D8] tabular-nums">
+                        {res.width}×{res.height} · {fps} FPS · {(bitrate / 1000).toFixed(1)} Mbps ·{' '}
+                        {fmt.codecLabel.split('/')[0].trim()}
+                      </div>
+                    </div>
+                    <div className="pt-2.5 border-t border-white/[0.06] flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onApplyPreset(preset);
+                          syncCustomDraftFromSettings(preset.settings);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-emerald-500 text-zinc-950'
+                            : 'bg-white/[0.08] hover:bg-white/[0.14] text-[#FAFAFA]'
+                        }`}
+                      >
+                        {isActive ? 'Active' : 'Use Preset'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
+        {/* Quiet Collapsible Automation Triggers Section */}
+        <section
+          ref={automationRef}
+          data-testid="presets-macros-view"
+          className="rounded-2xl border border-white/[0.07] bg-[#101014] p-5 space-y-4"
+        >
+          <button
+            type="button"
+            aria-expanded={showAutomation}
+            data-testid="toggle-automation-section-btn"
+            onClick={() => setShowAutomation((v) => !v)}
+            className="w-full flex items-center justify-between gap-3 text-left"
+          >
+            <span className="inline-flex items-center gap-2.5">
+              <Zap className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+              <span>
+                <span className="block font-display text-sm font-semibold text-[#FAFAFA]">
+                  Automatic Game &amp; Scene Triggers
+                </span>
+                <span className="block text-xs text-[#A1A1AA]">
+                  Optional rules when a game launches or recording starts ({macros.filter((m) => m.enabled).length} active)
+                </span>
+              </span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-[#A1A1AA] transition-transform ${showAutomation ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {showAutomation && (
+            <div className="pt-3 border-t border-white/[0.06] space-y-4">
               <form
                 onSubmit={handleAddMacroSubmit}
-                className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2"
+                className="grid grid-cols-1 md:grid-cols-4 gap-3"
               >
                 <div>
                   <label htmlFor="macro-trigger" className="block text-xs text-[#A1A1AA] mb-1.5">
@@ -969,15 +1281,15 @@ export function PresetsView({
                     type="submit"
                     className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] h-[36px] whitespace-nowrap"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Add Trigger</span>
                   </button>
                 </div>
               </form>
 
-              <div className="divide-y divide-white/[0.06] pt-2">
+              <div className="divide-y divide-white/[0.06]">
                 {macros.map((m) => (
-                  <div key={m.id} className="py-3 flex items-center justify-between gap-3">
+                  <div key={m.id} className="py-2.5 flex items-center justify-between gap-3">
                     <span className="text-xs font-medium text-[#E4E4E7]">{m.name}</span>
                     <div className="flex items-center gap-2.5 shrink-0">
                       <ToggleSwitch
@@ -997,9 +1309,9 @@ export function PresetsView({
                   </div>
                 ))}
               </div>
-            </section>
-          </div>
-        )}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

@@ -722,13 +722,45 @@ export const RecordingSetupModal: React.FC<RecordingSetupModalProps> = ({
 
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
+                  <Gamepad2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-100">
+                      Auto-Start Game Capture on Game Launch
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      Automatically attaches to any launched game window without asking you to pick a window manually.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-auto-capture-on-game"
+                  onClick={() =>
+                    onUpdateSettings({
+                      autoCaptureOnGameLaunch: settings.autoCaptureOnGameLaunch === false,
+                    })
+                  }
+                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    settings.autoCaptureOnGameLaunch !== false
+                      ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  }`}
+                >
+                  {settings.autoCaptureOnGameLaunch !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className="border-t border-zinc-800/80" />
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
                   <Sparkles className="h-4 w-4 text-rose-400 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold text-zinc-100">
-                      Auto-Capture &amp; Record on Game Launch
+                      Auto-Record When Game Launches
                     </div>
                     <div className="text-[11px] text-zinc-400">
-                      Automatically attaches to the launched game window + audio and starts recording to your SSD.
+                      Also begins recording to your SSD automatically as soon as the game starts.
                     </div>
                   </div>
                 </div>

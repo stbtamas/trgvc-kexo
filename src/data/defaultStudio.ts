@@ -87,7 +87,7 @@ export const DEFAULT_SCENES: Scene[] = [
         id: 'src-lower-third',
         name: 'Speaker Lower Third',
         kind: 'text',
-        visible: true,
+        visible: false,
         locked: false,
         transform: {
           x: 56,
@@ -112,7 +112,7 @@ export const DEFAULT_SCENES: Scene[] = [
         id: 'src-browser-clock',
         name: 'Browser HUD Clock',
         kind: 'browser',
-        visible: true,
+        visible: false,
         locked: false,
         transform: {
           x: 1620,
@@ -723,7 +723,7 @@ export const DEFAULT_PLUGINS: StudioPlugin[] = [
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
-  activePresetId: 'preset-1440p-balanced',
+  activePresetId: 'preset-balanced',
   resolution: '2560x1440',
   fps: 60,
   videoBitrateKbps: 24000,
@@ -747,6 +747,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   dualCanvasFraming: 'split-cam',
   lowDiskWarningGb: 4,
   autoPauseOnLowDisk: true,
+  autoCaptureOnGameLaunch: true,
   autoRecordOnGameLaunch: false,
   autoRecordStopOnGameExit: true,
   autoSwitchGameplayScene: true,
