@@ -5,6 +5,7 @@ import {
   computeNextAudioTimestampUs,
   evaluateEncodeBackpressure,
   parseFfmpegProgressBlock,
+  resolveAuthoritativeHudFps,
   resolveAuthoritativeRecordingFps,
   shouldBypassWebAudioForGameTrack,
 } from './captureStability';
@@ -182,5 +183,58 @@ test('resolveAuthoritativeRecordingFps never reports 4 FPS throttled preview can
       recordDurationSec: 15,
     }),
     42
+  );
+});
+
+test('resolveAuthoritativeHudFps reports real capture/encoder FPS across recording, preview, live, and idle states', () => {
+  // Recording via Native FFmpeg at 60 FPS while background preview canvas is 2 FPS -> HUD shows 60 FPS
+  assert.equal(
+    resolveAuthoritativeHudFps({
+      isRecording: true,
+      isLive: false,
+      targetFps: 60,
+      webCodecsEncodedFps: 0,
+      nativeFfmpegFps: 60,
+      liveCaptureStreamFps: 0,
+      previewCanvasFps: 2,
+      isDirectOrNativeCapture: true,
+      hasLiveVideoSource: false,
+      recordDurationSec: 10,
+    }),
+    60
+  );
+
+  // Previewing captured game before pressing Record: incoming stream is 60 FPS while preview canvas eco-throttles to 30 FPS -> HUD shows 60 FPS
+  assert.equal(
+    resolveAuthoritativeHudFps({
+      isRecording: false,
+      isLive: false,
+      targetFps: 60,
+      webCodecsEncodedFps: 0,
+      nativeFfmpegFps: 0,
+      liveCaptureStreamFps: 60,
+      previewCanvasFps: 30,
+      isDirectOrNativeCapture: false,
+      hasLiveVideoSource: true,
+      recordDurationSec: 0,
+    }),
+    60
+  );
+
+  // Idle Studio with no capture active -> HUD shows configured targetFps (60) instead of 4 FPS power-save redraw
+  assert.equal(
+    resolveAuthoritativeHudFps({
+      isRecording: false,
+      isLive: false,
+      targetFps: 60,
+      webCodecsEncodedFps: 0,
+      nativeFfmpegFps: 0,
+      liveCaptureStreamFps: 0,
+      previewCanvasFps: 4,
+      isDirectOrNativeCapture: false,
+      hasLiveVideoSource: false,
+      recordDurationSec: 0,
+    }),
+    60
   );
 });

@@ -65,6 +65,7 @@ import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import {
   computeCompositorFrameIntervalMs,
   computeProgramBackingSize,
+  detectSoftwareCanvasRenderer,
 } from '../utils/companionBridge';
 import { computePreviewThrottleIntervalMs } from '../utils/recordingPipeline';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
@@ -143,6 +144,7 @@ interface StudioViewProps {
   isVisible: boolean;
   isRecording: boolean;
   isNativeGpuRecording?: boolean;
+  authoritativeHudFps?: number;
   isPaused: boolean;
   recordDurationSec: number;
   recordedBytes: number;
@@ -322,6 +324,7 @@ export function StudioView({
   isVisible,
   isRecording,
   isNativeGpuRecording = false,
+  authoritativeHudFps,
   isPaused,
   recordDurationSec,
   recordedBytes,
@@ -690,6 +693,7 @@ export function StudioView({
     isLive,
     replayBufferActive,
     lowOverheadPreview,
+    isSoftwareCanvasRenderer: detectSoftwareCanvasRenderer(),
   });
   const progBackingW = progBacking.width;
   const progBackingH = progBacking.height;
@@ -804,12 +808,15 @@ export function StudioView({
           !activeTransitionRef.current &&
           !dragRef.current;
         const hwEncodedFps = isRecordingRef.current ? mediaEngine.getActiveEncodedFps() : 0;
+        const liveCaptureFps = displayLiveRef.current ? mediaEngine.getLiveCaptureFps() : 0;
         const measured =
           hwEncodedFps > 0
             ? hwEncodedFps
-            : directPassthroughActive || nativeGpuModeActive || isPowerSaveIdle
-              ? cur.settings.fps
-              : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
+            : liveCaptureFps > 0
+              ? liveCaptureFps
+              : directPassthroughActive || nativeGpuModeActive || isPowerSaveIdle
+                ? cur.settings.fps
+                : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
         const clamped = Math.min(cur.settings.fps, Math.max(1, measured));
         setLiveFps(clamped);
         onLiveFpsChangeRef.current?.(clamped);
@@ -2221,7 +2228,7 @@ export function StudioView({
               <PrivateGameHud
                 config={state.settings.privateHud}
                 gameName={state.settings.activeGameName}
-                liveFps={liveFps}
+                liveFps={authoritativeHudFps && authoritativeHudFps > 0 ? authoritativeHudFps : liveFps}
                 isRecording={isRecording}
                 isPaused={isPaused}
                 recordDurationSec={recordDurationSec}
@@ -2277,7 +2284,7 @@ export function StudioView({
           <PrivateGameHud
             config={state.settings.privateHud}
             gameName={state.settings.activeGameName}
-            liveFps={liveFps}
+            liveFps={authoritativeHudFps && authoritativeHudFps > 0 ? authoritativeHudFps : liveFps}
             isRecording={isRecording}
             isPaused={isPaused}
             recordDurationSec={recordDurationSec}
@@ -2496,7 +2503,13 @@ export function StudioView({
                   : 'Audio Muted';
           return (
             <StudioStatsBar
-              liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
+              liveFps={
+                authoritativeHudFps && authoritativeHudFps > 0
+                  ? authoritativeHudFps
+                  : isRecording && recMetrics.encodedFps > 0
+                    ? recMetrics.encodedFps
+                    : liveFps
+              }
               targetFps={state.settings.fps}
               resolutionShort={resSpec.shortLabel}
               codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
@@ -2694,7 +2707,13 @@ export function StudioView({
     return (
       <StudioStatsBar
         compact
-        liveFps={isRecording && recMetrics.encodedFps > 0 ? recMetrics.encodedFps : liveFps}
+        liveFps={
+          authoritativeHudFps && authoritativeHudFps > 0
+            ? authoritativeHudFps
+            : isRecording && recMetrics.encodedFps > 0
+              ? recMetrics.encodedFps
+              : liveFps
+        }
         targetFps={state.settings.fps}
         resolutionShort={resSpec.shortLabel}
         codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}

@@ -77,9 +77,9 @@ export function PrivateGameHud({
   showHardwareTelemetry = false,
   showFrameTimeGraph = true,
 }: PrivateGameHudProps) {
-  const isInGameOrActive = Boolean(isRecording || isLive || (gameName && gameName.trim().length > 0));
-  if (!config.enabled || !isInGameOrActive) return null;
+  if (!config.enabled) return null;
 
+  const hasDetectedGame = Boolean(gameName && gameName.trim().length > 0);
   const showViewersRow = isLive || Boolean(viewerSnapshot?.isLive);
   const effectiveViewerCount = viewerSnapshot?.isLive
     ? viewerSnapshot.viewerCount
@@ -96,15 +96,17 @@ export function PrivateGameHud({
       ? 'PAUSED'
       : isLive
         ? 'LIVE ON AIR'
-        : 'IN GAME';
+        : hasDetectedGame
+          ? 'IN GAME'
+          : `READY · ${hotkeyStart}`;
 
   const statusBannerClass = isActiveRec
-    ? 'text-[#FFE4E6]'
+    ? 'bg-[#E11D48]/20 border-[#E11D48]/45 text-[#FFE4E6]'
     : isRecording && isPaused
-      ? 'text-[#FEF3C7]'
+      ? 'bg-amber-500/15 border-amber-500/40 text-[#FEF3C7]'
       : isLive
-        ? 'text-[#FDA4AF]'
-        : 'text-[#E4E4E7]';
+        ? 'bg-[#FB7185]/20 border-[#FB7185]/45 text-[#FDA4AF]'
+        : 'bg-white/[0.04] border-white/[0.1] text-[#E4E4E7]';
 
   const dotClass = isActiveRec
     ? 'bg-[#E11D48] animate-pulse'
@@ -127,13 +129,14 @@ export function PrivateGameHud({
       data-hud-status={
         isActiveRec ? 'recording' : isRecording && isPaused ? 'paused' : isLive ? 'live' : 'idle'
       }
+      data-hud-fps={liveFps}
       aria-label="Private game overlay (not recorded)"
       style={{
         opacity: Math.max(0.45, Math.min(1, config.opacity / 100)),
         textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.88)',
       }}
-      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} bg-transparent transition-opacity duration-150 ${
-        config.compact ? 'px-2 py-1' : 'px-2 py-1.5 min-w-[240px]'
+      className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} bg-[#09090B]/88 backdrop-blur-md border border-white/[0.12] rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] transition-opacity duration-150 ${
+        config.compact ? 'px-2.5 py-1.5' : 'px-2.5 py-2 min-w-[214px] max-w-[248px]'
       }`}
     >
       {config.compact ? (
@@ -149,11 +152,11 @@ export function PrivateGameHud({
           )}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {/* Unmistakable Recording Status Banner */}
           <div
             data-testid="hud-recording-status"
-            className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-3 ${statusBannerClass}`}
+            className={`px-2 py-1 rounded-lg border flex items-center justify-between gap-3 ${statusBannerClass}`}
           >
             <span className="inline-flex items-center gap-2 text-[11px] font-bold tracking-wider">
               <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />

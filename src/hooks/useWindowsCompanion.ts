@@ -68,12 +68,15 @@ export function useWindowsCompanion({
     autoDetectGame,
   };
 
+  const hasBootstrappedEventsRef = useRef(false);
+
   const pushStateToCompanion = useCallback(async () => {
     if (!connected) return;
     try {
+      // Use CORS simple-request Content-Type so HTTPS -> http://127.0.0.1:4466 avoids OPTIONS preflight latency
       await fetch(`${KEXO_COMPANION_BASE_URL}/state`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify(syncStateRef.current),
       });
     } catch {
@@ -119,13 +122,31 @@ export function useWindowsCompanion({
       }
 
       if (Array.isArray(data.events) && data.events.length > 0) {
-        for (const ev of data.events as CompanionEvent[]) {
-          if (typeof ev.id === 'number' && ev.id > lastEventIdRef.current) {
-            lastEventIdRef.current = ev.id;
-            callbacksRef.current.onHotkeyAction(ev.action);
+        const validEvents = (data.events as CompanionEvent[]).filter(
+          (ev) => ev && typeof ev.id === 'number' && typeof ev.action === 'string'
+        );
+        if (validEvents.length > 0) {
+          const maxId = validEvents.reduce((m, ev) => Math.max(m, ev.id), 0);
+          // Detect Companion daemon restart (nextEventId reset back to 1)
+          if (maxId < lastEventIdRef.current) {
+            lastEventIdRef.current = 0;
+          }
+          const nowMs = Date.now();
+          for (const ev of validEvents) {
+            if (ev.id > lastEventIdRef.current) {
+              lastEventIdRef.current = ev.id;
+              // On first connection, only fire hotkeys pressed within the last 3.5s so stale history isn't replayed
+              const isFresh =
+                hasBootstrappedEventsRef.current ||
+                (typeof ev.ts === 'number' && Math.abs(nowMs - ev.ts) <= 3500);
+              if (isFresh) {
+                callbacksRef.current.onHotkeyAction(ev.action);
+              }
+            }
           }
         }
       }
+      hasBootstrappedEventsRef.current = true;
 
       return true;
     } catch {
@@ -142,33 +163,45 @@ export function useWindowsCompanion({
     }
     let active = true;
     let consecutiveFailures = 0;
+    let timerId: number | null = null;
+
+    // CRITICAL: Never permanently disable polling after 3 fast retries!
+    // Launch-Kexo.cmd spawns PowerShell `KexoCompanion.ps1` (Add-Type C# compile takes ~3.5-6s) alongside
+    // Edge/Chrome, and KexoCompanion registers Win32 global F9. Adaptive backoff keeps F9 & HUD synced
+    // automatically once PowerShell finishes compiling without spamming network requests if not installed.
+    const scheduleNext = (delayMs: number) => {
+      if (!active) return;
+      timerId = window.setTimeout(() => {
+        void run();
+      }, delayMs);
+    };
 
     const run = async () => {
       if (!active) return;
       const ok = await pollOnce();
+      if (!active) return;
       if (ok) {
         consecutiveFailures = 0;
+        scheduleNext(450);
       } else {
         consecutiveFailures += 1;
-        if (consecutiveFailures >= 3) {
-          setEnabled(false);
-          try {
-            window.localStorage.removeItem(COMPANION_PREF_KEY);
-          } catch {
-            // ignore
-          }
-        }
+        const nextDelay =
+          consecutiveFailures <= 15
+            ? 900
+            : consecutiveFailures <= 40
+              ? 2500
+              : 5000;
+        scheduleNext(nextDelay);
       }
     };
 
     void run();
-    const timer = window.setInterval(() => {
-      void run();
-    }, 900);
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [enabled, pollOnce]);
 

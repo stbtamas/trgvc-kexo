@@ -1,6 +1,6 @@
 import { buildWindowsSetupExe } from './winPeBuilder';
 
-export const KEXO_APP_VERSION = '2.17.3';
+export const KEXO_APP_VERSION = '2.17.4';
 export const KEXO_SETUP_EXE_FILENAME = `KexoSetup-v${KEXO_APP_VERSION}.exe`;
 export const KEXO_DIRECT_SETUP_FILENAME = 'setup.exe';
 
@@ -256,6 +256,9 @@ export function buildWindowsCompanionScript(version: string = KEXO_APP_VERSION):
     '        $out = [System.Text.Encoding]::UTF8.GetBytes("{`"ok`":true}")',
     '        $res.ContentType = "application/json"; $res.OutputStream.Write($out, 0, $out.Length); $res.Close(); continue',
     '      }',
+    '      $sinceId = 0',
+    '      if ($req.QueryString["since"]) { [void][int]::TryParse($req.QueryString["since"], [ref]$sinceId) }',
+    '      $filteredEvents = @($script:State.events | Where-Object { $_.id -gt $sinceId })',
     '      $payload = @{',
     '        ok = $true; version = $CompanionVersion;',
     '        processName = $script:State.detectedProcess;',
@@ -263,7 +266,7 @@ export function buildWindowsCompanionScript(version: string = KEXO_APP_VERSION):
     '        windowTitle = $script:State.detectedGameTitle;',
     '        hotkeysRegistered = $script:State.hotkeysRegistered;',
     '        sharingBarHiddenCount = $script:State.sharingBarHiddenCount;',
-    '        events = @($script:State.events)',
+    '        events = $filteredEvents',
     '      } | ConvertTo-Json -Depth 4 -Compress',
     '      $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)',
     '      $res.ContentType = "application/json"; $res.OutputStream.Write($bytes, 0, $bytes.Length); $res.Close()',

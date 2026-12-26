@@ -745,7 +745,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   audioSpikeThreshold: 0.74,
   dualCanvasVerticalEnabled: false,
   dualCanvasFraming: 'split-cam',
-  lowDiskWarningGb: 15,
+  lowDiskWarningGb: 4,
   autoPauseOnLowDisk: true,
   autoRecordOnGameLaunch: false,
   autoRecordStopOnGameExit: true,

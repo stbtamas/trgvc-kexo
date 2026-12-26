@@ -192,19 +192,31 @@ export class WebCodecsProRecorder {
         storagePreset: opts.storagePreset,
       });
 
-      // Probe hardware GPU codecs in priority order.
-      // Try latencyMode: 'quality' first (unlocks Windows MediaFoundation / NVENC / AMF / QSV async GPU pipeline),
-      // then fall back to 'realtime' and 'constant' bitrateMode if a driver rejects VBR/quality.
+      const scaleDimensionsToLongEdge = (
+        w: number,
+        h: number,
+        maxLongEdge: number
+      ): { width: number; height: number } => {
+        const longEdge = Math.max(w, h);
+        if (longEdge <= maxLongEdge) return alignEncoderDimensions(w, h);
+        const ratio = maxLongEdge / longEdge;
+        return alignEncoderDimensions(Math.round(w * ratio), Math.round(h * ratio));
+      };
+
       const candidates = buildVideoEncoderCodecCandidates(
         opts.formatId,
         aligned.width,
         aligned.height,
         targetFps
       );
+      const hwCandidates = candidates.filter((c) => c.hardwareAcceleration === 'prefer-hardware');
+      const swCandidates = candidates.filter((c) => c.hardwareAcceleration !== 'prefer-hardware');
 
       let chosenVideoConfig: VideoEncoderConfig | null = null;
       let chosenMuxerCodec: Mp4MuxerVideoCodec = 'avc';
       let chosenLabel = 'H.264 High GPU';
+      let activeEncDims = { width: aligned.width, height: aligned.height };
+      let activeBitrateBps = targetBitrateBps;
 
       // CRITICAL GAMEPLAY FIX: Always prefer `latencyMode: 'realtime'` FIRST for live gameplay capture!
       // On Windows MediaFoundation (NVENC / AMF / QSV), `latencyMode: 'quality'` buffers 16–32 D3D11 surfaces
@@ -216,30 +228,98 @@ export class WebCodecsProRecorder {
         { latencyMode: 'quality', bitrateMode: 'variable' },
       ];
 
-      outerProbe: for (const cand of candidates) {
-        for (const mode of probeModes) {
-          const cfg: VideoEncoderConfig = {
-            codec: cand.codec,
-            width: aligned.width,
-            height: aligned.height,
-            bitrate: targetBitrateBps,
-            framerate: targetFps,
-            bitrateMode: mode.bitrateMode,
-            latencyMode: mode.latencyMode,
-            hardwareAcceleration: cand.hardwareAcceleration,
-            ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
-            ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
-          };
-          try {
-            const support = await VideoEncoder.isConfigSupported(cfg);
-            if (support.supported) {
-              chosenVideoConfig = support.config || cfg;
-              chosenMuxerCodec = cand.muxerCodec;
-              chosenLabel = cand.label;
-              break outerProbe;
+      const withProbeTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Codec probe timeout')), ms);
+          promise.then(
+            (v) => {
+              clearTimeout(timer);
+              resolve(v);
+            },
+            (e) => {
+              clearTimeout(timer);
+              reject(e);
             }
-          } catch {
-            // Try next mode / codec candidate
+          );
+        });
+
+      const probeTiers: Array<{
+        list: typeof candidates;
+        dims: { width: number; height: number };
+        bitrateBps: number;
+      }> = [
+        // Tier 1: Native target resolution (2K 1440p / 4K / 1080p) on dedicated GPU hardware encoder
+        { list: hwCandidates, dims: aligned, bitrateBps: targetBitrateBps },
+        // Tier 2: If an older GPU's hardware encoder caps at 1080p60, stay on hardware GPU at 1080p rather than CPU software!
+        ...(Math.max(aligned.width, aligned.height) > 1920
+          ? [
+              {
+                list: hwCandidates,
+                dims: scaleDimensionsToLongEdge(aligned.width, aligned.height, 1920),
+                bitrateBps: Math.min(targetBitrateBps, 20_000_000),
+              },
+            ]
+          : []),
+        // Tier 3: Last-resort CPU software encoder (when browser hardware acceleration is off / VM) — cap at 720p for smooth FPS
+        {
+          list: swCandidates,
+          dims: scaleDimensionsToLongEdge(aligned.width, aligned.height, 1280),
+          bitrateBps: Math.min(targetBitrateBps, 6_000_000),
+        },
+      ];
+
+      outerProbe: for (const tier of probeTiers) {
+        for (const cand of tier.list) {
+          for (const mode of probeModes) {
+            const cfg: VideoEncoderConfig = {
+              codec: cand.codec,
+              width: tier.dims.width,
+              height: tier.dims.height,
+              bitrate: tier.bitrateBps,
+              framerate: targetFps,
+              bitrateMode: mode.bitrateMode,
+              latencyMode: mode.latencyMode,
+              hardwareAcceleration: cand.hardwareAcceleration,
+              ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
+              ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
+            };
+            try {
+              const support = await withProbeTimeout(VideoEncoder.isConfigSupported(cfg), 900);
+              if (support.supported) {
+                // Chromium's support.config can strip `hevc` / `avc` bitstream format options, which causes
+                // Annex-B packets without decoderConfig.description and breaks mp4-muxer. Always re-apply!
+                const candidateCfg: VideoEncoderConfig = {
+                  ...(support.config || cfg),
+                  width: tier.dims.width,
+                  height: tier.dims.height,
+                  ...(cand.muxerCodec === 'avc' ? { avc: { format: 'avc' as const } } : {}),
+                  ...(cand.muxerCodec === 'hevc' ? { hevc: { format: 'hevc' as const } } : {}),
+                };
+                const probeEnc = new VideoEncoder({
+                  output: () => {},
+                  error: () => {},
+                });
+                try {
+                  probeEnc.configure(candidateCfg);
+                  probeEnc.close();
+                } catch {
+                  try {
+                    probeEnc.close();
+                  } catch {
+                    // ignore
+                  }
+                  continue;
+                }
+                chosenVideoConfig = candidateCfg;
+                chosenMuxerCodec = cand.muxerCodec;
+                chosenLabel = cand.label;
+                activeEncDims = tier.dims;
+                activeBitrateBps = tier.bitrateBps;
+                break outerProbe;
+              }
+            } catch {
+              // Try next mode / codec candidate
+            }
           }
         }
       }
@@ -272,7 +352,7 @@ export class WebCodecsProRecorder {
             bitrate: ac.bitrate,
           };
           try {
-            const sup = await AudioEncoder.isConfigSupported(cfg);
+            const sup = await withProbeTimeout(AudioEncoder.isConfigSupported(cfg), 700);
             if (sup.supported) {
               chosenAudioConfig = sup.config || cfg;
               chosenAudioMuxerCodec = ac.muxer;
@@ -342,8 +422,8 @@ export class WebCodecsProRecorder {
         target: streamTarget,
         video: {
           codec: chosenMuxerCodec,
-          width: aligned.width,
-          height: aligned.height,
+          width: activeEncDims.width,
+          height: activeEncDims.height,
           frameRate: targetFps,
         },
         ...(chosenAudioConfig && chosenAudioMuxerCodec
@@ -406,7 +486,11 @@ export class WebCodecsProRecorder {
       if (typeof ProcessorCtor === 'function') {
         const videoProcessor = new ProcessorCtor<VideoFrame>({ track: opts.videoTrack });
         this.videoReader = videoProcessor.readable.getReader();
-        this.videoPumpPromise = this.pumpVideoTrackFrames(aligned.width, aligned.height, targetFps);
+        this.videoPumpPromise = this.pumpVideoTrackFrames(
+          activeEncDims.width,
+          activeEncDims.height,
+          targetFps
+        );
 
         if (this.audioEncoder && opts.audioTrack) {
           try {
@@ -426,7 +510,7 @@ export class WebCodecsProRecorder {
         ok: true,
         codecLabel: chosenLabel,
         mimeType: this.activeMimeType,
-        bitrateBps: targetBitrateBps,
+        bitrateBps: activeBitrateBps,
       };
     } catch (err) {
       await this.abortQuietly();

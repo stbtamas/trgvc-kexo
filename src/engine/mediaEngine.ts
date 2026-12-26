@@ -8,6 +8,8 @@ import { resolveVocalChainConfig } from '../utils/ultimateSuite';
 import { computeClipDrawPlan } from '../utils/clipTrimmer';
 import {
   buildStudioAudioConstraints,
+  computeProgramBackingSize,
+  detectSoftwareCanvasRenderer,
   STUDIO_AUDIO_BITRATE_BPS,
   STUDIO_AUDIO_SAMPLE_RATE,
 } from '../utils/companionBridge';
@@ -198,6 +200,8 @@ export class StudioMediaEngine {
   // Active recording state
   private recorder: MediaRecorder | null = null;
   private webCodecsRecorder: WebCodecsProRecorder | null = null;
+  private displayFrameTimestamps: number[] = [];
+  private displayRvfcHandle: number | null = null;
   private activeDirectPassthrough = false;
   private activeRawGameAudioBypass = false;
   private lastDesktopChannelState: AudioChannel | null = null;
@@ -599,7 +603,11 @@ export class StudioMediaEngine {
     if (!ctx) return null;
     if (ctx.state === 'suspended') {
       try {
-        await ctx.resume();
+        // Never allow AudioContext.resume() to block recording startup when triggered via F9 / global hotkeys without userActivation
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 450)),
+        ]);
       } catch {
         // ignore autoplay restriction
       }
@@ -1140,6 +1148,7 @@ export class StudioMediaEngine {
           onEnded?.();
         };
       }
+      this.startDisplayFpsMonitor();
       return {
         ok: true,
         label: targetCapture?.sourceLabel || videoTrack?.label || 'Live Display',
@@ -1151,7 +1160,65 @@ export class StudioMediaEngine {
     }
   }
 
+  private startDisplayFpsMonitor() {
+    this.stopDisplayFpsMonitor();
+    this.displayFrameTimestamps = [];
+    const vid = this.displayVideo as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: (now: number) => void) => number;
+    };
+    if (typeof vid.requestVideoFrameCallback !== 'function') return;
+    const onFrame = () => {
+      if (!this.displayStream) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.displayFrameTimestamps.push(now);
+      const cutoff = now - 1250;
+      while (this.displayFrameTimestamps.length > 0 && this.displayFrameTimestamps[0] < cutoff) {
+        this.displayFrameTimestamps.shift();
+      }
+      if (typeof vid.requestVideoFrameCallback === 'function') {
+        this.displayRvfcHandle = vid.requestVideoFrameCallback(onFrame);
+      }
+    };
+    this.displayRvfcHandle = vid.requestVideoFrameCallback(onFrame);
+  }
+
+  private stopDisplayFpsMonitor() {
+    const vid = this.displayVideo as HTMLVideoElement & {
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
+    if (this.displayRvfcHandle !== null && typeof vid.cancelVideoFrameCallback === 'function') {
+      try {
+        vid.cancelVideoFrameCallback(this.displayRvfcHandle);
+      } catch {
+        // ignore
+      }
+    }
+    this.displayRvfcHandle = null;
+    this.displayFrameTimestamps = [];
+  }
+
+  public getLiveCaptureFps(): number {
+    const track = this.displayStream?.getVideoTracks()[0];
+    if (!track || track.readyState !== 'live') return 0;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const cutoff = now - 1250;
+    while (this.displayFrameTimestamps.length > 0 && this.displayFrameTimestamps[0] < cutoff) {
+      this.displayFrameTimestamps.shift();
+    }
+    if (this.displayFrameTimestamps.length >= 4) {
+      const first = this.displayFrameTimestamps[0];
+      const last = this.displayFrameTimestamps[this.displayFrameTimestamps.length - 1];
+      const spanMs = last - first;
+      if (spanMs >= 120) {
+        return Math.round(((this.displayFrameTimestamps.length - 1) * 1000) / spanMs);
+      }
+    }
+    const reportedRate = Number(track.getSettings?.().frameRate || 0);
+    return Number.isFinite(reportedRate) && reportedRate >= 1 ? Math.round(reportedRate) : 0;
+  }
+
   public stopDisplayCapture() {
+    this.stopDisplayFpsMonitor();
     if (this.displayStream) {
       this.displayStream.getTracks().forEach((t) => t.stop());
       this.displayStream = null;
@@ -1537,22 +1604,71 @@ export class StudioMediaEngine {
       }
     }
 
+    const withFsTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Disk open timeout')), ms);
+        promise.then(
+          (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          (e) => {
+            clearTimeout(timer);
+            reject(e);
+          }
+        );
+      });
+
     // Tier 1a: User-selected local disk folder (supports unlimited >100 GB + positional SSD writes!)
     if (this.selectedDirHandle) {
       try {
-        if (typeof this.selectedDirHandle.queryPermission === 'function') {
-          let perm = await this.selectedDirHandle.queryPermission({ mode: 'readwrite' });
-          if (perm === 'prompt' && typeof this.selectedDirHandle.requestPermission === 'function') {
-            perm = await this.selectedDirHandle.requestPermission({ mode: 'readwrite' });
-          }
-          if (perm !== 'granted') {
-            throw new Error('Folder permission not granted');
-          }
-        }
-        const partName = buildSegmentFilename(baseFilename, this.segmentIndex);
-        const fh = await this.selectedDirHandle.getFileHandle(partName, { create: true });
-        const writable = await fh.createWritable();
-        this.activeFileHandle = fh;
+        const hasGesture = Boolean(
+          typeof navigator !== 'undefined' &&
+            (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive
+        );
+        const dirHandle = this.selectedDirHandle;
+        const openedDir = await withFsTimeout(
+          (async () => {
+            if (typeof dirHandle.queryPermission === 'function') {
+              let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
+              if (perm === 'prompt' && hasGesture && typeof dirHandle.requestPermission === 'function') {
+                perm = await dirHandle.requestPermission({ mode: 'readwrite' });
+              }
+              if (perm !== 'granted') {
+                throw new Error('Folder permission not granted');
+              }
+            }
+            const partName = buildSegmentFilename(baseFilename, this.segmentIndex);
+            const fh = await dirHandle.getFileHandle(partName, { create: true });
+            const writable = await fh.createWritable();
+            return { partName, fh, writable };
+          })(),
+          1500
+        );
+        this.activeFileHandle = openedDir.fh;
+        this.activeWritable = openedDir.writable;
+        this.activePositionalSink = {
+          writeAt: async (bytes: Uint8Array, position: number) => {
+            await openedDir.writable.write({ type: 'write', position, data: bytes });
+          },
+          close: async () => {
+            await openedDir.writable.close();
+          },
+        };
+        this.activeStorageMode = 'direct-disk';
+        this.activeDestinationName = `${this.selectedDirHandle.name}/${openedDir.partName}`;
+        return;
+      } catch {
+        // Permission revoked, no user gesture on F9, or folder moved — fall through to OPFS safely
+      }
+    }
+
+    // Tier 1b: User-selected single local disk file handle (supports unlimited >100 GB single file)
+    if (this.selectedFileHandle) {
+      try {
+        const fileHandle = this.selectedFileHandle;
+        const writable = await withFsTimeout(fileHandle.createWritable(), 1500);
+        this.activeFileHandle = fileHandle;
         this.activeWritable = writable;
         this.activePositionalSink = {
           writeAt: async (bytes: Uint8Array, position: number) => {
@@ -1563,29 +1679,11 @@ export class StudioMediaEngine {
           },
         };
         this.activeStorageMode = 'direct-disk';
-        this.activeDestinationName = `${this.selectedDirHandle.name}/${partName}`;
+        this.activeDestinationName = fileHandle.name;
         return;
       } catch {
-        // Permission revoked or folder moved — fall through to OPFS safely
+        // Stale or locked handle — fall through cleanly to OPFS
       }
-    }
-
-    // Tier 1b: User-selected single local disk file handle (supports unlimited >100 GB single file)
-    if (this.selectedFileHandle) {
-      const writable = await this.selectedFileHandle.createWritable();
-      this.activeFileHandle = this.selectedFileHandle;
-      this.activeWritable = writable;
-      this.activePositionalSink = {
-        writeAt: async (bytes: Uint8Array, position: number) => {
-          await writable.write({ type: 'write', position, data: bytes });
-        },
-        close: async () => {
-          await writable.close();
-        },
-      };
-      this.activeStorageMode = 'direct-disk';
-      this.activeDestinationName = this.selectedFileHandle.name;
-      return;
     }
 
     // Tier 2: Origin Private File System (OPFS) zero-RAM disk cache
@@ -1595,26 +1693,35 @@ export class StudioMediaEngine {
       typeof navigator.storage.getDirectory === 'function'
     ) {
       try {
-        const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
-        const safeName = `kexo_live_${Date.now().toString(36)}_${baseFilename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const fh = await root.getFileHandle(safeName, { create: true });
-        if (typeof fh.createWritable === 'function') {
-          const writable = await fh.createWritable();
-          this.activeFileHandle = fh;
-          this.activeWritable = writable;
+        const openedOpfs = await withFsTimeout(
+          (async () => {
+            const root = (await navigator.storage.getDirectory()) as unknown as FsDirectoryHandle;
+            const safeName = `kexo_live_${Date.now().toString(36)}_${baseFilename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+            const fh = await root.getFileHandle(safeName, { create: true });
+            if (typeof fh.createWritable !== 'function') {
+              return null;
+            }
+            const writable = await fh.createWritable();
+            return { safeName, fh, writable };
+          })(),
+          1500
+        );
+        if (openedOpfs) {
+          this.activeFileHandle = openedOpfs.fh;
+          this.activeWritable = openedOpfs.writable;
           this.activePositionalSink = {
             writeAt: async (bytes: Uint8Array, position: number) => {
-              await writable.write({ type: 'write', position, data: bytes });
+              await openedOpfs.writable.write({ type: 'write', position, data: bytes });
             },
             close: async () => {
-              await writable.close();
+              await openedOpfs.writable.close();
             },
           };
-          this.opfsFileName = safeName;
+          this.opfsFileName = openedOpfs.safeName;
           this.activeStorageMode = 'opfs';
           this.activeDestinationName = 'OPFS Zero-RAM Disk';
           try {
-            window.localStorage.setItem(ACTIVE_OPFS_MARKER_KEY, safeName);
+            window.localStorage.setItem(ACTIVE_OPFS_MARKER_KEY, openedOpfs.safeName);
           } catch {
             // ignore
           }
@@ -1735,10 +1842,17 @@ export class StudioMediaEngine {
   }> {
     try {
       const outRes = resolveOutputResolution(settings);
-      // Guarantee canvas backing resolution matches the exact selected recording resolution BEFORE captureStream()
-      if (canvas.width !== outRes.width || canvas.height !== outRes.height) {
-        canvas.width = outRes.width;
-        canvas.height = outRes.height;
+      const canvasBacking = computeProgramBackingSize({
+        targetWidth: outRes.width,
+        targetHeight: outRes.height,
+        isRecording: true,
+        isLive: false,
+        isSoftwareCanvasRenderer: detectSoftwareCanvasRenderer(),
+      });
+      // Guarantee canvas backing resolution matches the active recording backing resolution BEFORE captureStream()
+      if (canvas.width !== canvasBacking.width || canvas.height !== canvasBacking.height) {
+        canvas.width = canvasBacking.width;
+        canvas.height = canvasBacking.height;
       }
 
       const canUseWebCodecs = WebCodecsProRecorder.isSupported();
@@ -1799,8 +1913,8 @@ export class StudioMediaEngine {
         const useDirect = Boolean(callbacks?.directPassthrough && displayTrack && this.isDisplayLive());
 
         let videoTrack: MediaStreamTrack | null = null;
-        let encW = outRes.width;
-        let encH = outRes.height;
+        let encW = useDirect ? outRes.width : canvasBacking.width;
+        let encH = useDirect ? outRes.height : canvasBacking.height;
 
         if (useDirect && displayTrack) {
           videoTrack = displayTrack;

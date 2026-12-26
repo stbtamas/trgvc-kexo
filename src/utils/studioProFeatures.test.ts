@@ -184,8 +184,31 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
   assert.equal(migratedFromLegacy120.settings.nativeGpuCaptureCodec, 'hevc-8bit');
   assert.equal(migratedFromLegacy120.settings.recordingContainerMode, 'hybrid-mp4');
 
-  // Explicit 120 FPS saved on v2.17.3+ is preserved
-  const explicit2173Payload = buildCloudBackupPayload(
+  // Pre-v2.17.4 cloud backups that saved forced 120 FPS or nativeOnlyMode: true auto-normalize to 2K 60 FPS H.265 (.mp4) & hybrid mode
+  const legacy2173Payload = buildCloudBackupPayload(
+    {
+      ...INITIAL_STUDIO_STATE,
+      settings: {
+        ...INITIAL_STUDIO_STATE.settings,
+        nativeOnlyMode: true,
+        preRollCountdownSec: 3,
+        hotkeysEnabled: false,
+        resolution: '2560x1440',
+        fps: 120,
+      },
+    },
+    'u-120',
+    'Default Rig',
+    '2.17.3',
+  );
+  const migratedFrom2173 = applyCloudBackupToState(INITIAL_STUDIO_STATE, legacy2173Payload);
+  assert.equal(migratedFrom2173.settings.fps, 60);
+  assert.equal(migratedFrom2173.settings.nativeOnlyMode, false);
+  assert.equal(migratedFrom2173.settings.preRollCountdownSec, 0);
+  assert.equal(migratedFrom2173.settings.hotkeysEnabled, true);
+
+  // Explicit 120 FPS saved on v2.17.4+ is preserved
+  const explicit2174Payload = buildCloudBackupPayload(
     {
       ...INITIAL_STUDIO_STATE,
       settings: {
@@ -196,9 +219,9 @@ test('Cloud Studio Backup builds native-Map payload and restores cleanly across 
     },
     'u-120',
     'Default Rig',
-    '2.17.3',
+    '2.17.4',
   );
-  const restoredExplicit120 = applyCloudBackupToState(INITIAL_STUDIO_STATE, explicit2173Payload);
+  const restoredExplicit120 = applyCloudBackupToState(INITIAL_STUDIO_STATE, explicit2174Payload);
   assert.equal(restoredExplicit120.settings.fps, 120);
 });
 

@@ -190,21 +190,40 @@ export class NativeWasapiAudioPipe {
 
         if (opts.existingMicStream && opts.existingMicStream.getAudioTracks().length > 0) {
           micStream = new MediaStream(opts.existingMicStream.getAudioTracks());
-        } else {
-          const grabbedMic = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: opts.micDeviceId ? { ideal: opts.micDeviceId } : undefined,
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-              channelCount: { ideal: 2 },
-              sampleRate: { ideal: 48000 },
-            },
-            video: false,
-          });
-          if (grabbedMic.getAudioTracks().length > 0) {
-            micStream = grabbedMic;
-            ownsMicStream = true;
+        } else if (navigator.mediaDevices?.getUserMedia) {
+          try {
+            const grabbedMic = await new Promise<MediaStream>((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error('Mic capture timeout')), 2000);
+              navigator.mediaDevices
+                .getUserMedia({
+                  audio: {
+                    deviceId: opts.micDeviceId ? { ideal: opts.micDeviceId } : undefined,
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false,
+                    channelCount: { ideal: 2 },
+                    sampleRate: { ideal: 48000 },
+                  },
+                  video: false,
+                })
+                .then(
+                  (stream) => {
+                    clearTimeout(timer);
+                    resolve(stream);
+                  },
+                  (err) => {
+                    clearTimeout(timer);
+                    reject(err);
+                  }
+                );
+            });
+            if (grabbedMic.getAudioTracks().length > 0) {
+              micStream = grabbedMic;
+              ownsMicStream = true;
+            }
+          } catch {
+            // Do not abort desktop/game recording if microphone is unplugged or denied
+            micStream = null;
           }
         }
 
@@ -249,7 +268,10 @@ export class NativeWasapiAudioPipe {
       latencyHint: 'playback',
     });
     if (audioCtx.state === 'suspended') {
-      await audioCtx.resume().catch(() => {});
+      await Promise.race([
+        audioCtx.resume().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 450)),
+      ]);
     }
 
     let currentStream = mediaStream;
@@ -274,7 +296,12 @@ export class NativeWasapiAudioPipe {
       try {
         const blob = new Blob([KEXO_PCM_WORKLET_SOURCE], { type: 'application/javascript' });
         workletBlobUrl = URL.createObjectURL(blob);
-        await audioCtx.audioWorklet.addModule(workletBlobUrl);
+        await Promise.race([
+          audioCtx.audioWorklet.addModule(workletBlobUrl),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('AudioWorklet timeout')), 1200)
+          ),
+        ]);
         workletNode = new AudioWorkletNode(audioCtx, KEXO_PCM_WORKLET_NAME, {
           numberOfInputs: 1,
           numberOfOutputs: 1,

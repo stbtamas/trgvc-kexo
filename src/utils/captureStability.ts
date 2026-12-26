@@ -256,10 +256,14 @@ export function resolveAuthoritativeRecordingFps(opts: {
   previewCanvasFps: number;
   isDirectOrNativeCapture: boolean;
   recordDurationSec: number;
+  liveCaptureStreamFps?: number;
+  hasLiveVideoSource?: boolean;
 }): number {
   const safeTarget = Math.max(24, Math.min(240, Math.round(opts.targetFps || 60)));
+  const captureFps = Math.max(0, Math.round(opts.liveCaptureStreamFps || 0));
   if (!opts.isRecording) {
-    return opts.previewCanvasFps > 0 ? Math.min(safeTarget, opts.previewCanvasFps) : safeTarget;
+    if (captureFps > 0) return Math.min(240, captureFps);
+    return safeTarget;
   }
   if (opts.nativeFfmpegFps > 0) {
     return Math.min(safeTarget, Math.round(opts.nativeFfmpegFps));
@@ -267,10 +271,65 @@ export function resolveAuthoritativeRecordingFps(opts: {
   if (opts.webCodecsEncodedFps > 0) {
     return Math.min(safeTarget, Math.round(opts.webCodecsEncodedFps));
   }
-  // During the first 3 seconds of encoder warmup OR while preview is intentionally paused/throttled
-  // in Direct Passthrough / Native FFmpeg mode, never fall back to the 4 FPS preview canvas!
-  if (opts.isDirectOrNativeCapture || opts.recordDurationSec < 3) {
+  if (captureFps > 0) {
+    return Math.min(safeTarget, captureFps);
+  }
+  // During encoder warmup, Direct/Native capture, or MediaRecorder / static scenes without a live capture feed,
+  // never report a throttled 1-12 FPS preview redraw interval as the recording FPS.
+  if (opts.isDirectOrNativeCapture || opts.recordDurationSec < 3 || !opts.hasLiveVideoSource) {
     return safeTarget;
   }
-  return opts.previewCanvasFps > 0 ? Math.min(safeTarget, Math.round(opts.previewCanvasFps)) : safeTarget;
+  if (opts.previewCanvasFps >= 15) {
+    return Math.min(safeTarget, Math.round(opts.previewCanvasFps));
+  }
+  return safeTarget;
 }
+
+/**
+ * Resolves the live FPS displayed across all HUDs (in-app PrivateGameHud, Native Electron HUD,
+ * Floating PiP HUD, and Windows Companion HUD).
+ *
+ * - While recording: uses authoritative hardware encoder FPS (Native FFmpeg / WebCodecs / live capture stream).
+ * - While live streaming: uses active stream encoder FPS.
+ * - While previewing a captured game (`displayLive` with measured `liveCaptureStreamFps > 0`): displays the
+ *   actual incoming game stream FPS (e.g. 60 / 120 FPS) rather than the eco-throttled preview canvas rate.
+ * - While idle with no active capture stream: displays `targetFps` cleanly.
+ */
+export function resolveAuthoritativeHudFps(opts: {
+  isRecording: boolean;
+  isLive: boolean;
+  targetFps: number;
+  webCodecsEncodedFps: number;
+  nativeFfmpegFps: number;
+  liveStreamFps?: number;
+  liveCaptureStreamFps?: number;
+  previewCanvasFps: number;
+  isDirectOrNativeCapture: boolean;
+  hasLiveVideoSource: boolean;
+  recordDurationSec: number;
+}): number {
+  const safeTarget = Math.max(24, Math.min(240, Math.round(opts.targetFps || 60)));
+  if (opts.isRecording) {
+    return resolveAuthoritativeRecordingFps({
+      isRecording: true,
+      targetFps: safeTarget,
+      webCodecsEncodedFps: opts.webCodecsEncodedFps,
+      nativeFfmpegFps: opts.nativeFfmpegFps,
+      previewCanvasFps: opts.previewCanvasFps,
+      isDirectOrNativeCapture: opts.isDirectOrNativeCapture,
+      recordDurationSec: opts.recordDurationSec,
+      liveCaptureStreamFps: opts.liveCaptureStreamFps,
+      hasLiveVideoSource: opts.hasLiveVideoSource,
+    });
+  }
+  if (opts.isLive) {
+    const streamFps = Math.round(opts.liveStreamFps || 0);
+    return streamFps > 0 ? Math.min(240, streamFps) : safeTarget;
+  }
+  const captureFps = Math.round(opts.liveCaptureStreamFps || 0);
+  if (opts.hasLiveVideoSource && captureFps > 0) {
+    return Math.min(240, captureFps);
+  }
+  return safeTarget;
+}
+

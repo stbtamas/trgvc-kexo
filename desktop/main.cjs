@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.17.3';
+const APP_VERSION = '2.17.4';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -637,7 +637,7 @@ function verifyHardwareEncoderWorks(bin, encoderName) {
         'null',
         '-',
       ],
-      { timeout: 2500, windowsHide: true },
+      { timeout: 1200, windowsHide: true },
       (err) => {
         resolve(!err);
       }
@@ -1919,9 +1919,13 @@ function syncHudWindow() {
     mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
   );
   const hasRunningGame = Boolean(detectedGameTitle && String(detectedGameTitle).trim().length > 0);
-  // Show In-Game HUD STRICTLY ONLY when enabled, a real game process is actively running,
-  // and Kexo Studio itself is not the focused foreground window (never rely on persisted liveState.gameName!).
-  const shouldShow = Boolean(liveState.hudEnabled && hasRunningGame && !isMainWindowFocused);
+  // Show In-Game HUD whenever enabled, Kexo Studio itself is not focused, and either a game process
+  // is running OR recording/livestreaming is active (so indie/unlisted games always display HUD on F9!).
+  const shouldShow = Boolean(
+    liveState.hudEnabled &&
+      !isMainWindowFocused &&
+      (hasRunningGame || liveState.isRecording || liveState.isLive)
+  );
   if (!shouldShow) {
     stopHudTopmostHeartbeat();
     if (hudWindow && !hudWindow.isDestroyed()) {
@@ -2779,6 +2783,7 @@ function setupIpcHandlers() {
       isLive: Boolean(patch.isLive),
       recordDurationSec: Math.max(0, Number(patch.recordDurationSec) || 0),
       liveFps: Math.max(1, Math.min(240, Number(patch.liveFps) || 60)),
+      targetFps: Math.max(15, Math.min(240, Number(patch.targetFps) || liveState.targetFps || 60)),
       gameName: typeof patch.gameName === 'string' ? patch.gameName.slice(0, 80) : '',
       hudEnabled: Boolean(patch.hudEnabled),
       hudCorner:
@@ -2817,6 +2822,10 @@ function setupIpcHandlers() {
           }))
         : [],
       healthWarning: typeof patch.healthWarning === 'string' ? patch.healthWarning.slice(0, 80) : '',
+      hardwareTelemetryLine:
+        typeof patch.hardwareTelemetryLine === 'string'
+          ? patch.hardwareTelemetryLine.slice(0, 96)
+          : '',
     };
     syncRecordingOsBoost(Boolean(liveState.isRecording || liveState.isLive));
     syncHudWindow();
@@ -3947,6 +3956,11 @@ function setupIpcHandlers() {
                   pendingFrameVal = n;
                   activeGpuCaptureStats.frames = n;
                 }
+              } else if (k === 'fps') {
+                const n = Number.parseFloat(v);
+                if (Number.isFinite(n) && n > 0 && activeGpuCaptureFpsTracker.lastFrames === 0) {
+                  activeGpuCaptureStats.fps = Math.min(attemptTargetFps, Math.max(1, Math.round(n)));
+                }
               } else if (k === 'out_time_us' || k === 'out_time_ms') {
                 const us = Number.parseInt(v, 10);
                 if (Number.isFinite(us) && us >= 0) {
@@ -4821,6 +4835,8 @@ if (!gotLock) {
 
     registerDynamicGlobalHotkeys(activeHotkeysConfig);
     startGameDetectionLoop();
+    // Pre-warm FFmpeg hardware encoder probe in background so first F9/Record starts instantaneously
+    void probeFfmpegCapabilities().catch(() => {});
     await createMainWindow();
 
     // Silent background auto-update check 6s after launch (never requires a manual GitHub URL!)

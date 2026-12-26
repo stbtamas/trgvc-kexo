@@ -202,6 +202,40 @@ export function computePreviewBackingSize(
   return isVertical ? { width: 720, height: 1280 } : { width: 1280, height: 720 };
 }
 
+let cachedSoftwareCanvasRenderer: boolean | null = null;
+
+/**
+ * Detects once whether the browser has no hardware GPU (e.g. SwiftShader / llvmpipe / disabled
+ * browser graphics acceleration). Real NVIDIA, AMD, Intel, and Apple GPUs always return `false`.
+ */
+export function detectSoftwareCanvasRenderer(): boolean {
+  if (cachedSoftwareCanvasRenderer !== null) return cachedSoftwareCanvasRenderer;
+  if (typeof document === 'undefined') return false;
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 2;
+    probe.height = 2;
+    const gl =
+      (probe.getContext('webgl') as WebGLRenderingContext | null) ||
+      (probe.getContext('experimental-webgl') as WebGLRenderingContext | null);
+    if (!gl) {
+      cachedSoftwareCanvasRenderer = true;
+      return true;
+    }
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = String(
+      dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || ''
+    ).toLowerCase();
+    cachedSoftwareCanvasRenderer = /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(
+      renderer
+    );
+    return cachedSoftwareCanvasRenderer;
+  } catch {
+    cachedSoftwareCanvasRenderer = false;
+    return false;
+  }
+}
+
 export interface ProgramBackingSizeOptions {
   targetWidth: number;
   targetHeight: number;
@@ -209,13 +243,15 @@ export interface ProgramBackingSizeOptions {
   isLive: boolean;
   replayBufferActive?: boolean;
   lowOverheadPreview?: boolean;
+  isSoftwareCanvasRenderer?: boolean;
 }
 
 /**
  * Computes the true Program canvas backing pixel buffer dimensions.
- * Recording, live streaming, and replay buffering ALWAYS render at the exact user-configured
- * target resolution (1080p, 1440p 2K, 4K, 8K, vertical, or custom) — never clamped to 720p.
- * Only idle Eco Preview mode optionally downscales the preview canvas to conserve GPU fill-rate.
+ * On hardware GPUs, recording, live streaming, and replay buffering ALWAYS render at the exact
+ * user-configured target resolution (1080p, 1440p 2K, 4K, 8K, vertical, or custom).
+ * If browser hardware GPU acceleration is disabled (SwiftShader/CPU software rasterizer), caps
+ * 2D canvas backing to 720p so CPU software rendering never stalls frame rate.
  */
 export function computeProgramBackingSize(
   opts: ProgramBackingSizeOptions
@@ -224,6 +260,19 @@ export function computeProgramBackingSize(
   const safeH = Math.min(7680, Math.max(320, Math.round(opts.targetHeight || 1080)));
   const evenW = safeW % 2 === 0 ? safeW : safeW - 1;
   const evenH = safeH % 2 === 0 ? safeH : safeH - 1;
+
+  if (opts.isSoftwareCanvasRenderer) {
+    const maxSwLongEdge = 1280;
+    const longEdge = Math.max(evenW, evenH);
+    if (longEdge <= maxSwLongEdge) {
+      return { width: evenW, height: evenH };
+    }
+    const scale = maxSwLongEdge / longEdge;
+    return {
+      width: Math.max(320, Math.round((evenW * scale) / 2) * 2),
+      height: Math.max(320, Math.round((evenH * scale) / 2) * 2),
+    };
+  }
 
   const mustRenderFullRes = Boolean(opts.isRecording || opts.isLive || opts.replayBufferActive);
   if (mustRenderFullRes || !opts.lowOverheadPreview) {

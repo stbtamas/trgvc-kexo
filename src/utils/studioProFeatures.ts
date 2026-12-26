@@ -614,19 +614,19 @@ export function applyCloudBackupToState(
 
   const rawVer = String(backup.appVersion || '').trim().replace(/^v/i, '');
   const verParts = rawVer.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const isLegacyPre2173Backup =
+  const isLegacyPre2174Backup =
     !rawVer ||
     verParts[0] < 2 ||
     (verParts[0] === 2 && verParts[1] < 17) ||
-    (verParts[0] === 2 && verParts[1] === 17 && (verParts[2] || 0) < 3);
+    (verParts[0] === 2 && verParts[1] === 17 && (verParts[2] || 0) < 4);
 
   const rawBackupFps = Math.max(
     15,
     Math.min(240, Math.round(Number(backup.settings.fps) || current.settings.fps))
   );
-  // Prevent stale pre-2.17.3 cloud backups with forced 120 FPS from reverting 60 FPS back to 120 FPS on auto-sync,
-  // while preserving custom ultrawide resolutions and explicit non-120 custom settings.
-  const hadLegacyForced120 = isLegacyPre2173Backup && rawBackupFps === 120;
+  // Prevent stale pre-2.17.4 cloud backups with forced 120 FPS or nativeOnlyMode: true from reverting 2K 60 FPS
+  // or blocking Hybrid WebCodecs fallback when signed in.
+  const hadLegacyForced120 = isLegacyPre2174Backup && rawBackupFps === 120;
   const safeFps = hadLegacyForced120 ? 60 : rawBackupFps;
   const effectiveFormat: StudioState['settings']['format'] = hadLegacyForced120
     ? 'hevc-mp4'
@@ -639,6 +639,12 @@ export function applyCloudBackupToState(
   const mergedSettings: StudioState['settings'] = {
     ...current.settings,
     ...(fullSnapshot?.settings || {}),
+    ...(isLegacyPre2174Backup
+      ? {
+          nativeOnlyMode: false,
+          preRollCountdownSec: 0,
+        }
+      : {}),
     resolution: effectiveResolution,
     fps: safeFps,
     format: effectiveFormat,
@@ -654,7 +660,7 @@ export function applyCloudBackupToState(
     autoHighlightOnAudioSpike: backup.settings.autoHighlightOnAudioSpike,
     audioDuckingEnabled: backup.settings.audioDuckingEnabled,
     audioDuckingAmountDb: backup.settings.audioDuckingAmountDb,
-    hotkeysEnabled: backup.settings.hotkeysEnabled,
+    hotkeysEnabled: isLegacyPre2174Backup ? true : backup.settings.hotkeysEnabled,
     activeGameName: backup.settings.activeGameName,
     videoBitrateKbps:
       typeof backup.settings.videoBitrateKbps === 'number'

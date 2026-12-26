@@ -226,7 +226,10 @@ import {
   validateAndBuildSrtUrl,
   type AltTabPrivacyMode,
 } from './utils/captureStreamPro';
-import { resolveAuthoritativeRecordingFps } from './utils/captureStability';
+import {
+  resolveAuthoritativeHudFps,
+  resolveAuthoritativeRecordingFps,
+} from './utils/captureStability';
 import {
   buildNativeGpuStreamPlan,
   computeReconnectDecision,
@@ -306,6 +309,15 @@ function loadInitialState(): StudioState {
       }
     }
 
+    const needsV2174bRecordHudFix = !window.localStorage.getItem('kexo_record_hud_unblock_v2174b');
+    if (needsV2174bRecordHudFix) {
+      try {
+        window.localStorage.setItem('kexo_record_hud_unblock_v2174b', '1');
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
     const effectiveFormat = needsV2173Migration ? 'hevc-mp4' : validFormat;
     const effectiveNativeCodec = needsV2173Migration
       ? 'hevc-8bit'
@@ -313,6 +325,9 @@ function loadInitialState(): StudioState {
           format: effectiveFormat,
           nativeGpuCaptureCodec: parsed.settings?.nativeGpuCaptureCodec,
         });
+    const savedFps = parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps;
+    const effectiveFps =
+      needsV2173Migration || (needsV2174bRecordHudFix && savedFps === 120) ? 60 : savedFps;
 
     return {
       ...INITIAL_STUDIO_STATE,
@@ -323,22 +338,31 @@ function loadInitialState(): StudioState {
       settings: {
         ...INITIAL_STUDIO_STATE.settings,
         ...(parsed.settings || {}),
-        ...(parsed.settings?.nativeOnlyMode === undefined || needsV2174HybridUnblock
+        ...(parsed.settings?.nativeOnlyMode === undefined ||
+        needsV2174HybridUnblock ||
+        needsV2174bRecordHudFix
           ? {
               nativeOnlyMode: false,
+              hotkeysEnabled: true,
+              preRollCountdownSec: 0,
               recordingCaptureMode: 'native-gpu-ffmpeg' as const,
               nativeGpuDirectCapture: true,
               recordingContainerMode: 'hybrid-mp4' as const,
+              ...(parsed.settings?.lowDiskWarningGb === undefined ||
+              parsed.settings?.lowDiskWarningGb === 15
+                ? { lowDiskWarningGb: 4 }
+                : {}),
             }
           : {}),
         resolution: needsV2173Migration ? '2560x1440' : validResolution,
-        fps: needsV2173Migration ? 60 : (parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps),
+        fps: effectiveFps,
         format: effectiveFormat,
         nativeGpuCaptureCodec: effectiveNativeCodec,
         ...(needsV2173Migration ? { recordingContainerMode: 'hybrid-mp4' as const } : {}),
         privateHud: {
           ...INITIAL_STUDIO_STATE.settings.privateHud,
           ...(parsed.settings?.privateHud || {}),
+          ...(needsV2174bRecordHudFix ? { enabled: true, showFps: true, showTimer: true } : {}),
         },
         hotkeys: {
           ...INITIAL_STUDIO_STATE.settings.hotkeys,
@@ -1052,8 +1076,10 @@ export default function App() {
       targetFps: state.settings.fps,
       webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
       nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+      liveCaptureStreamFps: engine?.getLiveCaptureFps() || 0,
       previewCanvasFps: studioLiveFps,
       isDirectOrNativeCapture: isDirectOrNative,
+      hasLiveVideoSource: displayLive || cameraLive,
       recordDurationSec,
     });
     const droppedFrames = isRecording
@@ -1274,17 +1300,35 @@ export default function App() {
 
   const startRecordingNow = useCallback(async () => {
     if (isRecording || isStartingRecordRef.current) return;
-    const canvas = programCanvasRef.current;
-    const engine = mediaEngineRef.current;
-    if (!canvas || !engine) {
-      flashStatus('Switch to Studio view to start recording.');
-      setActiveTab('studio');
-      return;
-    }
 
     isStartingRecordRef.current = true;
     setIsStartingRecord(true);
+    const unlockWatchdog = window.setTimeout(() => {
+      isStartingRecordRef.current = false;
+      setIsStartingRecord(false);
+    }, 12000);
+
     try {
+      let canvas = programCanvasRef.current;
+      let engine = mediaEngineRef.current;
+      if (!canvas || !engine || showPromo) {
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', '/?studio=1');
+        }
+        setShowPromo(false);
+        setActiveTab('studio');
+        for (let attempt = 0; attempt < 45; attempt += 1) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 18));
+          canvas = programCanvasRef.current;
+          engine = mediaEngineRef.current;
+          if (canvas && engine) break;
+        }
+      }
+      if (!canvas || !engine) {
+        flashStatus('Studio video engine is still initializing — press Record or F9 again.');
+        return;
+      }
+
       const activeSceneObj = state.scenes.find((s) => s.id === state.activeSceneId) || state.scenes[0];
       const outRes = resolveOutputResolution(state.settings);
       const hasVisibleOverlaySources = Boolean(
@@ -1313,12 +1357,39 @@ export default function App() {
       const chosenNativeDir =
         engine.getNativeDiskDirectoryPath() || state.settings.recordingFolderPath || undefined;
 
-      // Auto-connect Microphone if user enabled "Record Microphone" in Recording Setup
+      // Auto-connect Microphone if user enabled "Record Microphone", bounded strictly to 1.4s so
+      // a background permission prompt on F9 NEVER blocks or wedges video + game audio recording!
       if (state.settings.recordMicAudio && !engine.isMicLive()) {
-        const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
-        const micRes = await engine.startMicCapture(micCh, state.settings.selectedMicDeviceId || undefined);
-        if (micRes.ok) {
-          setMicLive(true);
+        let canAutoOpenMic = Boolean(desktopApi?.isNativeDesktop);
+        if (!canAutoOpenMic && typeof navigator !== 'undefined') {
+          const hasGesture = Boolean(
+            (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive
+          );
+          if (navigator.permissions?.query) {
+            try {
+              const micPerm = await Promise.race([
+                navigator.permissions.query({ name: 'microphone' as PermissionName }),
+                new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 250)),
+              ]);
+              canAutoOpenMic = micPerm?.state === 'granted' || (micPerm?.state === 'prompt' && hasGesture);
+            } catch {
+              canAutoOpenMic = hasGesture;
+            }
+          } else {
+            canAutoOpenMic = hasGesture;
+          }
+        }
+        if (canAutoOpenMic) {
+          const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+          const micRes = await Promise.race([
+            engine.startMicCapture(micCh, state.settings.selectedMicDeviceId || undefined),
+            new Promise<{ ok: boolean }>((resolve) =>
+              window.setTimeout(() => resolve({ ok: false }), 1400)
+            ),
+          ]);
+          if (micRes.ok) {
+            setMicLive(true);
+          }
         }
       }
 
@@ -1763,6 +1834,7 @@ export default function App() {
           : `Recording ${state.settings.activeGameName || 'Gameplay'} (${encTag} · ${modeTag})`
       );
     } finally {
+      window.clearTimeout(unlockWatchdog);
       isStartingRecordRef.current = false;
       setIsStartingRecord(false);
     }
@@ -1771,9 +1843,12 @@ export default function App() {
     flashStatus,
     instantReplayFeed,
     isRecording,
+    nativeMonitors,
     pinnedChat,
     privacyShieldActive,
+    showPromo,
     state.activeSceneId,
+    state.audioChannels,
     state.captions.enabled,
     state.macros,
     state.plugins,
@@ -1789,7 +1864,16 @@ export default function App() {
   startRecordingNowRef.current = startRecordingNow;
 
   const handleStartRecording = useCallback(() => {
-    if (isRecording || preRollRemainingSec > 0) return;
+    if (isRecording) return;
+    if (preRollRemainingSec > 0) {
+      if (preRollTimerRef.current) {
+        window.clearInterval(preRollTimerRef.current);
+        preRollTimerRef.current = null;
+      }
+      setPreRollRemainingSec(0);
+      void startRecordingNow();
+      return;
+    }
     captureAutoResumeAttemptsRef.current = 0;
     captureForceSafeNextRef.current = false;
     if (captureAutoResumeTimerRef.current) {
@@ -1797,7 +1881,7 @@ export default function App() {
       captureAutoResumeTimerRef.current = null;
     }
     const delay = state.settings.preRollCountdownSec;
-    if (!delay || activeTab !== 'studio') {
+    if (!delay || activeTab !== 'studio' || showPromo) {
       void startRecordingNow();
       return;
     }
@@ -1817,7 +1901,7 @@ export default function App() {
         setPreRollRemainingSec(remaining);
       }
     }, 1000);
-  }, [activeTab, isRecording, preRollRemainingSec, startRecordingNow, state.settings.preRollCountdownSec]);
+  }, [activeTab, isRecording, preRollRemainingSec, showPromo, startRecordingNow, state.settings.preRollCountdownSec]);
 
   const handleStopRecording = useCallback(async () => {
     if (captureAutoResumeTimerRef.current) {
@@ -4544,6 +4628,22 @@ export default function App() {
     [flashStatus]
   );
 
+  const authoritativeHudFps = resolveAuthoritativeHudFps({
+    isRecording,
+    isLive,
+    targetFps: state.settings.fps,
+    webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
+    nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+    liveStreamFps: liveStats?.fps || streamConfig.fps,
+    liveCaptureStreamFps: mediaEngineRef.current?.getLiveCaptureFps() || 0,
+    previewCanvasFps: studioLiveFps,
+    isDirectOrNativeCapture: Boolean(
+      nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
+    ),
+    hasLiveVideoSource: displayLive || cameraLive,
+    recordDurationSec,
+  });
+
   const {
     companionConnected,
     companionVersion,
@@ -4555,21 +4655,7 @@ export default function App() {
       isPaused,
       isLive,
       recordDurationSec,
-      liveFps: isRecording
-        ? resolveAuthoritativeRecordingFps({
-            isRecording,
-            targetFps: state.settings.fps,
-            webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
-            nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
-            previewCanvasFps: studioLiveFps,
-            isDirectOrNativeCapture: Boolean(
-              nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
-            ),
-            recordDurationSec,
-          })
-        : isLive
-          ? liveStats?.fps || streamConfig.fps
-          : state.settings.fps,
+      liveFps: authoritativeHudFps,
       gameName: state.settings.activeGameName,
       hudEnabled: state.settings.privateHud.enabled,
       hudCorner: state.settings.privateHud.corner,
@@ -4798,22 +4884,6 @@ export default function App() {
     ]
   );
 
-  const authoritativeHudFps = isRecording
-    ? resolveAuthoritativeRecordingFps({
-        isRecording,
-        targetFps: state.settings.fps,
-        webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
-        nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
-        previewCanvasFps: studioLiveFps,
-        isDirectOrNativeCapture: Boolean(
-          nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
-        ),
-        recordDurationSec,
-      })
-    : isLive
-      ? liveStats?.fps || streamConfig.fps
-      : state.settings.fps;
-
   const { detectedDesktopGame } = useNativeDesktopBridge({
     syncState: {
       isRecording,
@@ -4822,7 +4892,7 @@ export default function App() {
       recordDurationSec,
       liveFps: authoritativeHudFps,
       targetFps: state.settings.fps,
-      gameName: '',
+      gameName: lastDesktopDetectedGameRef.current || state.settings.activeGameName,
       hudEnabled: state.settings.privateHud.enabled,
       hudCorner: state.settings.privateHud.corner,
       hudOpacity: state.settings.privateHud.opacity,
@@ -5316,6 +5386,7 @@ export default function App() {
           isVisible={activeTab === 'studio'}
           isRecording={isRecording}
           isNativeGpuRecording={isRecording && nativeGpuCaptureRef.current.active}
+          authoritativeHudFps={authoritativeHudFps}
           isPaused={isPaused}
           recordDurationSec={recordDurationSec}
           recordedBytes={recordedBytes}
