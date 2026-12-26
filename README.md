@@ -5,7 +5,7 @@
     <strong>TRGVC Native Broadcast Suite · 8K 120 FPS GPU Gameplay Recorder, 2K60 Live Studio &amp; Cross-Platform Desktop App</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.17.3-E11D48?style=flat-square" alt="Version v2.17.3" />
+    <img src="https://img.shields.io/badge/Version-v2.18.0-E11D48?style=flat-square" alt="Version v2.18.0" />
     <img src="https://img.shields.io/badge/Engine-Native_GPU_DXGI_%7C_2K60_H.265_MP4_%7C_AudioWorklet_WASAPI-10B981?style=flat-square" alt="Native GPU Capture Engine" />
     <img src="https://img.shields.io/badge/Desktop-Windows_·_macOS_·_Linux-38BDF8?style=flat-square" alt="Windows macOS Linux Desktop App" />
     <img src="https://img.shields.io/badge/Tests-205+_Passing-A78BFA?style=flat-square" alt="205+ Unit Tests Passing" />
@@ -27,7 +27,7 @@ For complete setup guides, hardware encoder tuning, hotkeys, and troubleshooting
 
 ---
 
-## Core Platform Capabilities (v2.17.3)
+## Core Platform Capabilities (v2.18.0)
 
 ### 1. Native-Only Full-Hardware PC Capture & OBS v32 Engine Architecture
 - **Zero-Overhead GPU Pipeline**: Bypasses browser canvas and MediaRecorder bottlenecks completely on Desktop, capturing directly via Windows **DXGI (`ddagrab`)**, **NVIDIA NVENC**, **AMD AMF**, **Intel QSV**, **Apple VideoToolbox**, and **VA-API / AV1** up to **8K 120 FPS** with expanded **`-extra_hw_frames 16`** VRAM surface pools.
@@ -103,7 +103,7 @@ NODE_ENV=production npm start
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Kexo Studio v2.17.0 Full-App Promo Page |
+| `GET /` | Kexo Studio v2.18.0 Full-App Promo Page |
 | `GET /docs.html` | Interactive Kexo Studio Documentation Hub |
 | `POST /api/stream/bandwidth-probe` | Local capped upload probe for 2K60 pre-stream bandwidth testing |
 | `GET /setup.exe` | Single-file 64-bit Windows PE32+ Web Launcher + Companion |
@@ -120,8 +120,8 @@ NODE_ENV=production npm start
 .
 ├── index.html                           # Full-app promo landing page (SEO, OpenGraph, Schema.org)
 ├── DOCS.md                              # Complete user & creator documentation
-├── README.md                            # Project overview & developer quick start (v2.17.0)
-├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.17.0)
+├── README.md                            # Project overview & developer quick start (v2.18.0)
+├── CHANGELOG.md                         # Full version history (v2.0.0 → v2.18.0)
 ├── public/
 │   ├── docs.html                        # Standalone searchable documentation web page
 │   ├── promo-hero.jpg                   # Flagship dual-monitor broadcast desk photography
@@ -130,7 +130,7 @@ NODE_ENV=production npm start
 │   └── promo-desk.jpg                   # Creator desktop rig photography
 ├── server.ts                            # Express server (Vite dev, /setup.exe, bandwidth probe, SSE Phone Deck)
 ├── desktop/                             # Standalone Electron desktop app (Windows, macOS, Linux)
-│   ├── package.json                     # v2.17.0 electron-builder scripts (NSIS, Portable, Universal DMG, AppImage, DEB)
+│   ├── package.json                     # v2.18.0 electron-builder scripts (NSIS, Portable, Universal DMG, AppImage, DEB)
 │   ├── electron-builder.yml             # Fast normal compression & unsigned UDZO DMG config
 │   ├── main.cjs                         # Zero-stutter DXGI GPU capture, wallclock WASAPI pipe, Hybrid MP4/MKV rescue & .bak vault
 │   ├── preload.cjs                      # Secure contextBridge (window.kexoDesktop + sync storage vault bridge)
@@ -171,5 +171,5 @@ NODE_ENV=production npm start
 ---
 
 <div align="center">
-  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.17.0
+  Built for creators by <strong>TRGVC</strong> · Kexo Studio v2.18.0
 </div>

@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.18.0] - 2026-12-26
+
+### Changed & Simplified
+- **Single Primary `Start Recording` Button**: Consolidated all start/stop recording triggers into a single top-bar CTA across widescreen and vertical workspace layouts, and renamed the top navigation menu to **`Presets & Clips`**.
+- **Automatic Game Capture on Game Launch**: Added automatic game window/display capture attachment (`Auto Capture: ON` by default) whenever a game launches—requiring zero manual window selection.
+- **Simplified 4-Card Quality Presets + Inline `Run PC Test`**: Replaced multi-tab preset jargon with four clear tiers—**`Low PC`**, **`Balanced`**, **`Max Quality`**, and **`Custom`**—backed by an inline **`Run PC Test`** hardware & SSD benchmark.
+
+### Fixed
+- **Eliminated Stale Service Worker & Desktop Localhost Cache Across Updates (`desktop/main.cjs`, `src/main.tsx`, `vite.config.ts`)**: Native desktop startup now purges stale Chromium Service Worker and HTTP cache buckets (`serviceworkers`, `cachestorage`) while preserving Google Sign-In and user settings, serves localhost bundle files with `Cache-Control: no-store`, and enables Workbox `skipWaiting` + `clientsClaim` + `cleanupOutdatedCaches`.
+
+---
+
 ## [2.17.3] - 2026-12-25
 
 ### Fixed

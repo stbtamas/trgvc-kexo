@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.17.4';
+const APP_VERSION = '2.18.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -1598,7 +1598,9 @@ function startLocalBundleServer(distDir) {
         res.writeHead(200, {
           'Content-Type': mime,
           'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=31536000, immutable',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Pragma: 'no-cache',
+          Expires: '0',
         });
         fs.createReadStream(target).pipe(res);
       } catch {
@@ -1631,7 +1633,10 @@ function startLocalBundleServer(distDir) {
           return;
         }
         localServerPort = addr.port;
-        resolve({ server, origin: `http://localhost:${addr.port}/?studio=1` });
+        resolve({
+          server,
+          origin: `http://localhost:${addr.port}/?studio=1&v=${encodeURIComponent(APP_VERSION)}`,
+        });
       };
       server.once('error', onError);
       server.once('listening', onListening);
@@ -4852,6 +4857,18 @@ if (!gotLock) {
     startGameDetectionLoop();
     // Pre-warm FFmpeg hardware encoder probe in background so first F9/Record starts instantaneously
     void probeFfmpegCapabilities().catch(() => {});
+
+    // Clear stale Chromium HTTP cache & Workbox Service Worker caches across updates while
+    // keeping cookies, IndexedDB (Firebase Auth), and localStorage 100% intact.
+    try {
+      await session.defaultSession.clearCache();
+      await session.defaultSession.clearStorageData({
+        storages: ['serviceworkers', 'cachestorage'],
+      });
+    } catch {
+      // ignore cache clear errors
+    }
+
     await createMainWindow();
 
     // Silent background auto-update check 6s after launch (never requires a manual GitHub URL!)

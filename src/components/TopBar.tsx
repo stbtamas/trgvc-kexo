@@ -143,13 +143,21 @@ export function TopBar({
         type="button"
         onClick={() => (onGoHome ? onGoHome() : onSelectTab('studio'))}
         data-testid="kexo-brand-logo"
-        aria-label="Kexo Studio"
-        title={onGoHome ? 'Return to Kexo Studio overview' : 'Kexo Studio'}
-        className="inline-flex items-center gap-2 text-[16px] sm:text-[17px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
+        aria-label={`Kexo Studio v${appVersion}`}
+        title={onGoHome ? `Return to Kexo Studio v${appVersion} overview` : `Kexo Studio v${appVersion}`}
+        className="inline-flex items-baseline gap-1.5 text-[16px] sm:text-[17px] font-bold tracking-tight text-[#FAFAFA] hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg pr-0.5"
         style={{ fontFamily: 'var(--font-display)' }}
       >
-        <KexoLogoMark className="w-6 h-6 shrink-0" />
-        <span className="hidden sm:inline">Kexo</span>
+        <span className="inline-flex items-center gap-2">
+          <KexoLogoMark className="w-6 h-6 shrink-0 self-center" />
+          <span className="hidden sm:inline">Kexo</span>
+        </span>
+        <span
+          data-testid="topbar-app-version"
+          className="hidden md:inline font-mono text-[10px] font-normal text-[#71717A] tabular-nums"
+        >
+          v{appVersion}
+        </span>
       </button>
 
       {/* Zone 2: Organized 4-Menu Primary Navigation */}

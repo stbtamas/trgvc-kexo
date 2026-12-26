@@ -181,6 +181,7 @@ import {
   buildNativeRecordingPlaybackUrl,
   shouldUseDirectDisplayPassthrough,
 } from './utils/recordingPipeline';
+import { resolveActiveSimplePresetId } from './utils/smartPresets';
 import {
   addScene,
   addSceneObject,
@@ -322,6 +323,34 @@ function loadInitialState(): StudioState {
       }
     }
 
+    const needsV2180SimplifiedUpgrade = !window.localStorage.getItem('kexo_simplified_v2180');
+    if (needsV2180SimplifiedUpgrade) {
+      try {
+        window.localStorage.setItem('kexo_simplified_v2180', '1');
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    const cleanedScenes = needsV2180SimplifiedUpgrade
+      ? mergedScenes.map((scene, idx) =>
+          idx === 0
+            ? {
+                ...scene,
+                sources: scene.sources.map((src) => {
+                  if (
+                    src.id === 'src-browser-clock' ||
+                    (src.id === 'src-lower-third' && (src.settings?.text || '').includes('Alex Rivera'))
+                  ) {
+                    return { ...src, visible: false };
+                  }
+                  return src;
+                }),
+              }
+            : scene
+        )
+      : mergedScenes;
+
     const effectiveFormat = needsV2173Migration ? 'hevc-mp4' : validFormat;
     const effectiveNativeCodec = needsV2173Migration
       ? 'hevc-8bit'
@@ -333,15 +362,23 @@ function loadInitialState(): StudioState {
     const effectiveFps =
       needsV2173Migration || (needsV2174bRecordHudFix && savedFps === 120) ? 60 : savedFps;
 
+    const normalizedActivePresetId = parsed.settings?.activePresetId
+      ? parsed.customPresets?.some((cp) => cp.id === parsed.settings?.activePresetId)
+        ? parsed.settings.activePresetId
+        : resolveActiveSimplePresetId(parsed.settings.activePresetId)
+      : INITIAL_STUDIO_STATE.settings.activePresetId;
+
     return {
       ...INITIAL_STUDIO_STATE,
       ...parsed,
-      scenes: mergedScenes,
+      scenes: cleanedScenes,
       activeSceneId: validActiveId,
       previewSceneId: validPreviewId,
       settings: {
         ...INITIAL_STUDIO_STATE.settings,
         ...(parsed.settings || {}),
+        activePresetId: normalizedActivePresetId,
+        autoCaptureOnGameLaunch: parsed.settings?.autoCaptureOnGameLaunch ?? true,
         ...(parsed.settings?.nativeOnlyMode === undefined ||
         needsV2174HybridUnblock ||
         needsV2174bRecordHudFix
