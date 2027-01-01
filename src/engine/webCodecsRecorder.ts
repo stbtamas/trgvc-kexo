@@ -218,14 +218,14 @@ export class WebCodecsProRecorder {
       let activeEncDims = { width: aligned.width, height: aligned.height };
       let activeBitrateBps = targetBitrateBps;
 
-      // CRITICAL GAMEPLAY FIX: Always prefer `latencyMode: 'realtime'` FIRST for live gameplay capture!
-      // On Windows MediaFoundation (NVENC / AMF / QSV), `latencyMode: 'quality'` buffers 16–32 D3D11 surfaces
-      // with B-frame reordering, starving the game's DX12 swapchain and causing severe frame-drop stutter in playback.
-      // `latencyMode: 'realtime'` enables hardware Low-Latency mode (0 B-frames, <2ms encode, minimal VRAM lock).
+      // Probe `latencyMode: 'quality'` FIRST so Windows MediaFoundation / NVENC / AMF / QSV enables
+      // High-profile CABAC + psychovisual spatial AQ instead of blocky WebRTC video-call realtime mode,
+      // falling back to `'realtime'` only if `'quality'` is rejected by the driver.
       const probeModes: Array<{ latencyMode: 'quality' | 'realtime'; bitrateMode: 'variable' | 'constant' }> = [
+        { latencyMode: 'quality', bitrateMode: 'variable' },
+        { latencyMode: 'quality', bitrateMode: 'constant' },
         { latencyMode: 'realtime', bitrateMode: 'variable' },
         { latencyMode: 'realtime', bitrateMode: 'constant' },
-        { latencyMode: 'quality', bitrateMode: 'variable' },
       ];
 
       const withProbeTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
@@ -393,7 +393,7 @@ export class WebCodecsProRecorder {
       // Create mp4-muxer StreamTarget streaming directly onto SSD with positional writes (0 MB RAM ceiling!)
       const streamTarget = new StreamTarget({
         chunked: true,
-        chunkSize: 2 * 1024 * 1024, // 2 MB aligned SSD bursts for optimal NVMe throughput
+        chunkSize: 4 * 1024 * 1024, // 4 MB aligned SSD bursts for optimal NVMe throughput
         onData: (data: Uint8Array, position: number) => {
           // Copy slice immediately because mp4-muxer may reuse its internal chunk buffer
           const copy = new Uint8Array(data.byteLength);

@@ -92,6 +92,7 @@ export function buildNativeGpuCapturePlan(opts: {
   availableEncoders: string[];
   preferredCodec: NativeGpuCaptureCodec;
   supportsDdagrab?: boolean;
+  supportsDdagrabDupFrames?: boolean;
   supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
   forceSafeCpuScale?: boolean;
@@ -202,6 +203,7 @@ export function buildNativeGpuCapturePlan(opts: {
           pixelFormat,
           supportsScaleD3d11: opts.supportsScaleD3d11,
           supportsScaleCuda: opts.supportsScaleCuda,
+          supportsDdagrabDupFrames: !opts.minimalSafeEncoderFlags && opts.supportsDdagrabDupFrames,
           forceSafeCpuScale: opts.forceSafeCpuScale,
           hdrFilterSuffix: hdrSpec.videoFilterAppend,
           outputPadLabel: 'vout',
@@ -338,12 +340,21 @@ export function buildNativeGpuCapturePlan(opts: {
       );
     }
   } else if (encoder.endsWith('_amf')) {
+    const amfQuality =
+      opts.minimalSafeEncoderFlags ||
+      safeFps > 60 ||
+      !opts.nvencProfile ||
+      opts.nvencProfile === 'safe-gaming'
+        ? 'speed'
+        : opts.nvencProfile === 'quality'
+          ? 'quality'
+          : 'balanced';
     if (useCqp && !opts.minimalSafeEncoderFlags) {
       args.push(
         '-usage',
         'transcoding',
         '-quality',
-        'speed',
+        amfQuality,
         '-rc',
         'cqp',
         '-qp_i',
@@ -356,29 +367,36 @@ export function buildNativeGpuCapturePlan(opts: {
         '-usage',
         'transcoding',
         '-quality',
-        'speed',
+        amfQuality,
         '-rc',
         'vbr_peak',
         '-b:v',
         `${safeBitrate}k`,
         '-maxrate',
-        `${Math.round(safeBitrate * 1.35)}k`,
+        `${Math.round(safeBitrate * 1.6)}k`,
         '-bufsize',
-        `${safeBitrate * 2}k`
+        `${Math.round(safeBitrate * 2.4)}k`
       );
     }
     if (encoder === 'h264_amf' && !opts.minimalSafeEncoderFlags) {
       args.push('-bf', '0');
     }
   } else if (encoder.endsWith('_qsv')) {
+    const highQualityQsv =
+      !opts.minimalSafeEncoderFlags &&
+      (opts.nvencProfile === 'balanced' ||
+        opts.nvencProfile === 'quality' ||
+        opts.nvencProfile === 'dual-nvenc-split');
+    const qsvPreset = highQualityQsv ? (safeFps > 60 ? 'fast' : 'medium') : 'veryfast';
+    const qsvBf = highQualityQsv ? '2' : '0';
     if (useCqp && !opts.minimalSafeEncoderFlags) {
       args.push(
         '-preset',
-        'veryfast',
+        qsvPreset,
         '-async_depth',
         '2',
         '-bf',
-        '0',
+        qsvBf,
         '-global_quality',
         String(safeCq),
         '-look_ahead',
@@ -387,17 +405,17 @@ export function buildNativeGpuCapturePlan(opts: {
     } else {
       args.push(
         '-preset',
-        'veryfast',
+        qsvPreset,
         '-async_depth',
         '2',
         '-bf',
-        '0',
+        qsvBf,
         '-b:v',
         `${safeBitrate}k`,
         '-maxrate',
-        `${Math.round(safeBitrate * 1.35)}k`,
+        `${Math.round(safeBitrate * 1.6)}k`,
         '-bufsize',
-        `${safeBitrate * 2}k`
+        `${Math.round(safeBitrate * 2.4)}k`
       );
     }
   } else if (encoder.endsWith('_videotoolbox')) {
@@ -524,6 +542,8 @@ export interface SessionHealthInput {
   uploadPacketLossPct: number;
   uploadRttMs: number;
   recordDurationSec?: number;
+  encoderSpeed?: number;
+  encodeQueueSize?: number;
 }
 
 export interface SessionHealthReport {
@@ -581,14 +601,34 @@ export function evaluateSessionHealth(
     };
   }
 
-  // Priority 3: Real sustained GPU/Encoder overload (ignore first 6s warmup/shader compile & tiny startup hiccups)
-  const sustainedDrops = dropRatePct >= 4.5 && input.droppedFrames >= 10;
-  const sustainedLowFps = elapsedSec >= 6 && input.actualFps > 0 && fpsRatio < 0.78;
-  if (elapsedSec >= 6 && (sustainedDrops || sustainedLowFps)) {
-    const nextBitrate = Math.max(14000, Math.round(currentSettings.videoBitrateKbps * 0.8));
+  // Priority 3: Real sustained GPU/Encoder overload (ignore first 6s warmup & never false-alarm on 0-drop VRR/menus/static scenes)
+  const sustainedDrops = dropRatePct >= 3.5 && input.droppedFrames >= 10;
+  const hasAuthoritativePacing =
+    typeof input.encoderSpeed === 'number' || typeof input.encodeQueueSize === 'number';
+  const encoderBehindRealtime =
+    typeof input.encoderSpeed === 'number' &&
+    input.encoderSpeed > 0 &&
+    input.encoderSpeed < 0.88 &&
+    fpsRatio < 0.85;
+  const encodeQueueSaturated =
+    typeof input.encodeQueueSize === 'number' &&
+    input.encodeQueueSize >= 16 &&
+    fpsRatio < 0.85;
+  const legacyDropsWithLowFps =
+    !hasAuthoritativePacing &&
+    input.actualFps > 0 &&
+    fpsRatio < 0.78 &&
+    input.droppedFrames >= 5;
+
+  if (
+    elapsedSec >= 6 &&
+    (sustainedDrops || encoderBehindRealtime || encodeQueueSaturated || legacyDropsWithLowFps)
+  ) {
+    const nextBitrate = Math.max(16000, Math.round(currentSettings.videoBitrateKbps * 0.82));
     const nextFps = currentSettings.fps > 60 ? 60 : currentSettings.fps;
     const patch: Partial<StudioSettings> = {
       zeroCopyCapture: true,
+      nvencProfile: 'safe-gaming',
       videoBitrateKbps: nextBitrate,
       cqLevel: Math.min(22, currentSettings.cqLevel + 2),
       fps: nextFps,
@@ -597,10 +637,10 @@ export function evaluateSessionHealth(
       score: Math.max(30, Math.round(92 - dropRatePct * 7 - Math.max(0, 1 - fpsRatio) * 50)),
       status: 'gpu-overload',
       headline: 'GPU Encoder Overload',
-      detail: `Capture pacing at ${Math.round(input.actualFps)}/${safeTargetFps} fps (${dropRatePct.toFixed(1)}% dropped). Enable Zero-Copy & ease encoder load.`,
+      detail: `Encoder pacing at ${Math.round(input.actualFps)}/${safeTargetFps} fps (${dropRatePct.toFixed(1)}% dropped). Switch to Safe Gaming profile or ease encoder load.`,
       dropRatePct,
       autoTunePatch: patch,
-      autoTuneSummary: `Enable Zero-Copy GPU, set ${nextFps} fps & ${(nextBitrate / 1000).toFixed(1)} Mbps`,
+      autoTuneSummary: `Switch to Safe Gaming GPU profile, ${nextFps} fps & ${(nextBitrate / 1000).toFixed(1)} Mbps`,
     };
   }
 

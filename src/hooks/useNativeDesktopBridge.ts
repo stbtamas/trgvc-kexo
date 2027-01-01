@@ -102,6 +102,7 @@ export interface NativeDesktopBridgeApi {
   selectCaptureSource?: (
     sourceId: string | null
   ) => Promise<{ ok: boolean; sourceId?: string | null }>;
+  prepareAudioLoopback?: () => Promise<{ ok: boolean }>;
   getDetectedGame?: () => Promise<DetectedGamePayload>;
   onGameDetected?: (callback: (payload: DetectedGamePayload) => void) => () => void;
   pickRecordingFolder: () => Promise<{ ok: boolean; path?: string }>;
@@ -164,6 +165,7 @@ export interface NativeDesktopBridgeApi {
     supportsAv1Gpu?: boolean;
     supportsHevc10Bit?: boolean;
     supportsDdagrab?: boolean;
+    supportsDdagrabDupFrames?: boolean;
     supportsScaleCuda?: boolean;
     supportsScaleD3d11?: boolean;
   }>;
@@ -301,6 +303,7 @@ export interface NativeDesktopBridgeApi {
       supportsAv1Gpu?: boolean;
       supportsHevc10Bit?: boolean;
       supportsDdagrab?: boolean;
+      supportsDdagrabDupFrames?: boolean;
       supportsScaleCuda?: boolean;
       supportsScaleD3d11?: boolean;
     };

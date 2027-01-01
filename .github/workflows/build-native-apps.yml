@@ -70,6 +70,9 @@ jobs:
       - name: Inject built-in Auto-Updater feed config
         run: node desktop/scripts/write-release-config.cjs
 
+      - name: Stage bundled Native GPU FFmpeg engine
+        run: node desktop/scripts/stage-ffmpeg.cjs
+
       - name: Package native installer (${{ matrix.os_label }})
         run: ${{ matrix.package_cmd }}
 
@@ -110,6 +113,9 @@ jobs:
 
       - name: Inject built-in Auto-Updater feed config
         run: node desktop/scripts/write-release-config.cjs
+
+      - name: Stage bundled Native GPU FFmpeg engine
+        run: node desktop/scripts/stage-ffmpeg.cjs darwin
 
       - name: Package macOS Universal .app & fast UDZO .dmg
         run: |

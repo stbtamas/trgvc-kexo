@@ -450,17 +450,23 @@ export function computeAutoConfigRecommendation(
     crashSafeFragmentedMp4: true,
     autoDeleteMkvAfterRemux: true,
     hardwareEncoder: vendor,
-    nvencProfile: 'safe-gaming',
+    nvencProfile:
+      tier === 'entry' || (input.goal === 'competitive-fps' && fps === 120)
+        ? 'safe-gaming'
+        : input.goal === 'cinematic-archive' && tier === 'flagship'
+          ? 'quality'
+          : 'balanced',
     hdrToneMapping: 'off',
     rateControl: input.goal === 'live-streaming' ? 'CBR' : 'CQP',
-    cqLevel: tier === 'flagship' ? 20 : 21,
-    downscaleFilter: 'bilinear',
+    cqLevel: tier === 'flagship' ? 18 : tier === 'enthusiast' ? 19 : 20,
+    downscaleFilter: 'bicubic',
     zeroCopyCapture: true,
     gameModePriority: true,
     lowOverheadPreviewWhileRecording: true,
     autoPausePreviewWhileGaming: true,
     replayBufferSeconds,
     recordSystemAudio: true,
+    splitAudioTracksEnabled: false,
     ...(typeof input.primaryMonitorIndex === 'number' && input.primaryMonitorIndex >= 0
       ? { selectedMonitorIndex: input.primaryMonitorIndex }
       : {}),

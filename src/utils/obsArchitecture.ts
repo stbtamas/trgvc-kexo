@@ -153,10 +153,16 @@ export function buildObsNvencArgs(opts: {
       `${safeBitrate * 2}k`
     );
   } else if (opts.rateControl === 'cqp') {
-    // Bound CQP burst ceiling tightly in Safe Gaming mode (1.35x vs 1.65x) so multi-minute
-    // foliage/particle combat never saturates NVENC surface pools or SSD flush buffers.
-    const burstMult = spec.id === 'safe-gaming' ? 1.35 : 1.65;
-    const bufMult = spec.id === 'safe-gaming' ? 2.0 : 2.4;
+    // OBS-grade CQP headroom: Safe Gaming keeps a tight 1.45x ceiling, while Balanced / Max Quality
+    // allow up to 2.25x (min 60 Mbps) burst headroom so fast 1440p60/4K60 motion & foliage never macroblock.
+    const maxRateKbps =
+      spec.id === 'safe-gaming'
+        ? Math.round(safeBitrate * 1.45)
+        : Math.min(140000, Math.max(60000, Math.round(safeBitrate * 2.25)));
+    const bufSizeKbps =
+      spec.id === 'safe-gaming'
+        ? Math.round(safeBitrate * 2.0)
+        : Math.min(180000, Math.max(80000, Math.round(safeBitrate * 3.0)));
     args.push(
       '-rc',
       'vbr',
@@ -165,9 +171,9 @@ export function buildObsNvencArgs(opts: {
       '-b:v',
       '0',
       '-maxrate',
-      `${Math.round(safeBitrate * burstMult)}k`,
+      `${maxRateKbps}k`,
       '-bufsize',
-      `${Math.round(safeBitrate * bufMult)}k`
+      `${bufSizeKbps}k`
     );
   } else if (opts.rateControl === 'vbr_tq') {
     args.push(
@@ -204,6 +210,7 @@ export function buildObsNvencArgs(opts: {
     String(spec.bframes),
     '-spatial-aq',
     spec.spatialAq ? '1' : '0',
+    ...(spec.spatialAq ? ['-aq-strength', '8'] : []),
     '-temporal-aq',
     spec.temporalAq ? '1' : '0'
   );
@@ -462,13 +469,18 @@ export function computeObsThreeTierStats(input: {
   let primaryBottleneck: ObsThreeTierStats['primaryBottleneck'] = 'none';
   let advice = 'All three OBS pipeline stages are clean — zero lag detected.';
 
-  if (networkDropPct >= 2.0 && networkDropPct >= encodeLagPct && networkDropPct >= renderLagPct) {
+  if (
+    netDropped >= 10 &&
+    networkDropPct >= 2.0 &&
+    networkDropPct >= encodeLagPct &&
+    networkDropPct >= renderLagPct
+  ) {
     primaryBottleneck = 'network';
     advice = 'Network drops detected — lower stream bitrate, switch to Ethernet, or enable Dynamic Bitrate.';
-  } else if (renderLagPct >= 1.5 && renderLagPct >= encodeLagPct) {
+  } else if (renderMissed >= 12 && renderLagPct >= 1.5 && renderLagPct >= encodeLagPct) {
     primaryBottleneck = 'rendering';
     advice = 'GPU rendering lag — cap in-game FPS or disable Preview to free GPU headroom.';
-  } else if (encodeLagPct >= 1.5) {
+  } else if (encodeSkipped >= 12 && encodeLagPct >= 1.5) {
     primaryBottleneck = 'encoding';
     advice = 'Encoder overloaded — switch NVENC profile to Safe Gaming (P1/P2) or lower output FPS.';
   }

@@ -351,22 +351,63 @@ function loadInitialState(): StudioState {
         )
       : mergedScenes;
 
-    const effectiveFormat = needsV2173Migration ? 'hevc-mp4' : validFormat;
-    const effectiveNativeCodec = needsV2173Migration
-      ? 'hevc-8bit'
-      : resolveEffectiveNativeCaptureCodec({
-          format: effectiveFormat,
-          nativeGpuCaptureCodec: parsed.settings?.nativeGpuCaptureCodec,
-        });
-    const savedFps = parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps;
-    const effectiveFps =
-      needsV2173Migration || (needsV2174bRecordHudFix && savedFps === 120) ? 60 : savedFps;
+    const needsV2190ObsQualityUpgrade = !window.localStorage.getItem('kexo_obs_quality_v2190');
+    if (needsV2190ObsQualityUpgrade) {
+      try {
+        window.localStorage.setItem('kexo_obs_quality_v2190', '1');
+      } catch {
+        // ignore storage quota errors
+      }
+    }
 
     const normalizedActivePresetId = parsed.settings?.activePresetId
       ? parsed.customPresets?.some((cp) => cp.id === parsed.settings?.activePresetId)
         ? parsed.settings.activePresetId
         : resolveActiveSimplePresetId(parsed.settings.activePresetId)
       : INITIAL_STUDIO_STATE.settings.activePresetId;
+
+    const shouldUpgradeBalancedObsQuality =
+      needsV2190ObsQualityUpgrade &&
+      (normalizedActivePresetId === 'preset-balanced' || !parsed.settings?.activePresetId);
+
+    const effectiveFormat = shouldUpgradeBalancedObsQuality
+      ? 'h264-mp4'
+      : needsV2173Migration
+        ? 'hevc-mp4'
+        : validFormat;
+    const effectiveNativeCodec = shouldUpgradeBalancedObsQuality
+      ? 'h264-8bit'
+      : needsV2173Migration
+        ? 'hevc-8bit'
+        : resolveEffectiveNativeCaptureCodec({
+            format: effectiveFormat,
+            nativeGpuCaptureCodec: parsed.settings?.nativeGpuCaptureCodec,
+          });
+    const savedFps = parsed.settings?.fps ?? INITIAL_STUDIO_STATE.settings.fps;
+    const effectiveFps =
+      needsV2173Migration || (needsV2174bRecordHudFix && savedFps === 120) ? 60 : savedFps;
+    const effectiveRes = needsV2173Migration ? '2560x1440' : validResolution;
+    const v2190QualityPatch = needsV2190ObsQualityUpgrade
+      ? {
+          nvencProfile:
+            normalizedActivePresetId === 'preset-max-quality'
+              ? ('quality' as const)
+              : normalizedActivePresetId === 'preset-low-pc'
+                ? ('safe-gaming' as const)
+                : ('balanced' as const),
+          ...(shouldUpgradeBalancedObsQuality
+            ? {
+                rateControl: 'cqp' as const,
+                cqLevel: 19,
+                videoBitrateKbps: Math.max(
+                  effectiveRes === '3840x2160' ? 52000 : effectiveRes === '2560x1440' ? 32000 : 22000,
+                  parsed.settings?.videoBitrateKbps || 32000
+                ),
+                splitAudioTracksEnabled: false,
+              }
+            : {}),
+        }
+      : {};
 
     return {
       ...INITIAL_STUDIO_STATE,
@@ -395,10 +436,11 @@ function loadInitialState(): StudioState {
                 : {}),
             }
           : {}),
-        resolution: needsV2173Migration ? '2560x1440' : validResolution,
+        resolution: effectiveRes,
         fps: effectiveFps,
         format: effectiveFormat,
         nativeGpuCaptureCodec: effectiveNativeCodec,
+        ...v2190QualityPatch,
         ...(needsV2173Migration ? { recordingContainerMode: 'hybrid-mp4' as const } : {}),
         privateHud: {
           ...INITIAL_STUDIO_STATE.settings.privateHud,
@@ -636,6 +678,8 @@ export default function App() {
     frames: number;
     droppedFrames: number;
     bitrateKbps: number;
+    speed?: number;
+    encodeQueueSize?: number;
   }>({ fps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
   const nativeReplayActiveRef = useRef(false);
 
@@ -962,6 +1006,7 @@ export default function App() {
               frames: st.frames || 0,
               droppedFrames: st.droppedFrames || 0,
               bitrateKbps: st.bitrateKbps || 0,
+              speed: typeof st.speed === 'number' && st.speed > 0 ? st.speed : undefined,
             });
             if (st.totalBytes > 0) {
               setRecordedBytes(st.totalBytes);
@@ -990,6 +1035,7 @@ export default function App() {
           frames: wc.encodedFrames || 0,
           droppedFrames: wc.droppedFrames || 0,
           bitrateKbps: 0,
+          encodeQueueSize: wc.encodeQueueSize ?? 0,
         });
       }
     };
@@ -1146,6 +1192,8 @@ export default function App() {
             : Math.min(10, ((liveStats?.droppedFrames || 0) / Math.max(60, (liveDurationSec || 1) * 30)) * 100),
         uploadRttMs: liveStats?.rttMs || 0,
         recordDurationSec,
+        encoderSpeed: nativeGpuCaptureRef.current.active ? liveEncoderStats.speed : undefined,
+        encodeQueueSize: !nativeGpuCaptureRef.current.active ? liveEncoderStats.encodeQueueSize : undefined,
       },
       {
         fps: state.settings.fps,
@@ -1161,8 +1209,10 @@ export default function App() {
     isRecording,
     liveDurationSec,
     liveEncoderStats.droppedFrames,
+    liveEncoderStats.encodeQueueSize,
     liveEncoderStats.fps,
     liveEncoderStats.frames,
+    liveEncoderStats.speed,
     liveStats?.abrStatus,
     liveStats?.droppedFrames,
     liveStats?.rttMs,
@@ -1555,6 +1605,7 @@ export default function App() {
                 availableEncoders: caps.encoders || [],
                 preferredCodec,
                 supportsDdagrab: Boolean(caps.supportsDdagrab),
+                supportsDdagrabDupFrames: Boolean(caps.supportsDdagrabDupFrames),
                 supportsScaleD3d11: Boolean(caps.supportsScaleD3d11),
                 supportsScaleCuda: Boolean(caps.supportsScaleCuda),
                 monitorIndex: monitorIdx,
@@ -1582,10 +1633,10 @@ export default function App() {
                   wantsMicAudio && hasManualDshowMic
                     ? state.settings.selectedNativeMicDevice || undefined
                     : undefined,
-                multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled !== false),
+                multiTrackAudio: Boolean(state.settings.splitAudioTracksEnabled),
                 threeTrackAudio: Boolean(state.settings.threeTrackAudioEnabled),
                 hdrMode: state.settings.hdrToneMapping || 'off',
-                nvencProfile: state.settings.nvencProfile || 'safe-gaming',
+                nvencProfile: state.settings.nvencProfile || 'balanced',
               });
 
               // Tier 2 Safe Mode fallback: STAY ON 60 FPS DXGI ddagrab with explicit `forceSafeCpuScale: true`
@@ -1758,7 +1809,13 @@ export default function App() {
                     (s.detectedGameTitle || '').toLowerCase().includes(activeName))) ||
                   s.isLikelyGame)
             ) || null;
-          const autoTarget = matchedGame || sources.find((s) => s.isScreen) || sources[0] || null;
+          const primaryScreenSource = sources.find((s) => s.isScreen) || null;
+          // Prefer full native screen capture over logical DPI-scaled window capture when not using Studio Scene mode
+          // so 125%/150% Windows DPI or borderless fullscreen games always record at full physical monitor resolution.
+          const autoTarget =
+            captureMode !== 'scene-compositor' && primaryScreenSource
+              ? primaryScreenSource
+              : matchedGame || primaryScreenSource || sources[0] || null;
           if (autoTarget) {
             const desktopCh = state.audioChannels.find((c) => c.id === 'ch-desktop');
             const autoCap = await engine.startDisplayCapture(
@@ -2312,6 +2369,7 @@ export default function App() {
       platform: desktopApi.platform,
       availableEncoders: caps.encoders || [],
       supportsDdagrab: Boolean(caps.supportsDdagrab),
+      supportsDdagrabDupFrames: Boolean(caps.supportsDdagrabDupFrames),
       supportsScaleD3d11: Boolean(caps.supportsScaleD3d11),
       supportsScaleCuda: Boolean(caps.supportsScaleCuda),
       monitorIndex: monitorIdx,

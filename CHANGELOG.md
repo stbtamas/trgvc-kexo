@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.19.0] - 2027-01-01
+
+### Fixed & Upgraded (OBS-Grade Quality, Zero False Overload & Hardware Playback)
+- **Bundled Static FFmpeg Inside Packaged Desktop Installers (`desktop/scripts/stage-ffmpeg.cjs`, `electron-builder.yml`, `.github/workflows/build-native-apps.yml`)**: Native Windows (`.exe`), macOS (`.dmg`), and Linux (`.AppImage` / `.deb`) builds now bundle a verified static `ffmpeg` binary in `resources/ffmpeg` out of the box so packaged desktop installs never silently fall back from Native GPU capture to browser WebCodecs.
+- **OBS Studio v31-Grade Hardware Encoder Tuning (`obsArchitecture.ts`, `nativeGpuPipeline.ts`, `ultimateSuite.ts`, `smartPresets.ts`, `webCodecsRecorder.ts`)**:
+  - Upgraded `Balanced` and default studio settings to **OBS Balanced (`p4` + `qres` 2-pass + Spatial AQ `-aq-strength 8` + 2 B-frames + `CQP 19` with `>= 60 Mbps` peak burst headroom)** on NVIDIA NVENC, `-quality balanced`/`quality` on AMD AMF, and `-preset medium` + `-bf 2` on Intel QSV.
+  - Enabled DXGI `ddagrab` **`dup_frames=1`** constant-FPS VRAM frame pacing when supported and upgraded WebCodecs fallback to probe `latencyMode: 'quality'` VBR first at full native monitor resolution.
+- **Eliminated False `"GPU Encoder Overload"` Alerts (`ultimateSuite.ts`, `obsArchitecture.ts`, `nativeWasapiAudioPipe.ts`, `desktop/main.cjs`, `App.tsx`)**: Session health now cross-checks authoritative hardware `encoderSpeed` and `droppedFrames` so 30 FPS game menus, VRR dips, and static desktop VFR frames never trigger false overload warnings when `droppedFrames === 0`, while a fast screen-only WASAPI loopback acquisition skips Win32 window enumeration on recording startup.
+- **Butter-Smooth Hardware Video Playback (`desktop/main.cjs`, `RecordingsView.tsx`)**: Removed the 4 MB HTTP Range truncation in `/api/recording-file` for continuous `2 MB` high-water-mark SSD streaming, enabled `D3D11VideoDecoder` + `PlatformHEVCDecoderSupport`, defaulted `Balanced` to universally GPU-decoded **H.264 High MP4**, and updated `RecordingsView` to prevent simultaneous multi-card hardware decoder starvation with a 1-click **Open in System Player** fallback.
+
+---
+
 ## [2.18.0] - 2026-12-26
 
 ### Changed & Simplified

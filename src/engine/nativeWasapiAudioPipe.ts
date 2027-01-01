@@ -119,6 +119,8 @@ export class NativeWasapiAudioPipe {
           try {
             if (opts.primaryScreenSourceId && api.selectCaptureSource) {
               await api.selectCaptureSource(opts.primaryScreenSourceId).catch(() => {});
+            } else if (api.prepareAudioLoopback) {
+              await api.prepareAudioLoopback().catch(() => {});
             }
             grabbed = await withTimeout(
               navigator.mediaDevices.getDisplayMedia({

@@ -34,6 +34,24 @@ test('buildDdagrabFilterGraph includes explicit monitor output_idx and keeps nat
   );
   assert.equal(res.filterGraph.includes('hwdownload'), false);
 
+  const dupRes = buildDdagrabFilterGraph({
+    monitorIndex: 0,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 2560,
+    sourceHeight: 1440,
+    encoder: 'h264_nvenc',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsDdagrabDupFrames: true,
+  });
+  assert.ok(
+    dupRes.filterGraph.includes(
+      'ddagrab=output_idx=0:framerate=60:draw_mouse=1:dup_frames=1:output_fmt=bgra'
+    )
+  );
+
   // AMD AMF 8-bit also stays 100% in D3D11 VRAM (including scale_d3d11 resizing) without PCIe hwdownload
   const amfVram = buildDdagrabFilterGraph({
     monitorIndex: 0,

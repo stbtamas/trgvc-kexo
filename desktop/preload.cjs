@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('kexoDesktop', {
   registerHotkeys: (config) => ipcRenderer.invoke('kexo:register-hotkeys', config),
   getCaptureSources: () => ipcRenderer.invoke('kexo:get-capture-sources'),
   selectCaptureSource: (sourceId) => ipcRenderer.invoke('kexo:select-capture-source', sourceId),
+  prepareAudioLoopback: () => ipcRenderer.invoke('kexo:prepare-audio-loopback'),
   getDetectedGame: () => ipcRenderer.invoke('kexo:get-detected-game'),
   onGameDetected: (callback) => {
     if (typeof callback !== 'function') return () => {};

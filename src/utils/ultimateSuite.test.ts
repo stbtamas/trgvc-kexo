@@ -227,6 +227,44 @@ test('evaluateSessionHealth pinpoints GPU overload, SSD bottleneck, network cong
   assert.equal(gpu.status, 'gpu-overload');
   assert.equal(gpu.autoTunePatch?.zeroCopyCapture, true);
   assert.equal(gpu.autoTunePatch?.fps, 60);
+
+  // 30 FPS game menu / VRR dip / static desktop VFR with 0 dropped frames & healthy encoderSpeed must NEVER false-trigger GPU overload!
+  const vfrMenu = evaluateSessionHealth(
+    {
+      targetFps: 60,
+      actualFps: 30,
+      droppedFrames: 0,
+      totalFrames: 1800,
+      pendingDiskQueueBytes: 0,
+      diskWriteRateMBps: 18,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 0,
+      recordDurationSec: 30,
+      encoderSpeed: 1.0,
+    },
+    { ...baseSettings, fps: 60 }
+  );
+  assert.equal(vfrMenu.status, 'healthy');
+
+  // Genuine hardware encoder lag (`encoderSpeed < 0.85x`) triggers gpu-overload even before droppedFrames accumulate
+  const slowEncoder = evaluateSessionHealth(
+    {
+      targetFps: 60,
+      actualFps: 42,
+      droppedFrames: 0,
+      totalFrames: 1800,
+      pendingDiskQueueBytes: 0,
+      diskWriteRateMBps: 18,
+      isLive: false,
+      uploadPacketLossPct: 0,
+      uploadRttMs: 0,
+      recordDurationSec: 30,
+      encoderSpeed: 0.72,
+    },
+    { ...baseSettings, fps: 60 }
+  );
+  assert.equal(slowEncoder.status, 'gpu-overload');
 });
 
 test('resolveVocalChainConfig & summarizePerAppIsolation clamp DSP ranges and enforce DMCA defaults', () => {
@@ -388,5 +426,40 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
   assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-async_depth') + 1], '2');
   assert.equal(qsvPlan.ffmpegArgs[qsvPlan.ffmpegArgs.indexOf('-bf') + 1], '0');
   assert.equal(qsvPlan.ffmpegArgs.includes('-global_quality'), false);
+
+  const amfBalancedPlan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['h264_amf'],
+    preferredCodec: 'h264-8bit',
+    supportsDdagrab: true,
+    supportsDdagrabDupFrames: true,
+    nvencProfile: 'balanced',
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 32000,
+    cqLevel: 19,
+    outputPath: 'D:\\Captures\\AMF_Balanced.mp4',
+    crashSafeFragmented: true,
+  });
+  assert.equal(amfBalancedPlan.ffmpegArgs[amfBalancedPlan.ffmpegArgs.indexOf('-quality') + 1], 'balanced');
+  assert.ok(amfBalancedPlan.ffmpegArgs.some((a) => a.includes('dup_frames=1')));
+
+  const qsvBalancedPlan = buildNativeGpuCapturePlan({
+    platform: 'win32',
+    availableEncoders: ['h264_qsv'],
+    preferredCodec: 'h264-8bit',
+    supportsDdagrab: true,
+    nvencProfile: 'balanced',
+    fps: 60,
+    width: 2560,
+    height: 1440,
+    bitrateKbps: 32000,
+    cqLevel: 19,
+    outputPath: 'D:\\Captures\\QSV_Balanced.mp4',
+    crashSafeFragmented: true,
+  });
+  assert.equal(qsvBalancedPlan.ffmpegArgs[qsvBalancedPlan.ffmpegArgs.indexOf('-preset') + 1], 'medium');
+  assert.equal(qsvBalancedPlan.ffmpegArgs[qsvBalancedPlan.ffmpegArgs.indexOf('-bf') + 1], '2');
 });
 

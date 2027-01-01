@@ -37,13 +37,13 @@ export function computeProVideoBitrateBps(input: ProBitrateInput): number {
   if (pixels >= 7680 * 4320 * 0.85) {
     baseFloorKbps = 90_000; // 8K60
   } else if (pixels >= 3840 * 2160 * 0.85) {
-    baseFloorKbps = 48_000; // 4K60
+    baseFloorKbps = 56_000; // 4K60
   } else if (pixels >= 2560 * 1440 * 0.85) {
-    baseFloorKbps = 30_000; // 1440p60 (2K Warzone / AAA sharp standard)
+    baseFloorKbps = 32_000; // 1440p60 (2K Warzone / AAA sharp standard)
   } else if (pixels >= 1920 * 1080 * 0.85) {
-    baseFloorKbps = 18_000; // 1080p60
+    baseFloorKbps = 22_000; // 1080p60
   } else {
-    baseFloorKbps = 10_000; // 720p60
+    baseFloorKbps = 12_000; // 720p60
   }
 
   // Scale smoothly for 120fps high-refresh capture (~1.45x bitrate for double frame rate)

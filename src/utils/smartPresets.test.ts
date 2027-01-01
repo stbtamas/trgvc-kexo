@@ -79,13 +79,16 @@ test('buildHardwareSmartPresets builds 3 simple presets (Low PC, Balanced, Max Q
   assert.equal(presets[1].name, 'Balanced');
   assert.equal(presets[1].fps, 60);
   assert.equal(presets[1].recordingPreset.settings.resolution, '2560x1440');
-  assert.equal(presets[1].recordingPreset.settings.format, 'hevc-mp4');
+  assert.equal(presets[1].recordingPreset.settings.format, 'h264-mp4');
+  assert.equal(presets[1].recordingPreset.settings.nativeGpuCaptureCodec, 'h264-8bit');
   assert.equal(presets[1].recordingPreset.settings.recordingContainerMode, 'hybrid-mp4');
   assert.equal(presets[1].recordingPreset.settings.recordingCaptureMode, 'native-gpu-ffmpeg');
-  assert.equal(presets[1].recordingPreset.settings.nvencProfile, 'safe-gaming');
+  assert.equal(presets[1].recordingPreset.settings.nvencProfile, 'balanced');
+  assert.equal(presets[1].recordingPreset.settings.cqLevel, 19);
 
   assert.equal(presets[2].id, 'preset-max-quality');
   assert.equal(presets[2].name, 'Max Quality');
+  assert.equal(presets[2].recordingPreset.settings.nvencProfile, 'quality');
   assert.equal(presets[2].recommended, true);
 });
 

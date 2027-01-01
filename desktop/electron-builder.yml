@@ -25,6 +25,13 @@ files:
       - "pwa-512x512.png"
       - "pwa-192x192.png"
 
+extraResources:
+  - from: ffmpeg
+    to: ffmpeg
+    filter:
+      - "**/*"
+
+
 win:
   target:
     - target: nsis

@@ -158,6 +158,8 @@ export function RecordingsView({
   const [ytPackItem, setYtPackItem] = useState<RecordingItem | null>(null);
   const [copiedYtBlock, setCopiedYtBlock] = useState<'chapters' | 'full' | null>(null);
   const [montageOpen, setMontageOpen] = useState(false);
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
 
   const diskCleanupPlan = useMemo(
     () => (diskQuota ? planDiskAutoCleanup(recordings, diskQuota) : null),
@@ -191,6 +193,11 @@ export function RecordingsView({
       return true;
     });
   }, [filter, gameFilter, recordings, searchQuery]);
+
+  const primaryActiveVideoId = useMemo(
+    () => activeVideoId ?? visibleItems.find((i) => i.kind !== 'screenshot')?.id ?? null,
+    [activeVideoId, visibleItems]
+  );
 
   const handleDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
@@ -521,13 +528,63 @@ export function RecordingsView({
                       referrerPolicy="no-referrer"
                       className="absolute inset-0 w-full h-full object-contain"
                     />
-                  ) : (
+                  ) : failedVideoIds[item.id] ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-[#0B0B0F]">
+                      <Film className="w-6 h-6 text-[#A1A1AA] mb-2" />
+                      <p className="text-xs font-semibold text-[#FAFAFA]">
+                        Hardware Codec Requires System Player
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#A1A1AA] max-w-xs">
+                        {item.codecLabel || 'This recording'} uses a GPU codec not enabled inside embedded preview on this OS.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.nativeFilePath && window.kexoDesktop?.openFile) {
+                            void window.kexoDesktop.openFile(item.nativeFilePath);
+                          } else {
+                            handleDownload(item.url, item.filename);
+                          }
+                        }}
+                        className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-[11px] font-semibold text-[#09090B] transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>
+                          {item.nativeFilePath && window.kexoDesktop?.openFile
+                            ? 'Open in System Player'
+                            : 'Download Video'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : item.id === primaryActiveVideoId || visibleItems.length <= 2 ? (
                     <video
                       src={item.url}
                       controls
-                      preload="metadata"
+                      playsInline
+                      preload={item.id === primaryActiveVideoId ? 'metadata' : 'none'}
+                      onPlay={() => setActiveVideoId(item.id)}
+                      onError={() =>
+                        setFailedVideoIds((prev) => ({
+                          ...prev,
+                          [item.id]: true,
+                        }))
+                      }
                       className="absolute inset-0 w-full h-full object-contain"
                     />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveVideoId(item.id)}
+                      aria-label={`Load video player for ${item.title}`}
+                      className="absolute inset-0 w-full h-full flex flex-col items-center justify-center gap-2 bg-gradient-to-b from-[#121217] to-[#09090B] hover:from-[#181820] transition-colors group"
+                    >
+                      <span className="w-11 h-11 rounded-full bg-white/10 group-hover:bg-white/20 border border-white/20 flex items-center justify-center text-white transition-colors">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                      <span className="font-mono text-[11px] text-[#D4D4D8]">
+                        Click to Preview · {item.resolution} {item.fps}fps
+                      </span>
+                    </button>
                   )}
                   {item.clipAspect === '9:16' && (
                     <span className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-md bg-[#E11D48] text-white font-mono text-[10px] font-semibold">

@@ -1919,7 +1919,12 @@ export class StudioMediaEngine {
         if (useDirect && displayTrack) {
           videoTrack = displayTrack;
           const trackSettings = displayTrack.getSettings?.() || {};
-          if (trackSettings.width && trackSettings.height) {
+          if (
+            trackSettings.width &&
+            trackSettings.height &&
+            trackSettings.width >= 1280 &&
+            trackSettings.height >= 720
+          ) {
             encW = Math.min(outRes.width, trackSettings.width);
             encH = Math.min(outRes.height, trackSettings.height);
           }

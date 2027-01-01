@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.18.0';
+const APP_VERSION = '2.19.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -49,7 +49,7 @@ try {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   app.commandLine.appendSwitch(
     'enable-features',
-    'MediaRecorderUseHardwareEncoder,MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport'
+    'MediaRecorderUseHardwareEncoder,MediaFoundationVideoEncoding,PlatformHEVCEncoderSupport,D3D11VideoDecoder,PlatformHEVCDecoderSupport'
   );
 } catch {
   // ignore if unsupported
@@ -125,6 +125,7 @@ let detectedGameProcess = '';
 let detectedGameWindowTitle = '';
 let detectedRunningGames = [];
 let pendingCaptureSourceId = null;
+let pendingAudioLoopbackOnly = false;
 let tray = null;
 let lastTrayMenuSignature = '';
 let staticServer = null;
@@ -722,18 +723,33 @@ function probeFfmpegCapabilities() {
             encoders.some((e) => e.endsWith('_nvenc')) && /\bscale_cuda\b/.test(filtersText)
           );
           const supportsScaleD3d11 = Boolean(/\bscale_d3d11\b/.test(filtersText));
-          cachedFfmpegProbe = {
-            available: true,
-            ffmpegPath: bin,
-            preferredEncoder,
-            encoders,
-            supportsAv1Gpu,
-            supportsHevc10Bit,
-            supportsDdagrab,
-            supportsScaleCuda,
-            supportsScaleD3d11,
+          const finalizeProbe = (supportsDdagrabDupFrames) => {
+            cachedFfmpegProbe = {
+              available: true,
+              ffmpegPath: bin,
+              preferredEncoder,
+              encoders,
+              supportsAv1Gpu,
+              supportsHevc10Bit,
+              supportsDdagrab,
+              supportsDdagrabDupFrames: Boolean(supportsDdagrabDupFrames),
+              supportsScaleCuda,
+              supportsScaleD3d11,
+            };
+            resolve(cachedFfmpegProbe);
           };
-          resolve(cachedFfmpegProbe);
+          if (!supportsDdagrab) {
+            finalizeProbe(false);
+            return;
+          }
+          execFile(
+            bin,
+            ['-hide_banner', '-h', 'filter=ddagrab'],
+            { timeout: 2000, windowsHide: true },
+            (_ddaErr, ddaOut) => {
+              finalizeProbe(/\bdup_frames\b/.test(String(ddaOut || '')));
+            }
+          );
         });
       });
     };
@@ -1387,9 +1403,8 @@ function handleEmbeddedApi(req, res, reqUrl) {
       if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
         const parts = rangeHeader.replace(/bytes=/, '').split('-');
         const start = Math.max(0, Number.parseInt(parts[0], 10) || 0);
-        const end = parts[1]
-          ? Math.min(totalSize - 1, Number.parseInt(parts[1], 10))
-          : Math.min(totalSize - 1, start + 4 * 1024 * 1024 - 1);
+        const parsedEnd = parts[1] ? Number.parseInt(parts[1], 10) : Number.NaN;
+        const end = Number.isFinite(parsedEnd) ? Math.min(totalSize - 1, parsedEnd) : totalSize - 1;
         if (start >= totalSize || end < start) {
           res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` });
           res.end();
@@ -1401,25 +1416,39 @@ function handleEmbeddedApi(req, res, reqUrl) {
           'Accept-Ranges': 'bytes',
           'Content-Length': chunkSize,
           'Content-Type': contentType,
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'private, max-age=3600',
         });
         if (req.method === 'HEAD') {
           res.end();
           return true;
         }
-        fs.createReadStream(resolvedPath, { start, end }).pipe(res);
+        const stream = fs.createReadStream(resolvedPath, {
+          start,
+          end,
+          highWaterMark: 2 * 1024 * 1024,
+        });
+        res.on('close', () => {
+          stream.destroy();
+        });
+        stream.pipe(res);
       } else {
         res.writeHead(200, {
           'Accept-Ranges': 'bytes',
           'Content-Length': totalSize,
           'Content-Type': contentType,
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'private, max-age=3600',
         });
         if (req.method === 'HEAD') {
           res.end();
           return true;
         }
-        fs.createReadStream(resolvedPath).pipe(res);
+        const stream = fs.createReadStream(resolvedPath, {
+          highWaterMark: 2 * 1024 * 1024,
+        });
+        res.on('close', () => {
+          stream.destroy();
+        });
+        stream.pipe(res);
       }
     } catch {
       res.writeHead(500);
@@ -2143,6 +2172,23 @@ function setupDisplayCaptureHandler() {
   session.defaultSession.setDisplayMediaRequestHandler(
     async (_request, callback) => {
       try {
+        if (pendingAudioLoopbackOnly) {
+          pendingAudioLoopbackOnly = false;
+          const screensOnly = await desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: { width: 1, height: 1 },
+          });
+          const primaryScreen = screensOnly[0] || null;
+          if (!primaryScreen) {
+            callback({});
+            return;
+          }
+          callback({
+            video: primaryScreen,
+            audio: 'loopback',
+          });
+          return;
+        }
         const sources = await desktopCapturer.getSources({
           types: ['window', 'screen'],
           thumbnailSize: { width: 1, height: 1 },
@@ -2895,6 +2941,11 @@ function setupIpcHandlers() {
   ipcMain.handle('kexo:select-capture-source', (_event, sourceId) => {
     pendingCaptureSourceId = typeof sourceId === 'string' && sourceId.trim() ? sourceId.trim() : null;
     return { ok: true, sourceId: pendingCaptureSourceId };
+  });
+
+  ipcMain.handle('kexo:prepare-audio-loopback', () => {
+    pendingAudioLoopbackOnly = true;
+    return { ok: true };
   });
 
   // Multi-monitor listing for DXGI ddagrab `output_idx` targeting

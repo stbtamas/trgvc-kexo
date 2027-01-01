@@ -108,6 +108,7 @@ export function buildDdagrabFilterGraph(opts: {
   pixelFormat: 'nv12' | 'p010le' | 'yuv420p';
   supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
+  supportsDdagrabDupFrames?: boolean;
   forceSafeCpuScale?: boolean;
   hdrFilterSuffix?: string | null;
   outputPadLabel?: string;
@@ -117,6 +118,8 @@ export function buildDdagrabFilterGraph(opts: {
   const safeW = Math.max(640, Math.min(7680, Math.round(opts.targetWidth || 2560) & ~1));
   const safeH = Math.max(360, Math.min(4320, Math.round(opts.targetHeight || 1440) & ~1));
   const ddaFmt = opts.bitDepth === 10 ? 'x2bgr10' : 'bgra';
+  const dupOpt = opts.supportsDdagrabDupFrames ? ':dup_frames=1' : '';
+  const ddaSrc = `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1${dupOpt}:output_fmt=${ddaFmt}`;
   const outLabel = opts.outputPadLabel || 'vout';
   const needsScale = Boolean(
     opts.sourceWidth &&
@@ -133,7 +136,7 @@ export function buildDdagrabFilterGraph(opts: {
   // ddagrab's Windows QPC boot-uptime timestamps to 0.000s so video & PCM audio start in exact lockstep.
   if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},setpts=PTS-STARTPTS[${outLabel}]`,
+      filterGraph: `${ddaSrc},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: false,
       staysInVram: true,
       usesCudaDerive: false,
@@ -143,7 +146,7 @@ export function buildDdagrabFilterGraph(opts: {
   // Best case 2: Resizing directly in D3D11 VRAM via `scale_d3d11` (NVENC and 8-bit AMF via D3D11 surfaces)
   if (supportsD3d11ScaleZeroCopy && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},scale_d3d11=width=${safeW}:height=${safeH},setpts=PTS-STARTPTS[${outLabel}]`,
+      filterGraph: `${ddaSrc},scale_d3d11=width=${safeW}:height=${safeH},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
       staysInVram: true,
       usesCudaDerive: false,
@@ -154,7 +157,7 @@ export function buildDdagrabFilterGraph(opts: {
   if (isNvenc && needsScale && opts.supportsScaleCuda && !hdrSuffix && !opts.forceSafeCpuScale) {
     const cudaFmt = opts.bitDepth === 10 ? 'p010le' : 'nv12';
     return {
-      filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear,setpts=PTS-STARTPTS[${outLabel}]`,
+      filterGraph: `${ddaSrc},hwmap=derive_device=cuda:reverse=0,scale_cuda=w=${safeW}:h=${safeH}:format=${cudaFmt}:interp_algo=bilinear,setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
       staysInVram: true,
       usesCudaDerive: true,
@@ -163,7 +166,7 @@ export function buildDdagrabFilterGraph(opts: {
 
   // Safe DXGI hardware capture + fast async DMA download for AMD AMF, Intel QSV, HDR tone-mapping, or Tier 2 DXGI Safe Mode
   return {
-    filterGraph: `ddagrab=output_idx=${safeMonitor}:framerate=${safeFps}:draw_mouse=1:output_fmt=${ddaFmt},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
+    filterGraph: `${ddaSrc},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
     usesGpuVramScaling: false,
     staysInVram: false,
     usesCudaDerive: false,
@@ -298,6 +301,7 @@ export function buildNativeGpuStreamPlan(opts: {
   platform: 'win32' | 'darwin' | 'linux' | string;
   availableEncoders: string[];
   supportsDdagrab?: boolean;
+  supportsDdagrabDupFrames?: boolean;
   supportsScaleD3d11?: boolean;
   supportsScaleCuda?: boolean;
   monitorIndex?: number;
@@ -384,6 +388,7 @@ export function buildNativeGpuStreamPlan(opts: {
           pixelFormat,
           supportsScaleD3d11: opts.supportsScaleD3d11,
           supportsScaleCuda: opts.supportsScaleCuda,
+          supportsDdagrabDupFrames: opts.supportsDdagrabDupFrames,
           hdrFilterSuffix: hdrSpec.videoFilterAppend,
           outputPadLabel: 'vout',
         })

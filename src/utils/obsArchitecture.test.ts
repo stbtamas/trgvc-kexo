@@ -58,6 +58,23 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
   assert.ok(split.includes('-split_encode_mode'));
   assert.ok(split.includes('forced'));
   assert.equal(split[split.indexOf('-spatial-aq') + 1], '1');
+  assert.equal(split[split.indexOf('-aq-strength') + 1], '8');
+
+  const balancedCqp = buildObsNvencArgs({
+    profile: 'balanced',
+    encoder: 'h264_nvenc',
+    fps: 60,
+    rateControl: 'cqp',
+    bitrateKbps: 22000,
+    cqLevel: 19,
+  });
+  assert.ok(balancedCqp.includes('p4'));
+  assert.equal(balancedCqp[balancedCqp.indexOf('-multipass') + 1], 'qres');
+  assert.equal(balancedCqp[balancedCqp.indexOf('-spatial-aq') + 1], '1');
+  assert.equal(balancedCqp[balancedCqp.indexOf('-aq-strength') + 1], '8');
+  assert.equal(balancedCqp[balancedCqp.indexOf('-bf') + 1], '2');
+  const maxRateVal = Number.parseInt(balancedCqp[balancedCqp.indexOf('-maxrate') + 1], 10);
+  assert.ok(maxRateVal >= 60000, `Expected CQP burst maxrate >= 60000k, got ${maxRateVal}`);
 
   assert.equal(resolveObsNvencProfile('unknown-value').id, 'safe-gaming');
 });
@@ -131,6 +148,17 @@ test('computeObsThreeTierStats separates rendering, encoding, and network bottle
     gpuLoadPct: 72,
   });
   assert.equal(clean.primaryBottleneck, 'none');
+
+  // 1-2 startup frames must NEVER flash false "Encoder overloaded"
+  const minorStartupDrop = computeObsThreeTierStats({
+    activeFps: 59,
+    targetFps: 60,
+    totalFrames: 120,
+    encoderDroppedFrames: 4,
+    networkDroppedFrames: 0,
+    gpuLoadPct: 55,
+  });
+  assert.equal(minorStartupDrop.primaryBottleneck, 'none');
 
   const renderLag = computeObsThreeTierStats({
     activeFps: 52,
