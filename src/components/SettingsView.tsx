@@ -2731,7 +2731,7 @@ export function SettingsView({
                   data-testid="download-gh-workflow-btn"
                   onClick={() =>
                     triggerTextDownload(
-                      'release-kexo-desktop.yml',
+                      'build-native-apps.yml',
                       generateGitHubReleaseWorkflowYaml(settings.githubReleaseRepo),
                       'text/yaml'
                     )

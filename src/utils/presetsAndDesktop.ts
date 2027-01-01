@@ -673,22 +673,28 @@ export function generateNativeBuildScript(platform: DesktopPlatform): {
 } {
   if (platform === 'windows') {
     return {
-      filename: 'Build-Kexo-Native-Windows.ps1',
+      filename: 'build-kexo-windows.ps1',
       content: `# Kexo Studio (TRGVC) — Build Standalone Native Windows App (.exe NSIS + Portable)
-# Prerequisites: Node.js 20+ on Windows 10/11 (x64)
+# Bundles Native Electron Shell + Static FFmpeg GPU Engine (DXGI ddagrab + NVENC / AMF / QSV + WASAPI)
+# Prerequisites: Node.js 20+ on Windows 10/11 (x64) — No Rust or Tauri required!
 $ErrorActionPreference = "Stop"
 
 Write-Host "Installing dependencies and building Kexo Studio UI..." -ForegroundColor Cyan
-npm install
+npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
 
 Write-Host "Installing Electron native desktop shell dependencies..." -ForegroundColor Cyan
-npm --prefix desktop install
+npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
 
-Write-Host "Packaging standalone offline Windows installer (NSIS .exe)..." -ForegroundColor Green
+Write-Host "Staging bundled static FFmpeg GPU engine..." -ForegroundColor Cyan
+node desktop/scripts/write-release-config.cjs
+node desktop/scripts/stage-ffmpeg.cjs win32
+
+Write-Host "Packaging standalone offline Windows installer (NSIS + Portable .exe)..." -ForegroundColor Green
+$env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
 npm --prefix desktop run build:win
 
-Write-Host "Done! Native Windows installer ready in desktop/release/" -ForegroundColor Green
+Write-Host "Done! Native Windows installers ready in desktop/release/" -ForegroundColor Green
 `,
     };
   }
@@ -702,14 +708,14 @@ Write-Host "Done! Native Windows installer ready in desktop/release/" -Foregroun
 set -euo pipefail
 
 echo "Building Kexo Studio frontend..."
-npm install
+npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
 
 echo "Installing Electron desktop dependencies..."
-npm --prefix desktop install
+npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
 
-echo "Packaging Universal macOS .dmg installer..."
-npm --prefix desktop run build:mac
+echo "Staging bundled FFmpeg & packaging Universal macOS .dmg installer..."
+CSC_IDENTITY_AUTO_DISCOVERY=false npm --prefix desktop run build:mac
 echo "Done! Native macOS installer ready in desktop/release/"
 `,
     };
@@ -723,14 +729,14 @@ echo "Done! Native macOS installer ready in desktop/release/"
 set -euo pipefail
 
 echo "Building Kexo Studio frontend..."
-npm install
+npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
 
 echo "Installing Electron desktop dependencies..."
-npm --prefix desktop install
+npm --prefix desktop install --legacy-peer-deps --no-audit --no-fund
 
-echo "Packaging native Linux AppImage and DEB installers..."
-npm --prefix desktop run build:linux
+echo "Staging bundled FFmpeg & packaging native Linux AppImage and DEB installers..."
+CSC_IDENTITY_AUTO_DISCOVERY=false npm --prefix desktop run build:linux
 echo "Done! Native Linux packages ready in desktop/release/"
 `,
   };

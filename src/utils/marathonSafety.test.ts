@@ -51,7 +51,8 @@ test('formatRecoveredOpfsName and generateGitHubReleaseWorkflowYaml emit clean o
     'Valorant 2026-12-19.webm'
   );
   const yaml = generateGitHubReleaseWorkflowYaml('trgvc/kexo-studio');
-  assert.ok(yaml.includes('tauri-apps/tauri-action@v0'));
+  assert.ok(yaml.includes('stage-ffmpeg.cjs'));
+  assert.ok(yaml.includes('package:win'));
   assert.ok(yaml.includes('windows-latest'));
   assert.ok(yaml.includes('trgvc/kexo-studio'));
 });
