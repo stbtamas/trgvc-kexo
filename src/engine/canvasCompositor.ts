@@ -41,6 +41,7 @@ import {
   InputOverlayConfig,
   LiveInputSnapshot,
 } from '../utils/nextGenSuite';
+import { computeAspectFitRect, SourceAspectMode } from '../utils/widescreen16x9';
 import { StudioMediaEngine } from './mediaEngine';
 import { drawTrgvcMotionSource } from './trgvcMotionRenderer';
 
@@ -535,6 +536,39 @@ function drawSingleSource(
   drawMaskPath(ctx, x, y, w, h, cornerRadius, maskShape);
   ctx.clip();
 
+  const drawVideoWithAspectMode = (
+    video: HTMLVideoElement,
+    bx: number,
+    by: number,
+    bw: number,
+    bh: number,
+    defaultMode: SourceAspectMode
+  ) => {
+    const mode: SourceAspectMode = source.settings.aspectFitMode || defaultMode;
+    const vw = video.videoWidth || bw;
+    const vh = video.videoHeight || bh;
+    const fit = computeAspectFitRect(vw, vh, bx, by, bw, bh, mode);
+    if (fit.needsBackdropBars && !f.chromaKeyEnabled) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(bx, by, bw, bh);
+    }
+    if (f.chromaKeyEnabled) {
+      drawWithRealChromaKey(
+        ctx,
+        video,
+        fit.dx,
+        fit.dy,
+        fit.dw,
+        fit.dh,
+        f.chromaKeyColor,
+        f.chromaKeySimilarity,
+        f.chromaKeySmoothness ?? 18
+      );
+    } else {
+      ctx.drawImage(video, fit.sx, fit.sy, fit.sw, fit.sh, fit.dx, fit.dy, fit.dw, fit.dh);
+    }
+  };
+
   switch (source.kind) {
     case 'display': {
       const zoomPct = focusZoom ? Number(focusZoom.config.focusZoomPercent ?? 100) : 100;
@@ -547,21 +581,7 @@ function drawSingleSource(
         ctx.translate(-cx, -cy);
       }
       if (mediaEngine.isDisplayLive()) {
-        if (f.chromaKeyEnabled) {
-          drawWithRealChromaKey(
-            ctx,
-            mediaEngine.displayVideo,
-            x,
-            y,
-            w,
-            h,
-            f.chromaKeyColor,
-            f.chromaKeySimilarity,
-            f.chromaKeySmoothness ?? 18
-          );
-        } else {
-          ctx.drawImage(mediaEngine.displayVideo, x, y, w, h);
-        }
+        drawVideoWithAspectMode(mediaEngine.displayVideo, x, y, w, h, 'contain');
       } else if (source.settings.demoMode === 'presentation') {
         drawDemoPresentation(ctx, x, y, w, h);
       } else {
@@ -572,21 +592,7 @@ function drawSingleSource(
 
     case 'guest': {
       if (mediaEngine.isGuestLive()) {
-        if (f.chromaKeyEnabled) {
-          drawWithRealChromaKey(
-            ctx,
-            mediaEngine.guestVideo,
-            x,
-            y,
-            w,
-            h,
-            f.chromaKeyColor,
-            f.chromaKeySimilarity,
-            f.chromaKeySmoothness ?? 18
-          );
-        } else {
-          ctx.drawImage(mediaEngine.guestVideo, x, y, w, h);
-        }
+        drawVideoWithAspectMode(mediaEngine.guestVideo, x, y, w, h, 'cover');
       } else {
         const gGrad = ctx.createLinearGradient(x, y, x + w, y + h);
         gGrad.addColorStop(0, '#12131A');
@@ -620,21 +626,7 @@ function drawSingleSource(
       const drawCamFeed = (dx: number, dy: number, dw: number, dh: number) => {
         if (isSecondary) {
           if (mediaEngine.isSecondaryCameraLive()) {
-            if (f.chromaKeyEnabled) {
-              drawWithRealChromaKey(
-                ctx,
-                mediaEngine.secondaryCameraVideo,
-                dx,
-                dy,
-                dw,
-                dh,
-                f.chromaKeyColor,
-                f.chromaKeySimilarity,
-                f.chromaKeySmoothness ?? 18
-              );
-            } else {
-              ctx.drawImage(mediaEngine.secondaryCameraVideo, dx, dy, dw, dh);
-            }
+            drawVideoWithAspectMode(mediaEngine.secondaryCameraVideo, dx, dy, dw, dh, 'cover');
             return;
           }
           // Clean Hand / Controller Cam standby visual
@@ -655,21 +647,7 @@ function drawSingleSource(
         }
 
         if (mediaEngine.isCameraLive()) {
-          if (f.chromaKeyEnabled) {
-            drawWithRealChromaKey(
-              ctx,
-              mediaEngine.cameraVideo,
-              dx,
-              dy,
-              dw,
-              dh,
-              f.chromaKeyColor,
-              f.chromaKeySimilarity,
-              f.chromaKeySmoothness ?? 18
-            );
-          } else {
-            ctx.drawImage(mediaEngine.cameraVideo, dx, dy, dw, dh);
-          }
+          drawVideoWithAspectMode(mediaEngine.cameraVideo, dx, dy, dw, dh, 'cover');
         } else {
           const img = getLoadedImage(STUDIO_WEBCAM_ASSET);
           if (img) {

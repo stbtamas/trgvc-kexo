@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.20.0';
+const APP_VERSION = '2.21.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -1703,8 +1703,9 @@ function positionHudWindow() {
       ? Math.min(4, liveState.inGameChatLines.length)
       : 0;
   const extraWarningH = liveState.healthWarning ? 22 : 0;
-  const hudW = chatLinesCount > 0 ? 344 : 312;
-  const hudH = 74 + extraWarningH + (chatLinesCount > 0 ? 12 + chatLinesCount * 22 : 0);
+  const extraHwH = liveState.hardwareTelemetryLine ? 18 : 0;
+  const hudW = chatLinesCount > 0 ? 356 : 336;
+  const hudH = 84 + extraWarningH + extraHwH + (chatLinesCount > 0 ? 12 + chatLinesCount * 22 : 0);
   const margin = 16;
   const corner = String(liveState.hudCorner || 'top-right');
   const targetX = corner.includes('left') ? x + margin : x + width - hudW - margin;
@@ -1915,8 +1916,8 @@ function stopGameDetectionLoop() {
 function ensureHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) return hudWindow;
   hudWindow = new BrowserWindow({
-    width: 312,
-    height: 74,
+    width: 336,
+    height: 84,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -1988,15 +1989,58 @@ function syncHudWindow() {
     win.setIgnoreMouseEvents(true);
   }
   startHudTopmostHeartbeat();
-  const authoritativeNativeFps =
+  const nativeRecFps =
     activeGpuCaptureStats.active && activeGpuCaptureStats.fps > 0
       ? activeGpuCaptureStats.fps
       : activeGpuStreamStats.active && activeGpuStreamStats.fps > 0
         ? activeGpuStreamStats.fps
-        : liveState.liveFps;
+        : null;
+  const rendererGameFps =
+    typeof liveState.gameFps === 'number' && liveState.gameFps > 0 ? liveState.gameFps : null;
+  const rendererRecFps =
+    typeof liveState.recFps === 'number' && liveState.recFps > 0 ? liveState.recFps : null;
+  const effectiveRecFps = nativeRecFps !== null ? nativeRecFps : rendererRecFps;
+  const effectiveGameFps = rendererGameFps;
+  const hasDistinctGameFps =
+    effectiveGameFps !== null &&
+    effectiveRecFps !== null &&
+    Math.abs(effectiveGameFps - effectiveRecFps) >= 4;
+  const authoritativeNativeFps =
+    hasDistinctGameFps && effectiveGameFps !== null
+      ? effectiveGameFps
+      : effectiveRecFps !== null
+        ? effectiveRecFps
+        : effectiveGameFps !== null
+          ? effectiveGameFps
+          : liveState.liveFps;
+  const fpsIsLiveMeasured = Boolean(
+    nativeRecFps !== null || liveState.fpsIsLiveMeasured || effectiveGameFps !== null
+  );
+  const frameTimeMs =
+    authoritativeNativeFps > 0
+      ? Number((1000 / Math.max(1, authoritativeNativeFps)).toFixed(1))
+      : 16.7;
+  const liveBitrateKbps =
+    activeGpuCaptureStats.active && activeGpuCaptureStats.bitrateKbps > 0
+      ? activeGpuCaptureStats.bitrateKbps
+      : activeGpuStreamStats.active && activeGpuStreamStats.bitrateKbps > 0
+        ? activeGpuStreamStats.bitrateKbps
+        : liveState.bitrateKbps;
+  const liveDroppedFrames = activeGpuCaptureStats.active
+    ? activeGpuCaptureStats.droppedFrames || 0
+    : activeGpuStreamStats.active
+      ? activeGpuStreamStats.droppedFrames || 0
+      : liveState.droppedFrames || 0;
+
   const hudPayload = {
     ...liveState,
     liveFps: authoritativeNativeFps,
+    gameFps: effectiveGameFps,
+    recFps: effectiveRecFps,
+    frameTimeMs,
+    fpsIsLiveMeasured,
+    bitrateKbps: liveBitrateKbps,
+    droppedFrames: liveDroppedFrames,
     detectedGameTitle,
   };
   if (!win.webContents.isLoading()) {
@@ -2853,13 +2897,35 @@ function setupIpcHandlers() {
 
   ipcMain.handle('kexo:sync-state', (_event, patch) => {
     if (!patch || typeof patch !== 'object') return { ok: false };
+    const rawOpacity = typeof patch.hudOpacity === 'number' ? patch.hudOpacity : 0.92;
+    const normOpacity = rawOpacity > 1 ? rawOpacity / 100 : rawOpacity;
     liveState = {
       isRecording: Boolean(patch.isRecording),
       isPaused: Boolean(patch.isPaused),
       isLive: Boolean(patch.isLive),
       recordDurationSec: Math.max(0, Number(patch.recordDurationSec) || 0),
-      liveFps: Math.max(1, Math.min(240, Number(patch.liveFps) || 60)),
-      targetFps: Math.max(15, Math.min(240, Number(patch.targetFps) || liveState.targetFps || 60)),
+      liveFps: Math.max(1, Math.min(360, Number(patch.liveFps) || 60)),
+      targetFps: Math.max(15, Math.min(360, Number(patch.targetFps) || liveState.targetFps || 60)),
+      gameFps:
+        typeof patch.gameFps === 'number' && patch.gameFps > 0
+          ? Math.max(1, Math.min(360, Math.round(patch.gameFps)))
+          : null,
+      recFps:
+        typeof patch.recFps === 'number' && patch.recFps > 0
+          ? Math.max(1, Math.min(360, Math.round(patch.recFps)))
+          : null,
+      frameTimeMs:
+        typeof patch.frameTimeMs === 'number' && patch.frameTimeMs > 0
+          ? Number(patch.frameTimeMs.toFixed(1))
+          : 16.7,
+      fpsIsLiveMeasured: Boolean(patch.fpsIsLiveMeasured),
+      fpsBadgeLabel:
+        typeof patch.fpsBadgeLabel === 'string' ? patch.fpsBadgeLabel.slice(0, 36) : '',
+      droppedFrames: Math.max(0, Math.round(Number(patch.droppedFrames) || 0)),
+      remainingDiskTimeLabel:
+        typeof patch.remainingDiskTimeLabel === 'string'
+          ? patch.remainingDiskTimeLabel.slice(0, 32)
+          : '',
       gameName: typeof patch.gameName === 'string' ? patch.gameName.slice(0, 80) : '',
       hudEnabled: Boolean(patch.hudEnabled),
       hudCorner:
@@ -2868,10 +2934,7 @@ function setupIpcHandlers() {
         patch.hudCorner === 'bottom-right'
           ? patch.hudCorner
           : 'top-right',
-      hudOpacity:
-        typeof patch.hudOpacity === 'number'
-          ? Math.max(0.3, Math.min(1, patch.hudOpacity))
-          : 0.92,
+      hudOpacity: Math.max(0.35, Math.min(1, normOpacity)),
       hudShowFps: patch.hudShowFps !== false,
       hudShowTimer: patch.hudShowTimer !== false,
       hudShowGameName: patch.hudShowGameName !== false,
@@ -4040,7 +4103,7 @@ function setupIpcHandlers() {
               } else if (k === 'fps') {
                 const n = Number.parseFloat(v);
                 if (Number.isFinite(n) && n > 0 && activeGpuCaptureFpsTracker.lastFrames === 0) {
-                  activeGpuCaptureStats.fps = Math.min(attemptTargetFps, Math.max(1, Math.round(n)));
+                  activeGpuCaptureStats.fps = Math.min(360, Math.max(1, Math.round(n)));
                 }
               } else if (k === 'out_time_us' || k === 'out_time_ms') {
                 const us = Number.parseInt(v, 10);
@@ -4068,22 +4131,18 @@ function setupIpcHandlers() {
                     activeGpuCaptureFpsTracker.lastFrames = n;
                     activeGpuCaptureFpsTracker.lastTs = now;
                     activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
-                  } else if (wallDt >= 0.85) {
-                    let measured = (n - activeGpuCaptureFpsTracker.lastFrames) / wallDt;
-                    if (
-                      Math.abs(measured - attemptTargetFps) <= attemptTargetFps * 0.04 &&
-                      (activeGpuCaptureStats.speed === 0 || activeGpuCaptureStats.speed >= 0.96)
-                    ) {
-                      measured = attemptTargetFps;
-                    }
-                    const prevReportedFps = activeGpuCaptureStats.fps;
-                    activeGpuCaptureFpsTracker.instFps = Math.max(1, Math.min(240, Math.round(measured)));
+                  } else if (wallDt >= 0.38) {
+                    const measured = (n - activeGpuCaptureFpsTracker.lastFrames) / wallDt;
+                    const smoothed =
+                      activeGpuCaptureFpsTracker.instFps > 0
+                        ? measured * 0.72 + activeGpuCaptureFpsTracker.instFps * 0.28
+                        : measured;
+                    activeGpuCaptureFpsTracker.instFps = Math.max(1, Math.min(360, Math.round(smoothed)));
                     activeGpuCaptureFpsTracker.lastFrames = n;
                     activeGpuCaptureFpsTracker.lastTs = now;
                     activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
                     activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
                     if (
-                      activeGpuCaptureStats.fps !== prevReportedFps &&
                       hudWindow &&
                       !hudWindow.isDestroyed() &&
                       hudWindow.isVisible()

@@ -181,7 +181,10 @@ import {
   buildNativeRecordingPlaybackUrl,
   shouldUseDirectDisplayPassthrough,
 } from './utils/recordingPipeline';
-import { resolveActiveSimplePresetId } from './utils/smartPresets';
+import {
+  computeRemainingRecordingTimeLabel,
+  resolveActiveSimplePresetId,
+} from './utils/smartPresets';
 import {
   addScene,
   addSceneObject,
@@ -234,7 +237,9 @@ import {
 import {
   resolveAuthoritativeHudFps,
   resolveAuthoritativeRecordingFps,
+  resolveHudFpsTelemetry,
 } from './utils/captureStability';
+import { analyze16x9Compliance } from './utils/widescreen16x9';
 import {
   buildNativeGpuStreamPlan,
   computeReconnectDecision,
@@ -675,12 +680,14 @@ export default function App() {
   const startRecordingNowRef = useRef<() => Promise<void>>(async () => {});
   const [liveEncoderStats, setLiveEncoderStats] = useState<{
     fps: number;
+    sourceFps?: number;
     frames: number;
     droppedFrames: number;
     bitrateKbps: number;
     speed?: number;
     encodeQueueSize?: number;
-  }>({ fps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
+  }>({ fps: 0, sourceFps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
+  const [liveCaptureFps, setLiveCaptureFps] = useState<number>(0);
   const nativeReplayActiveRef = useRef(false);
 
   // Show Promo Landing Page on clean root `/`; go directly into Studio on ?studio=1, ?companion=1, or native Electron shell
@@ -987,10 +994,10 @@ export default function App() {
     ]
   );
 
-  // Poll authoritative hardware encoder telemetry at 1 Hz while recording (100% decoupled from throttled/paused preview!)
+  // Poll authoritative hardware encoder telemetry at 2 Hz (500ms) while recording (100% decoupled from throttled/paused preview!)
   useEffect(() => {
     if (!isRecording) {
-      setLiveEncoderStats({ fps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
+      setLiveEncoderStats({ fps: 0, sourceFps: 0, frames: 0, droppedFrames: 0, bitrateKbps: 0 });
       return;
     }
     let cancelled = false;
@@ -1003,6 +1010,7 @@ export default function App() {
           if (!cancelled && st?.ok) {
             setLiveEncoderStats({
               fps: st.fps || 0,
+              sourceFps: mediaEngineRef.current?.getLiveCaptureFps() || 0,
               frames: st.frames || 0,
               droppedFrames: st.droppedFrames || 0,
               bitrateKbps: st.bitrateKbps || 0,
@@ -1032,6 +1040,7 @@ export default function App() {
       if (!cancelled && wc) {
         setLiveEncoderStats({
           fps: wc.encodedFps || 0,
+          sourceFps: wc.sourceFps || mediaEngineRef.current?.getLiveCaptureFps() || 0,
           frames: wc.encodedFrames || 0,
           droppedFrames: wc.droppedFrames || 0,
           bitrateKbps: 0,
@@ -1042,12 +1051,27 @@ export default function App() {
     void poll();
     const timer = window.setInterval(() => {
       void poll();
-    }, 1000);
+    }, 500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, [isRecording]);
+
+  // Sample real-time incoming Game / Display capture FPS at 2 Hz (500ms) while capturing, streaming, or recording
+  useEffect(() => {
+    if (!displayLive && !isRecording && !isLive) {
+      setLiveCaptureFps(0);
+      return;
+    }
+    const sample = () => {
+      const measured = mediaEngineRef.current?.getLiveCaptureFps() || 0;
+      setLiveCaptureFps(measured);
+    };
+    sample();
+    const timer = window.setInterval(sample, 500);
+    return () => window.clearInterval(timer);
+  }, [displayLive, isRecording, isLive]);
 
   // Enumerate PC monitors on native desktop for multi-monitor DXGI ddagrab (`output_idx`) targeting
   useEffect(() => {
@@ -4857,6 +4881,32 @@ export default function App() {
     [flashStatus]
   );
 
+  const effectiveIncomingCaptureFps =
+    (liveEncoderStats.sourceFps && liveEncoderStats.sourceFps > 0
+      ? liveEncoderStats.sourceFps
+      : 0) ||
+    liveCaptureFps ||
+    mediaEngineRef.current?.getLiveCaptureFps() ||
+    0;
+
+  const hudFpsTelemetry = resolveHudFpsTelemetry({
+    isRecording,
+    isPaused,
+    isLive,
+    targetFps: state.settings.fps,
+    webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
+    webCodecsSourceFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.sourceFps || 0,
+    nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
+    liveStreamFps: liveStats?.fps || streamConfig.fps,
+    liveCaptureStreamFps: effectiveIncomingCaptureFps,
+    previewCanvasFps: studioLiveFps,
+    isDirectOrNativeCapture: Boolean(
+      nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
+    ),
+    hasLiveVideoSource: displayLive || cameraLive,
+    recordDurationSec,
+  });
+
   const authoritativeHudFps = resolveAuthoritativeHudFps({
     isRecording,
     isLive,
@@ -4864,7 +4914,7 @@ export default function App() {
     webCodecsEncodedFps: nativeGpuCaptureRef.current.active ? 0 : liveEncoderStats.fps,
     nativeFfmpegFps: nativeGpuCaptureRef.current.active ? liveEncoderStats.fps : 0,
     liveStreamFps: liveStats?.fps || streamConfig.fps,
-    liveCaptureStreamFps: mediaEngineRef.current?.getLiveCaptureFps() || 0,
+    liveCaptureStreamFps: effectiveIncomingCaptureFps,
     previewCanvasFps: studioLiveFps,
     isDirectOrNativeCapture: Boolean(
       nativeGpuCaptureRef.current.active || mediaEngineRef.current?.isUsingDirectPassthrough()
@@ -5118,13 +5168,25 @@ export default function App() {
     ]
   );
 
+  const remainingDiskTimeForHud = useMemo(() => {
+    const mbPerMin = Math.max(1, (state.settings.videoBitrateKbps * 60) / 8000);
+    return computeRemainingRecordingTimeLabel(availableStorageBytes, mbPerMin);
+  }, [availableStorageBytes, state.settings.videoBitrateKbps]);
+
   const { detectedDesktopGame } = useNativeDesktopBridge({
     syncState: {
       isRecording,
       isPaused,
       isLive,
       recordDurationSec,
-      liveFps: authoritativeHudFps,
+      liveFps: hudFpsTelemetry.displayFps,
+      gameFps: hudFpsTelemetry.gameFps,
+      recFps: hudFpsTelemetry.recFps,
+      frameTimeMs: hudFpsTelemetry.frameTimeMs,
+      fpsIsLiveMeasured: hudFpsTelemetry.isLiveMeasured,
+      fpsBadgeLabel: hudFpsTelemetry.badgeLabel,
+      droppedFrames: liveEncoderStats.droppedFrames,
+      remainingDiskTimeLabel: remainingDiskTimeForHud || '',
       targetFps: state.settings.fps,
       gameName: lastDesktopDetectedGameRef.current || state.settings.activeGameName,
       hudEnabled: state.settings.privateHud.enabled,
@@ -5620,7 +5682,22 @@ export default function App() {
           isVisible={activeTab === 'studio'}
           isRecording={isRecording}
           isNativeGpuRecording={isRecording && nativeGpuCaptureRef.current.active}
-          authoritativeHudFps={authoritativeHudFps}
+          authoritativeHudFps={hudFpsTelemetry.displayFps}
+          hudFpsTelemetry={hudFpsTelemetry}
+          onLock16x9Resolution={() => {
+            const info = analyze16x9Compliance(resolvedOutputRes.width, resolvedOutputRes.height);
+            const target = info.nearest16x9;
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                resolution: target.resolutionId,
+                customWidth: target.width,
+                customHeight: target.height,
+              },
+            }));
+            flashStatus(`Locked output to ${target.label} (16:9 Widescreen)`);
+          }}
           isPaused={isPaused}
           recordDurationSec={recordDurationSec}
           recordedBytes={recordedBytes}

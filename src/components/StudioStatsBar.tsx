@@ -8,6 +8,10 @@ import { formatBytes, formatTimecode } from '../utils/studioLogic';
 interface StudioStatsBarProps {
   liveFps: number;
   targetFps: number;
+  gameFps?: number | null;
+  recFps?: number | null;
+  fpsIsLiveMeasured?: boolean;
+  aspectRatioLabel?: string;
   resolutionShort: string;
   codecLabel: string;
   captureModeLabel?: string;
@@ -32,6 +36,10 @@ interface StudioStatsBarProps {
 export function StudioStatsBar({
   liveFps,
   targetFps,
+  gameFps = null,
+  recFps = null,
+  fpsIsLiveMeasured = true,
+  aspectRatioLabel = '16:9',
   resolutionShort,
   codecLabel,
   captureModeLabel = 'Zero-Copy GPU',
@@ -58,7 +66,6 @@ export function StudioStatsBar({
     availableStorageBytes,
     mbPerMinute
   );
-  const frameTimeMs = liveFps > 0 ? (1000 / Math.max(liveFps, 1)).toFixed(1) : '16.7';
   const viewerPart = viewerSnapshot?.isLive
     ? `${formatViewerCount(viewerSnapshot.viewerCount)} watching`
     : isLive
@@ -94,6 +101,25 @@ export function StudioStatsBar({
     networkDroppedFrames: isLive ? liveStats?.droppedFrames ?? 0 : 0,
   });
 
+  const hasDistinctHighRefreshGameFps =
+    typeof gameFps === 'number' &&
+    gameFps > 0 &&
+    typeof recFps === 'number' &&
+    recFps > 0 &&
+    Math.abs(gameFps - recFps) >= 4;
+
+  const primaryMeasuredFps =
+    typeof gameFps === 'number' && gameFps > 0 && !isRecording
+      ? gameFps
+      : typeof recFps === 'number' && recFps > 0 && isRecording
+        ? recFps
+        : liveFps;
+
+  const activeFrameTimeBase =
+    typeof gameFps === 'number' && gameFps > 0 ? gameFps : primaryMeasuredFps;
+  const frameTimeMs =
+    activeFrameTimeBase > 0 ? (1000 / Math.max(activeFrameTimeBase, 1)).toFixed(1) : '16.7';
+
   if (compact) {
     return (
       <div
@@ -101,12 +127,24 @@ export function StudioStatsBar({
         data-testid="studio-performance-strip"
         className="px-3 pb-2 flex justify-center shrink-0"
       >
-        <div className="w-full max-w-[960px] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-xl bg-[#0C0C0F] border border-white/[0.06] text-[10.5px] text-[#A1A1AA] overflow-hidden">
+        <div className="w-full max-w-[1200px] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-xl bg-[#0C0C0F] border border-white/[0.06] text-[10.5px] text-[#A1A1AA] overflow-hidden">
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1 font-mono tabular-nums whitespace-nowrap min-w-0">
-            <span>
-              <span className="text-[#71717A] font-sans mr-1">FPS</span>
+            <span data-testid="statsbar-fps-readout">
+              <span className="text-[#71717A] font-sans mr-1">
+                {!fpsIsLiveMeasured && !isRecording && !isLive
+                  ? 'FPS Cap'
+                  : hasDistinctHighRefreshGameFps
+                    ? 'Game / Rec'
+                    : isRecording
+                      ? 'Rec FPS'
+                      : 'Live FPS'}
+              </span>{' '}
               <span className="text-[#FAFAFA] font-medium">
-                {liveFps.toFixed(0)}/{targetFps}
+                {!fpsIsLiveMeasured && !isRecording && !isLive
+                  ? `${targetFps}`
+                  : hasDistinctHighRefreshGameFps
+                    ? `${Math.round(gameFps!)} / ${Math.round(recFps!)}`
+                    : `${Math.round(primaryMeasuredFps)}/${targetFps}`}
               </span>
             </span>
             <span className="text-white/15" aria-hidden="true">·</span>
@@ -136,7 +174,7 @@ export function StudioStatsBar({
               </span>
             ) : (
               <span className="text-[#71717A]">
-                {resolutionShort} · {codecLabel} · {diskText}
+                {resolutionShort} {aspectRatioLabel} · {codecLabel} · {diskText}
                 {remainingTimeLabel ? ` (${remainingTimeLabel})` : ''}
               </span>
             )}

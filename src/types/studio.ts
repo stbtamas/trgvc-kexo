@@ -306,6 +306,7 @@ export interface SceneSource {
   settings: {
     // Display / Camera / Guest Cam
     demoMode?: 'code-editor' | 'presentation' | 'webcam-photo' | 'backdrop';
+    aspectFitMode?: 'contain' | 'cover' | 'stretch';
     cameraSlot?: CameraSlot;
     cameraShape?: FacecamShape;
     cameraBorderStyle?: FacecamBorderStyle;

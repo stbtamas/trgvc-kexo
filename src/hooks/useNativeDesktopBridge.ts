@@ -10,6 +10,13 @@ export interface NativeDesktopSyncState {
   recordDurationSec: number;
   liveFps: number;
   targetFps?: number;
+  gameFps?: number | null;
+  recFps?: number | null;
+  frameTimeMs?: number;
+  fpsIsLiveMeasured?: boolean;
+  fpsBadgeLabel?: string;
+  droppedFrames?: number;
+  remainingDiskTimeLabel?: string;
   gameName: string;
   hudEnabled: boolean;
   hudCorner: string;
@@ -492,6 +499,13 @@ export function useNativeDesktopBridge({
     syncState.isRecording,
     syncState.liveFps,
     syncState.targetFps,
+    syncState.gameFps,
+    syncState.recFps,
+    syncState.frameTimeMs,
+    syncState.fpsIsLiveMeasured,
+    syncState.fpsBadgeLabel,
+    syncState.droppedFrames,
+    syncState.remainingDiskTimeLabel,
     syncState.micMuted,
     syncState.privacyShieldActive,
     syncState.recordDurationSec,

@@ -17,6 +17,7 @@ import {
   type ObsNvencProfileId,
 } from './obsArchitecture';
 import type { StreamDestinationConfig } from './livestreamEngine';
+import { buildFfmpeg16x9CpuScaleFilter } from './widescreen16x9';
 
 export interface NativeMonitorInfo {
   index: number;
@@ -165,8 +166,16 @@ export function buildDdagrabFilterGraph(opts: {
   }
 
   // Safe DXGI hardware capture + fast async DMA download for AMD AMF, Intel QSV, HDR tone-mapping, or Tier 2 DXGI Safe Mode
+  // Automatically preserves 16:9 aspect ratio with clean centered letterboxing when capturing 21:9 or 16:10 monitors!
+  const cpuScaleExpr = buildFfmpeg16x9CpuScaleFilter({
+    targetWidth: safeW,
+    targetHeight: safeH,
+    sourceWidth: opts.sourceWidth,
+    sourceHeight: opts.sourceHeight,
+    flags: 'fast_bilinear',
+  });
   return {
-    filterGraph: `${ddaSrc},hwdownload,format=${ddaFmt},scale=${safeW}:${safeH}:flags=fast_bilinear${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
+    filterGraph: `${ddaSrc},hwdownload,format=${ddaFmt},${cpuScaleExpr}${hdrSuffix},format=${opts.pixelFormat},setpts=PTS-STARTPTS[${outLabel}]`,
     usesGpuVramScaling: false,
     staysInVram: false,
     usesCudaDerive: false,
@@ -366,7 +375,7 @@ export function buildNativeGpuStreamPlan(opts: {
     '-progress',
     'pipe:1',
     '-stats_period',
-    '1.0',
+    '0.5',
   ];
 
   let usesGpuVramScaling = false;

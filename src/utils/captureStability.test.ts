@@ -7,6 +7,7 @@ import {
   parseFfmpegProgressBlock,
   resolveAuthoritativeHudFps,
   resolveAuthoritativeRecordingFps,
+  resolveHudFpsTelemetry,
   shouldBypassWebAudioForGameTrack,
 } from './captureStability';
 
@@ -204,7 +205,7 @@ test('resolveAuthoritativeHudFps reports real capture/encoder FPS across recordi
     60
   );
 
-  // Previewing captured game before pressing Record: incoming stream is 60 FPS while preview canvas eco-throttles to 30 FPS -> HUD shows 60 FPS
+  // Previewing captured game before pressing Record: incoming stream is 144 FPS -> HUD shows real 144 FPS!
   assert.equal(
     resolveAuthoritativeHudFps({
       isRecording: false,
@@ -212,13 +213,13 @@ test('resolveAuthoritativeHudFps reports real capture/encoder FPS across recordi
       targetFps: 60,
       webCodecsEncodedFps: 0,
       nativeFfmpegFps: 0,
-      liveCaptureStreamFps: 60,
+      liveCaptureStreamFps: 144,
       previewCanvasFps: 30,
       isDirectOrNativeCapture: false,
       hasLiveVideoSource: true,
       recordDurationSec: 0,
     }),
-    60
+    144
   );
 
   // Idle Studio with no capture active -> HUD shows configured targetFps (60) instead of 4 FPS power-save redraw
@@ -238,3 +239,83 @@ test('resolveAuthoritativeHudFps reports real capture/encoder FPS across recordi
     60
   );
 });
+
+test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+Rec FPS, and idle FPS Cap', () => {
+  // 1. Idle with NO active game capture: marks isLiveMeasured=false and shows "60 FPS Cap"
+  const idleNoStream = resolveHudFpsTelemetry({
+    isRecording: false,
+    isLive: false,
+    targetFps: 60,
+    webCodecsEncodedFps: 0,
+    nativeFfmpegFps: 0,
+    liveCaptureStreamFps: 0,
+    previewCanvasFps: 4,
+    isDirectOrNativeCapture: false,
+    hasLiveVideoSource: false,
+    recordDurationSec: 0,
+  });
+  assert.equal(idleNoStream.isLiveMeasured, false);
+  assert.equal(idleNoStream.gameFps, null);
+  assert.equal(idleNoStream.badgeLabel, '60 FPS Cap');
+  assert.equal(idleNoStream.statusTone, 'idle');
+
+  // 2. Gaming at 144 FPS before pressing Record: shows real 144 FPS + 6.9 ms frame time!
+  const inGame144 = resolveHudFpsTelemetry({
+    isRecording: false,
+    isLive: false,
+    targetFps: 60,
+    webCodecsEncodedFps: 0,
+    nativeFfmpegFps: 0,
+    liveCaptureStreamFps: 144,
+    previewCanvasFps: 30,
+    isDirectOrNativeCapture: false,
+    hasLiveVideoSource: true,
+    recordDurationSec: 0,
+  });
+  assert.equal(inGame144.isLiveMeasured, true);
+  assert.equal(inGame144.displayFps, 144);
+  assert.equal(inGame144.gameFps, 144);
+  assert.equal(inGame144.frameTimeMs, 6.9);
+  assert.equal(inGame144.badgeLabel, '144 FPS');
+
+  // 3. Gaming at 165 FPS while recording 60 FPS: displays BOTH 165 Game FPS and 60 Rec FPS!
+  const recDual = resolveHudFpsTelemetry({
+    isRecording: true,
+    isLive: false,
+    targetFps: 60,
+    webCodecsEncodedFps: 60,
+    webCodecsSourceFps: 165,
+    nativeFfmpegFps: 0,
+    liveCaptureStreamFps: 165,
+    previewCanvasFps: 4,
+    isDirectOrNativeCapture: true,
+    hasLiveVideoSource: true,
+    recordDurationSec: 25,
+  });
+  assert.equal(recDual.isLiveMeasured, true);
+  assert.equal(recDual.displayFps, 165);
+  assert.equal(recDual.gameFps, 165);
+  assert.equal(recDual.recFps, 60);
+  assert.equal(recDual.badgeLabel, '165 FPS · 60 REC');
+  assert.equal(recDual.statusTone, 'healthy');
+
+  // 4. Native GPU FFmpeg recording dip to 44 FPS during heavy scene: reports real 44 FPS warning honestly
+  const recDip = resolveHudFpsTelemetry({
+    isRecording: true,
+    isLive: false,
+    targetFps: 60,
+    webCodecsEncodedFps: 0,
+    nativeFfmpegFps: 44,
+    liveCaptureStreamFps: 0,
+    previewCanvasFps: 0,
+    isDirectOrNativeCapture: true,
+    hasLiveVideoSource: false,
+    recordDurationSec: 18,
+  });
+  assert.equal(recDip.isLiveMeasured, true);
+  assert.equal(recDip.displayFps, 44);
+  assert.equal(recDip.recFps, 44);
+  assert.equal(recDip.badgeLabel, '44 FPS REC');
+  assert.equal(recDip.statusTone, 'warn');
+});
+

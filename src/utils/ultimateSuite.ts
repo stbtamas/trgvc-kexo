@@ -20,6 +20,7 @@ import {
   resolveHybridMp4Config,
   type ObsNvencProfileId,
 } from './obsArchitecture';
+import { buildFfmpeg16x9CpuScaleFilter } from './widescreen16x9';
 
 /* =========================================================================
  * 1. NATIVE GPU DIRECT CAPTURE ENGINE (Windows Graphics Capture / AV1 / HEVC 10-bit)
@@ -169,7 +170,7 @@ export function buildNativeGpuCapturePlan(opts: {
     '-progress',
     'pipe:1',
     '-stats_period',
-    '1.0',
+    '0.5',
     '-y',
   ];
 
@@ -235,6 +236,13 @@ export function buildNativeGpuCapturePlan(opts: {
     const gdiW = safeW > 1920 ? 1920 : safeW;
     const gdiH = safeW > 1920 ? Math.round((safeH * 1920) / safeW) & ~1 : safeH;
     const gdiFps = Math.min(60, safeFps);
+    const gdiScaleExpr = buildFfmpeg16x9CpuScaleFilter({
+      targetWidth: gdiW,
+      targetHeight: gdiH,
+      sourceWidth: opts.sourceWidth,
+      sourceHeight: opts.sourceHeight,
+      flags: 'fast_bilinear',
+    });
     args.push(
       '-thread_queue_size',
       '2048',
@@ -249,7 +257,7 @@ export function buildNativeGpuCapturePlan(opts: {
       '-i',
       'desktop',
       '-vf',
-      `scale=${gdiW}:${gdiH}:flags=fast_bilinear${hdrFilterSuffix},format=${pixelFormat},setpts=PTS-STARTPTS`
+      `${gdiScaleExpr}${hdrFilterSuffix},format=${pixelFormat},setpts=PTS-STARTPTS`
     );
     if (audioPlan.trackCount > 0) {
       args.push('-map', `${videoInputIndex}:v:0`);

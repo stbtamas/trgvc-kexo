@@ -10,6 +10,11 @@ import {
   VirtualBgMode,
 } from '../types/studio';
 import { getTrgvcTemplateMeta, TRGVC_ACCENT_SWATCHES, TRGVC_SCENE_TEMPLATES } from '../utils/trgvcScenes';
+import {
+  compute16x9SnapTransform,
+  SourceAspectMode,
+  WidescreenPipPresetId,
+} from '../utils/widescreen16x9';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SourceInspectorProps {
@@ -366,6 +371,105 @@ export function SourceInspector({
             </div>
           </div>
         )}
+
+        {/* 16:9 Widescreen Quick Layout & Aspect Scaling */}
+        <div className="space-y-2.5 pb-1" data-testid="inspector-16x9-controls">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#A1A1AA] font-medium">16:9 Quick Layout</span>
+            <span className="font-mono text-[#71717A] tabular-nums">
+              {Math.round(source.transform.width)}×{Math.round(source.transform.height)}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {(
+              [
+                { id: 'full-16x9', label: 'Full' },
+                { id: 'pip-top-left', label: 'TL' },
+                { id: 'pip-top-right', label: 'TR' },
+                { id: 'pip-bottom-left', label: 'BL' },
+                { id: 'pip-bottom-right', label: 'BR' },
+              ] as { id: WidescreenPipPresetId; label: string }[]
+            ).map((preset) => {
+              const target = compute16x9SnapTransform(
+                preset.id,
+                source.kind,
+                BASE_WIDTH,
+                BASE_HEIGHT
+              );
+              const isSnapped =
+                Math.abs(source.transform.x - target.x) <= 2 &&
+                Math.abs(source.transform.y - target.y) <= 2 &&
+                Math.abs(source.transform.width - target.width) <= 2 &&
+                Math.abs(source.transform.height - target.height) <= 2;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`snap-16x9-${preset.id}`}
+                  title={
+                    preset.id === 'full-16x9'
+                      ? 'Snap to Full 16:9 Canvas (1920×1080)'
+                      : `Snap 16:9 PiP to ${preset.id.replace('pip-', '').replace('-', ' ')}`
+                  }
+                  onClick={() => updateTransform(target)}
+                  className={`px-1.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    isSnapped
+                      ? 'bg-[#FAFAFA] border-[#FAFAFA] text-[#09090B] font-semibold'
+                      : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA] hover:border-white/20'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(source.kind === 'display' || source.kind === 'camera' || source.kind === 'guest') && (
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#A1A1AA]">16:9 Aspect Scaling</span>
+                <span className="font-mono text-[10px] text-[#71717A]">
+                  {(source.settings.aspectFitMode ||
+                    (source.kind === 'display' ? 'contain' : 'cover')) === 'contain'
+                    ? 'No Stretch'
+                    : (source.settings.aspectFitMode ||
+                          (source.kind === 'display' ? 'contain' : 'cover')) === 'cover'
+                      ? 'Center Crop'
+                      : '4:3 Stretch'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'contain', label: '16:9 Fit' },
+                    { id: 'cover', label: '16:9 Fill' },
+                    { id: 'stretch', label: 'Stretch' },
+                  ] as { id: SourceAspectMode; label: string }[]
+                ).map((opt) => {
+                  const currentMode =
+                    source.settings.aspectFitMode ||
+                    (source.kind === 'display' ? 'contain' : 'cover');
+                  const active = currentMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`aspect-fit-${opt.id}`}
+                      onClick={() => updateSettings({ aspectFitMode: opt.id })}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                          : 'bg-[#0D0D10] border-white/[0.08] text-[#A1A1AA] hover:text-[#FAFAFA]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Transform coordinates */}
         <div className="grid grid-cols-2 gap-2">

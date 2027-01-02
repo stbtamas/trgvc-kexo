@@ -259,10 +259,10 @@ export function resolveAuthoritativeRecordingFps(opts: {
   liveCaptureStreamFps?: number;
   hasLiveVideoSource?: boolean;
 }): number {
-  const safeTarget = Math.max(24, Math.min(240, Math.round(opts.targetFps || 60)));
+  const safeTarget = Math.max(24, Math.min(360, Math.round(opts.targetFps || 60)));
   const captureFps = Math.max(0, Math.round(opts.liveCaptureStreamFps || 0));
   if (!opts.isRecording) {
-    if (captureFps > 0) return Math.min(240, captureFps);
+    if (captureFps > 0) return Math.min(360, captureFps);
     return safeTarget;
   }
   if (opts.nativeFfmpegFps > 0) {
@@ -285,21 +285,34 @@ export function resolveAuthoritativeRecordingFps(opts: {
   return safeTarget;
 }
 
-/**
- * Resolves the live FPS displayed across all HUDs (in-app PrivateGameHud, Native Electron HUD,
- * Floating PiP HUD, and Windows Companion HUD).
- *
- * - While recording: uses authoritative hardware encoder FPS (Native FFmpeg / WebCodecs / live capture stream).
- * - While live streaming: uses active stream encoder FPS.
- * - While previewing a captured game (`displayLive` with measured `liveCaptureStreamFps > 0`): displays the
- *   actual incoming game stream FPS (e.g. 60 / 120 FPS) rather than the eco-throttled preview canvas rate.
- * - While idle with no active capture stream: displays `targetFps` cleanly.
- */
-export function resolveAuthoritativeHudFps(opts: {
+export interface HudFpsTelemetry {
+  /** Primary FPS readout shown prominently on the HUD (real Game FPS if uncapped stream is active, else live Rec/Target FPS) */
+  displayFps: number;
+  /** Real measured incoming game stream FPS (uncapped up to 360 Hz) when a live capture feed is active */
+  gameFps: number | null;
+  /** Real measured hardware encoder output FPS while recording or live streaming */
+  recFps: number | null;
+  /** Configured recording target FPS */
+  targetFps: number;
+  /** Real-time frame interval in milliseconds corresponding to displayFps */
+  frameTimeMs: number;
+  /** True when displayFps comes from real live frame measurements rather than an idle static cap */
+  isLiveMeasured: boolean;
+  /** Human-readable HUD FPS string (e.g. "144 FPS · 60 REC", "144 FPS", "59 FPS REC", or "60 FPS Cap") */
+  badgeLabel: string;
+  /** Short compact HUD FPS string */
+  compactLabel: string;
+  /** Health indicator for color-coding without relying on color alone */
+  statusTone: 'healthy' | 'warn' | 'critical' | 'idle';
+}
+
+export interface ResolveHudFpsOptions {
   isRecording: boolean;
+  isPaused?: boolean;
   isLive: boolean;
   targetFps: number;
   webCodecsEncodedFps: number;
+  webCodecsSourceFps?: number;
   nativeFfmpegFps: number;
   liveStreamFps?: number;
   liveCaptureStreamFps?: number;
@@ -307,8 +320,141 @@ export function resolveAuthoritativeHudFps(opts: {
   isDirectOrNativeCapture: boolean;
   hasLiveVideoSource: boolean;
   recordDurationSec: number;
-}): number {
-  const safeTarget = Math.max(24, Math.min(240, Math.round(opts.targetFps || 60)));
+}
+
+/**
+ * Resolves full real-time In-Game & Recording FPS telemetry for all HUDs:
+ * - Never masks real high-refresh gameplay (e.g. 120 / 144 / 165 / 240 FPS) behind a static 60 FPS cap.
+ * - Reports both live In-Game FPS and Recording Encoder FPS when gaming above the recording target rate.
+ * - Clearly marks idle state ("60 FPS Cap") when no game capture stream is active so static targets are never mistaken for live FPS.
+ */
+export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTelemetry {
+  const safeTarget = Math.max(24, Math.min(360, Math.round(opts.targetFps || 60)));
+  const rawSourceFps = Math.max(
+    0,
+    Math.round(opts.webCodecsSourceFps || 0),
+    opts.hasLiveVideoSource ? Math.round(opts.liveCaptureStreamFps || 0) : 0
+  );
+  const gameFps = rawSourceFps > 0 ? Math.min(360, rawSourceFps) : null;
+  const activeRecording = Boolean(opts.isRecording && !opts.isPaused);
+
+  if (activeRecording) {
+    const measuredEncoderFps =
+      opts.nativeFfmpegFps > 0
+        ? Math.min(360, Math.round(opts.nativeFfmpegFps))
+        : opts.webCodecsEncodedFps > 0
+          ? Math.min(360, Math.round(opts.webCodecsEncodedFps))
+          : 0;
+
+    const recFps =
+      measuredEncoderFps > 0
+        ? measuredEncoderFps
+        : resolveAuthoritativeRecordingFps({
+            isRecording: true,
+            targetFps: safeTarget,
+            webCodecsEncodedFps: opts.webCodecsEncodedFps,
+            nativeFfmpegFps: opts.nativeFfmpegFps,
+            previewCanvasFps: opts.previewCanvasFps,
+            isDirectOrNativeCapture: opts.isDirectOrNativeCapture,
+            recordDurationSec: opts.recordDurationSec,
+            liveCaptureStreamFps: opts.liveCaptureStreamFps,
+            hasLiveVideoSource: opts.hasLiveVideoSource,
+          });
+
+    const isLiveMeasured = measuredEncoderFps > 0 || gameFps !== null;
+    const hasDistinctHighHzGame = gameFps !== null && Math.abs(gameFps - recFps) >= 4;
+    const displayFps = hasDistinctHighHzGame && gameFps !== null ? gameFps : recFps;
+    const frameTimeMs = Number((1000 / Math.max(1, displayFps)).toFixed(1));
+    const ratio = recFps / Math.max(1, safeTarget);
+    const statusTone: HudFpsTelemetry['statusTone'] =
+      ratio >= 0.88 ? 'healthy' : ratio >= 0.65 ? 'warn' : 'critical';
+
+    const badgeLabel = hasDistinctHighHzGame
+      ? `${gameFps} FPS · ${recFps} REC`
+      : `${recFps} FPS REC`;
+    const compactLabel = hasDistinctHighHzGame ? `${gameFps}/${recFps} FPS` : `${recFps} FPS`;
+
+    return {
+      displayFps,
+      gameFps,
+      recFps,
+      targetFps: safeTarget,
+      frameTimeMs,
+      isLiveMeasured,
+      badgeLabel,
+      compactLabel,
+      statusTone,
+    };
+  }
+
+  if (opts.isRecording && opts.isPaused) {
+    const displayFps = gameFps ?? safeTarget;
+    const isLiveMeasured = gameFps !== null;
+    return {
+      displayFps,
+      gameFps,
+      recFps: 0,
+      targetFps: safeTarget,
+      frameTimeMs: Number((1000 / Math.max(1, displayFps)).toFixed(1)),
+      isLiveMeasured,
+      badgeLabel: isLiveMeasured ? `${displayFps} FPS · PAUSED` : `PAUSED · ${safeTarget} Cap`,
+      compactLabel: isLiveMeasured ? `${displayFps} FPS` : `${safeTarget} Cap`,
+      statusTone: isLiveMeasured ? 'healthy' : 'idle',
+    };
+  }
+
+  if (opts.isLive) {
+    const streamFps = Math.round(opts.liveStreamFps || 0);
+    const recFps = streamFps > 0 ? Math.min(360, streamFps) : safeTarget;
+    const hasDistinctGame = gameFps !== null && Math.abs(gameFps - recFps) >= 4;
+    const displayFps = hasDistinctGame && gameFps !== null ? gameFps : recFps;
+    const ratio = recFps / Math.max(1, safeTarget);
+    return {
+      displayFps,
+      gameFps,
+      recFps,
+      targetFps: safeTarget,
+      frameTimeMs: Number((1000 / Math.max(1, displayFps)).toFixed(1)),
+      isLiveMeasured: streamFps > 0 || gameFps !== null,
+      badgeLabel: hasDistinctGame ? `${gameFps} FPS · ${recFps} LIVE` : `${recFps} FPS LIVE`,
+      compactLabel: hasDistinctGame ? `${gameFps}/${recFps} FPS` : `${recFps} FPS`,
+      statusTone: ratio >= 0.88 ? 'healthy' : ratio >= 0.65 ? 'warn' : 'critical',
+    };
+  }
+
+  if (gameFps !== null) {
+    const ratio = gameFps / Math.max(1, Math.min(60, safeTarget));
+    return {
+      displayFps: gameFps,
+      gameFps,
+      recFps: null,
+      targetFps: safeTarget,
+      frameTimeMs: Number((1000 / Math.max(1, gameFps)).toFixed(1)),
+      isLiveMeasured: true,
+      badgeLabel: `${gameFps} FPS`,
+      compactLabel: `${gameFps} FPS`,
+      statusTone: ratio >= 0.85 ? 'healthy' : ratio >= 0.55 ? 'warn' : 'critical',
+    };
+  }
+
+  return {
+    displayFps: safeTarget,
+    gameFps: null,
+    recFps: null,
+    targetFps: safeTarget,
+    frameTimeMs: Number((1000 / Math.max(1, safeTarget)).toFixed(1)),
+    isLiveMeasured: false,
+    badgeLabel: `${safeTarget} FPS Cap`,
+    compactLabel: `${safeTarget} Cap`,
+    statusTone: 'idle',
+  };
+}
+
+/**
+ * Resolves the live numeric FPS value across HUD consumers.
+ */
+export function resolveAuthoritativeHudFps(opts: ResolveHudFpsOptions): number {
+  const safeTarget = Math.max(24, Math.min(360, Math.round(opts.targetFps || 60)));
   if (opts.isRecording) {
     return resolveAuthoritativeRecordingFps({
       isRecording: true,
@@ -324,12 +470,13 @@ export function resolveAuthoritativeHudFps(opts: {
   }
   if (opts.isLive) {
     const streamFps = Math.round(opts.liveStreamFps || 0);
-    return streamFps > 0 ? Math.min(240, streamFps) : safeTarget;
+    return streamFps > 0 ? Math.min(360, streamFps) : safeTarget;
   }
   const captureFps = Math.round(opts.liveCaptureStreamFps || 0);
   if (opts.hasLiveVideoSource && captureFps > 0) {
-    return Math.min(240, captureFps);
+    return Math.min(360, captureFps);
   }
   return safeTarget;
 }
+
 

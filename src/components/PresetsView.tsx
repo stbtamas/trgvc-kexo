@@ -42,6 +42,7 @@ import {
   recommendPresetFromPcTest,
   resolveActiveSimplePresetId,
 } from '../utils/smartPresets';
+import { analyze16x9Compliance } from '../utils/widescreen16x9';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PresetsViewProps {
@@ -88,10 +89,10 @@ async function runQuickOpfsWriteTestMBps(): Promise<number | null> {
 }
 
 const SIMPLE_RES_CHOICES: Array<{ id: ResolutionId; label: string }> = [
-  { id: '1280x720', label: '720p HD' },
-  { id: '1920x1080', label: '1080p Full HD' },
-  { id: '2560x1440', label: '1440p 2K' },
-  { id: '3840x2160', label: '4K UHD' },
+  { id: '1280x720', label: '720p HD · 16:9' },
+  { id: '1920x1080', label: '1080p Full HD · 16:9' },
+  { id: '2560x1440', label: '1440p 2K · 16:9' },
+  { id: '3840x2160', label: '4K UHD · 16:9' },
 ];
 
 const SIMPLE_FPS_CHOICES = [
@@ -263,6 +264,10 @@ export function PresetsView({
   );
 
   const activeResolutionSpec = resolveOutputResolution(settings);
+  const active16x9Info = useMemo(
+    () => analyze16x9Compliance(activeResolutionSpec.width, activeResolutionSpec.height),
+    [activeResolutionSpec.height, activeResolutionSpec.width]
+  );
   const activeStorageEst = useMemo(
     () =>
       estimateStorageMetrics(
@@ -500,8 +505,33 @@ export function PresetsView({
               <span className="text-[#FAFAFA] font-semibold">
                 {activeResolutionSpec.width}×{activeResolutionSpec.height}
               </span>{' '}
+              ·{' '}
+              <span className={active16x9Info.isExact16x9 ? 'text-emerald-400' : 'text-amber-300'}>
+                {active16x9Info.ratioLabel}
+              </span>{' '}
               · {settings.fps} FPS · {(settings.videoBitrateKbps / 1000).toFixed(1)} Mbps
             </div>
+            {!active16x9Info.isExact16x9 && (
+              <button
+                type="button"
+                data-testid="presets-lock-16x9-btn"
+                onClick={() => {
+                  const target = active16x9Info.nearest16x9;
+                  const nextResId = target.resolutionId;
+                  setCustomRes(nextResId);
+                  setCustomWidth(target.width);
+                  setCustomHeight(target.height);
+                  onUpdateSettings({
+                    resolution: nextResId,
+                    customWidth: target.width,
+                    customHeight: target.height,
+                  });
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                Reset to 16:9 Widescreen
+              </button>
+            )}
             <button
               type="button"
               onClick={onGoToStudio}
@@ -584,6 +614,12 @@ export function PresetsView({
                 {settings.rateControl === 'CQP'
                   ? `CQP ${settings.cqLevel}`
                   : `${settings.rateControl} ${(settings.videoBitrateKbps / 1000).toFixed(0)} Mbps`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={active16x9Info.isExact16x9 ? 'text-emerald-400' : 'text-amber-300'}>
+                {active16x9Info.isExact16x9
+                  ? '16:9 Widescreen (No Stretch)'
+                  : `${active16x9Info.ratioLabel} Aspect`}
               </span>
             </div>
             <div className="flex items-center gap-x-2 text-[#D4D4D8]">

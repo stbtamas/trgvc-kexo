@@ -135,6 +135,8 @@ import {
   MatchEventKind,
   MultiActionMacro,
 } from '../utils/nextGenSuite';
+import type { HudFpsTelemetry } from '../utils/captureStability';
+import { analyze16x9Compliance } from '../utils/widescreen16x9';
 
 interface StudioViewProps {
   state: StudioState;
@@ -144,6 +146,8 @@ interface StudioViewProps {
   isRecording: boolean;
   isNativeGpuRecording?: boolean;
   authoritativeHudFps?: number;
+  hudFpsTelemetry?: HudFpsTelemetry | null;
+  onLock16x9Resolution?: () => void;
   isPaused: boolean;
   recordDurationSec: number;
   recordedBytes: number;
@@ -326,6 +330,8 @@ export function StudioView({
   isRecording,
   isNativeGpuRecording = false,
   authoritativeHudFps,
+  hudFpsTelemetry = null,
+  onLock16x9Resolution,
   isPaused,
   recordDurationSec,
   recordedBytes,
@@ -463,6 +469,7 @@ export function StudioView({
   const [liveFps, setLiveFps] = useState<number>(state.settings.fps);
   const [lowOverheadPreview, setLowOverheadPreview] = useState(false);
   const [manualPreviewWake, setManualPreviewWake] = useState(false);
+  const [show16x9Grid, setShow16x9Grid] = useState(false);
   const [documentHidden, setDocumentHidden] = useState(() =>
     typeof document !== 'undefined' ? document.hidden : false
   );
@@ -686,6 +693,7 @@ export function StudioView({
 
   const recordingResSpec = resolveOutputResolution(state.settings);
   const resSpec = isLive && !isRecording ? getResolutionSpec(streamConfig.resolution) : recordingResSpec;
+  const widescreenInfo = analyze16x9Compliance(resSpec.width, resSpec.height);
   const formatSpec = getFormatSpec(state.settings.format);
   const isVerticalCanvas = resSpec.orientation === 'vertical';
   const progBacking = computeProgramBackingSize({
@@ -1422,9 +1430,29 @@ export function StudioView({
           </button>
         )}
         <span aria-hidden="true" className="text-[#52525B]">·</span>
-        <span className="font-mono text-[#D4D4D8]">{resSpec.shortLabel}</span>
+        <span className="font-mono text-[#D4D4D8] tabular-nums">{resSpec.shortLabel}</span>
         <span aria-hidden="true" className="text-[#52525B]">·</span>
-        <span className="font-mono">{state.settings.fps} fps</span>
+        <span
+          data-testid="stage-aspect-ratio-label"
+          className={`font-mono tabular-nums ${
+            widescreenInfo.isExact16x9 ? 'text-emerald-400' : 'text-amber-300'
+          }`}
+        >
+          {widescreenInfo.ratioLabel}
+        </span>
+        {!widescreenInfo.isExact16x9 && onLock16x9Resolution && !isRecording && (
+          <button
+            type="button"
+            data-testid="stage-lock-16x9-btn"
+            onClick={onLock16x9Resolution}
+            title={`Snap output back to ${widescreenInfo.nearest16x9.label}`}
+            className="px-2 py-0.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-[11px] font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+          >
+            Lock 16:9
+          </button>
+        )}
+        <span aria-hidden="true" className="text-[#52525B]">·</span>
+        <span className="font-mono tabular-nums">{state.settings.fps} fps</span>
         <span aria-hidden="true" className="text-[#52525B] hidden sm:inline">·</span>
         <span className="font-mono hidden sm:inline">{formatSpec.codecLabel}</span>
       </div>
@@ -1433,15 +1461,6 @@ export function StudioView({
         ref={stageMenuBarRef}
         className="flex items-center justify-end gap-1.5 min-w-0 max-w-full"
       >
-        {statusMessage && (
-          <span
-            className="text-xs text-[#E4E4E7] truncate max-w-[180px] hidden xl:inline mr-1"
-            role="status"
-          >
-            {statusMessage}
-          </span>
-        )}
-
         {onOpenCommandPalette && (
           <button
             type="button"
@@ -1985,15 +2004,13 @@ export function StudioView({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setLowOverheadPreview((prev) => {
-                    const next = !prev;
-                    onStatusNotice(
-                      next
-                        ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
-                        : '60fps Preview ON — smooth live preview'
-                    );
-                    return next;
-                  });
+                  const next = !lowOverheadPreview;
+                  setLowOverheadPreview(next);
+                  onStatusNotice(
+                    next
+                      ? 'Eco Preview ON — lighter preview load during heavy games (full resolution still recorded)'
+                      : '60fps Preview ON — smooth live preview'
+                  );
                 }}
                 data-testid="eco-preview-btn"
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
@@ -2012,15 +2029,13 @@ export function StudioView({
                 role="menuitem"
                 data-testid="auto-pause-preview-btn"
                 onClick={() => {
-                  setManualPreviewWake((prev) => {
-                    const nextWake = !prev;
-                    onStatusNotice(
-                      nextWake
-                        ? 'Live preview kept awake during recording'
-                        : 'Zero-GPU Auto-Pause enabled — preview sleeps during gameplay recording'
-                    );
-                    return nextWake;
-                  });
+                  const nextWake = !manualPreviewWake;
+                  setManualPreviewWake(nextWake);
+                  onStatusNotice(
+                    nextWake
+                      ? 'Live preview kept awake during recording'
+                      : 'Zero-GPU Auto-Pause enabled — preview sleeps during gameplay recording'
+                  );
                 }}
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
               >
@@ -2040,6 +2055,37 @@ export function StudioView({
                     : 'Awake'}
                 </span>
               </button>
+
+              {!isVerticalCanvas && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="toggle-16x9-grid-btn"
+                  onClick={() => {
+                    const next = !show16x9Grid;
+                    setShow16x9Grid(next);
+                    setOpenStageMenu(null);
+                    onStatusNotice(
+                      next
+                        ? '16:9 Framing & Safe-Zone Grid enabled (private non-recorded overlay)'
+                        : '16:9 Framing Grid hidden'
+                    );
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs hover:bg-white/[0.06] text-left transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[#FAFAFA]">
+                    <RectangleHorizontal className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                    <span>16:9 Framing &amp; Safe-Zone Grid</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      show16x9Grid ? 'text-[#34D399]' : 'text-[#71717A]'
+                    }`}
+                  >
+                    {show16x9Grid ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2255,6 +2301,8 @@ export function StudioView({
                 config={state.settings.privateHud}
                 gameName={state.settings.activeGameName}
                 liveFps={authoritativeHudFps && authoritativeHudFps > 0 ? authoritativeHudFps : liveFps}
+                hudFpsTelemetry={hudFpsTelemetry}
+                aspectRatioLabel={widescreenInfo.ratioLabel}
                 isRecording={isRecording}
                 isPaused={isPaused}
                 recordDurationSec={recordDurationSec}
@@ -2285,6 +2333,7 @@ export function StudioView({
       ) : (
         <div
           data-orientation={resSpec.orientation}
+          data-aspect-ratio={widescreenInfo.ratioLabel}
           className={`relative rounded-xl overflow-hidden border border-white/[0.1] bg-black shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)] ${
             isVerticalCanvas
               ? isVerticalWorkspace
@@ -2294,7 +2343,7 @@ export function StudioView({
                 ? 'aspect-video w-full max-w-[min(100%,calc(36vh*16/9))]'
                 : responsiveTier !== 'desktop'
                   ? 'aspect-video w-full max-w-[min(100%,calc(40vh*16/9))]'
-                  : 'w-full max-w-[960px] aspect-video'
+                  : 'w-full max-w-[min(100%,1200px,calc((100vh-196px)*16/9))] aspect-video'
           }`}
         >
           <canvas
@@ -2307,10 +2356,33 @@ export function StudioView({
             onPointerUp={handleCanvasPointerUp}
             className="w-full h-full block cursor-move touch-none"
           />
+          {show16x9Grid && !isVerticalCanvas && (
+            <div
+              data-testid="widescreen-16x9-grid-overlay"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 select-none"
+            >
+              {/* 90% Broadcast Action-Safe 16:9 Perimeter */}
+              <div className="absolute inset-[5%] border border-dashed border-sky-400/35 rounded-sm" />
+              {/* Rule-of-Thirds Vertical & Horizontal Guides */}
+              <div className="absolute inset-y-0 left-1/3 w-px bg-white/18" />
+              <div className="absolute inset-y-0 left-2/3 w-px bg-white/18" />
+              <div className="absolute inset-x-0 top-1/3 h-px bg-white/18" />
+              <div className="absolute inset-x-0 top-2/3 h-px bg-white/18" />
+              {/* Center Crosshair */}
+              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-px bg-sky-400/60" />
+              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-5 w-px bg-sky-400/60" />
+              <span className="absolute bottom-[5.5%] left-[5.5%] font-mono text-[10px] text-sky-300/75 tracking-wide">
+                16:9 SAFE FRAME · {resSpec.width}×{resSpec.height}
+              </span>
+            </div>
+          )}
           <PrivateGameHud
             config={state.settings.privateHud}
             gameName={state.settings.activeGameName}
             liveFps={authoritativeHudFps && authoritativeHudFps > 0 ? authoritativeHudFps : liveFps}
+            hudFpsTelemetry={hudFpsTelemetry}
+            aspectRatioLabel={widescreenInfo.ratioLabel}
             isRecording={isRecording}
             isPaused={isPaused}
             recordDurationSec={recordDurationSec}
@@ -2537,6 +2609,10 @@ export function StudioView({
                     : liveFps
               }
               targetFps={state.settings.fps}
+              gameFps={hudFpsTelemetry?.gameFps ?? null}
+              recFps={hudFpsTelemetry?.recFps ?? null}
+              fpsIsLiveMeasured={hudFpsTelemetry?.isLiveMeasured ?? true}
+              aspectRatioLabel={widescreenInfo.ratioLabel}
               resolutionShort={resSpec.shortLabel}
               codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
               captureModeLabel={captureModeLabel}
@@ -2576,7 +2652,7 @@ export function StudioView({
   // Reusable Compact / Desktop Action Bar below the live canvas
   const studioActionBar = (
     <div className="px-2.5 sm:px-3 pb-2.5 pt-1 flex justify-center shrink-0">
-      <div className="w-full max-w-[960px] rounded-2xl bg-[#0E0E12]/94 backdrop-blur-xl border border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)] px-2.5 sm:px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="w-full max-w-[1200px] rounded-2xl bg-[#0E0E12]/94 backdrop-blur-xl border border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)] px-2.5 sm:px-3 py-2 flex flex-wrap items-center justify-between gap-2">
         {/* Left: Essential Capture Feeds */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -2760,6 +2836,10 @@ export function StudioView({
               : liveFps
         }
         targetFps={state.settings.fps}
+        gameFps={hudFpsTelemetry?.gameFps ?? null}
+        recFps={hudFpsTelemetry?.recFps ?? null}
+        fpsIsLiveMeasured={hudFpsTelemetry?.isLiveMeasured ?? true}
+        aspectRatioLabel={widescreenInfo.ratioLabel}
         resolutionShort={resSpec.shortLabel}
         codecLabel={isRecording ? recMetrics.encoderLabel : formatSpec.codecLabel}
         captureModeLabel={captureModeLabel}

@@ -1,5 +1,6 @@
 import { AlertTriangle, Cpu, Eye, EyeOff, HardDrive } from 'lucide-react';
 import { PrivateHudConfig } from '../types/studio';
+import { HudFpsTelemetry } from '../utils/captureStability';
 import { DiskWriteTelemetry } from '../utils/diskRecording';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { DiskSpaceHealth } from '../utils/marathonSafety';
@@ -13,6 +14,8 @@ interface PrivateGameHudProps {
   config: PrivateHudConfig;
   gameName: string;
   liveFps: number;
+  hudFpsTelemetry?: HudFpsTelemetry | null;
+  aspectRatioLabel?: string;
   isRecording: boolean;
   isPaused: boolean;
   recordDurationSec: number;
@@ -56,6 +59,8 @@ export function PrivateGameHud({
   config,
   gameName,
   liveFps,
+  hudFpsTelemetry = null,
+  aspectRatioLabel = '16:9',
   isRecording,
   isPaused,
   recordDurationSec,
@@ -123,28 +128,70 @@ export function PrivateGameHud({
         ? 'OPFS Disk'
         : '100GB+ Ready';
 
+  const displayFpsVal = hudFpsTelemetry ? hudFpsTelemetry.displayFps : liveFps;
+  const isFpsMeasured = hudFpsTelemetry
+    ? hudFpsTelemetry.isLiveMeasured
+    : isActiveRec || isLive;
+  const frameTimeMsVal = hudFpsTelemetry
+    ? hudFpsTelemetry.frameTimeMs
+    : Number((1000 / Math.max(1, displayFpsVal)).toFixed(1));
+  const hasDualGameRec = Boolean(
+    hudFpsTelemetry &&
+      hudFpsTelemetry.gameFps !== null &&
+      hudFpsTelemetry.recFps !== null &&
+      Math.abs(hudFpsTelemetry.gameFps - hudFpsTelemetry.recFps) >= 4
+  );
+  const fpsTone = hudFpsTelemetry?.statusTone || (isFpsMeasured ? 'healthy' : 'idle');
+  const fpsColorClass =
+    fpsTone === 'critical'
+      ? 'text-[#FB7185]'
+      : fpsTone === 'warn'
+        ? 'text-[#FBBF24]'
+        : fpsTone === 'idle'
+          ? 'text-[#D4D4D8]'
+          : 'text-[#34D399]';
+
+  const fpsHeaderLabel = !isFpsMeasured
+    ? 'FPS Cap'
+    : hasDualGameRec
+      ? 'Game / Rec FPS'
+      : isActiveRec
+        ? 'Rec FPS'
+        : 'Live FPS';
+
+  const fpsPrimaryValue = !isFpsMeasured
+    ? `${displayFpsVal}`
+    : hasDualGameRec && hudFpsTelemetry
+      ? `${hudFpsTelemetry.gameFps} / ${hudFpsTelemetry.recFps}`
+      : `${displayFpsVal}`;
+
   return (
     <div
       data-testid="private-game-hud"
       data-hud-status={
         isActiveRec ? 'recording' : isRecording && isPaused ? 'paused' : isLive ? 'live' : 'idle'
       }
-      data-hud-fps={liveFps}
+      data-hud-fps={displayFpsVal}
+      data-hud-fps-live={isFpsMeasured ? 'true' : 'false'}
       aria-label="Private game overlay (not recorded)"
       style={{
         opacity: Math.max(0.45, Math.min(1, config.opacity / 100)),
         textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.88)',
       }}
       className={`pointer-events-none select-none absolute z-20 ${CORNER_CLASSES[config.corner]} bg-[#09090B]/88 backdrop-blur-md border border-white/[0.12] rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] transition-opacity duration-150 ${
-        config.compact ? 'px-2.5 py-1.5' : 'px-2.5 py-2 min-w-[214px] max-w-[248px]'
+        config.compact ? 'px-2.5 py-1.5' : 'px-2.5 py-2 min-w-[224px] max-w-[260px]'
       }`}
     >
       {config.compact ? (
-        <div className="flex items-center gap-2.5 text-[11px] font-mono text-[#FAFAFA]">
+        <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-[#FAFAFA]">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
           <span className="font-bold tracking-wide">{statusBannerText}</span>
           {config.showTimer && <span>{formatTimecode(recordDurationSec)}</span>}
-          {config.showFps && <span className="text-[#34D399]">{liveFps} FPS</span>}
+          {config.showFps && (
+            <span className={fpsColorClass}>
+              {hudFpsTelemetry ? hudFpsTelemetry.compactLabel : `${displayFpsVal} FPS`}
+            </span>
+          )}
           {config.showStorage && (
             <span className="text-[#D4D4D8]">
               {isRecording ? formatBytes(recordedBytes) : `${mbPerMinute} MB/m`}
@@ -185,12 +232,17 @@ export function PrivateGameHud({
           </div>
 
           {/* Core Metrics */}
-          <div className="grid grid-cols-[auto_1fr_auto] gap-3.5 text-[11px] pt-1 border-t border-white/[0.06]">
+          <div className="grid grid-cols-[auto_1fr_auto] gap-3 text-[11px] pt-1 border-t border-white/[0.06]">
             {config.showFps && (
-              <div className="whitespace-nowrap">
-                <div className="text-[10px] text-[#71717A]">FPS</div>
-                <div className="font-mono font-semibold text-[#34D399] mt-0.5 tabular-nums">
-                  {liveFps}
+              <div className="whitespace-nowrap" data-testid="hud-fps-metric">
+                <div className="text-[10px] text-[#71717A]">{fpsHeaderLabel}</div>
+                <div className={`font-mono font-semibold mt-0.5 tabular-nums ${fpsColorClass}`}>
+                  {fpsPrimaryValue}
+                  {isFpsMeasured && (
+                    <span className="text-[10px] font-normal text-[#A1A1AA] ml-1">
+                      {frameTimeMsVal.toFixed(1)}ms
+                    </span>
+                  )}
                 </div>
               </div>
             )}
@@ -347,14 +399,14 @@ export function PrivateGameHud({
             </div>
           )}
 
-          {/* Bottom Hotkey & Format Footer */}
-          <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-[#71717A]">
+          {/* Bottom Hotkey & 16:9 Format Footer */}
+          <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-[#71717A]">
             <span>
               {hotkeyStart} Rec · {hotkeyPause} Pause
             </span>
             <span>
-              {resolutionShort}
-              {availableStorageBytes !== null ? ` · ${formatBytes(availableStorageBytes)}` : ` · ${codecLabel}`}
+              {resolutionShort} · {aspectRatioLabel}
+              {availableStorageBytes !== null ? ` · ${formatBytes(availableStorageBytes)}` : ''}
             </span>
           </div>
         </div>

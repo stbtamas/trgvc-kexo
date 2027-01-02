@@ -202,6 +202,7 @@ export class StudioMediaEngine {
   private webCodecsRecorder: WebCodecsProRecorder | null = null;
   private displayFrameTimestamps: number[] = [];
   private displayRvfcHandle: number | null = null;
+  private lastPlaybackQualitySample: { frames: number; tsMs: number; fps: number } | null = null;
   private activeDirectPassthrough = false;
   private activeRawGameAudioBypass = false;
   private lastDesktopChannelState: AudioChannel | null = null;
@@ -1071,9 +1072,13 @@ export class StudioMediaEngine {
       // loopback, destroying native stereo game audio into muffled, pumping voice-call sound.
       const isNativeDesktop = Boolean(desktopBridge?.isNativeDesktop);
       const rawAudioConstraints = buildRawDesktopAudioConstraints(isNativeDesktop);
+      // Allow OS Windows Graphics Capture / ScreenCaptureKit to deliver up to the game's true high-refresh rate
+      // (120–240 Hz) so the In-Game HUD measures real gameplay FPS while WebCodecs paces output cleanly to targetFps.
+      const captureIdealFps = Math.max(targetFps, 120);
+      const captureMaxFps = Math.max(targetFps, 240);
       const displayOpts = {
         video: {
-          frameRate: { ideal: targetFps, max: targetFps },
+          frameRate: { ideal: captureIdealFps, max: captureMaxFps },
           width: { ideal: targetW, max: Math.max(3840, targetW) },
           height: { ideal: targetH, max: Math.max(2160, targetH) },
         },
@@ -1195,26 +1200,60 @@ export class StudioMediaEngine {
     }
     this.displayRvfcHandle = null;
     this.displayFrameTimestamps = [];
+    this.lastPlaybackQualitySample = null;
   }
 
   public getLiveCaptureFps(): number {
+    // 1. If WebCodecs Direct Capture is actively pumping frames from the game track, its reader sees EVERY incoming frame even when unfocused!
+    const wcSourceFps = this.webCodecsRecorder?.getCurrentSourceFps() || 0;
+    if (wcSourceFps > 0) {
+      return wcSourceFps;
+    }
+
     const track = this.displayStream?.getVideoTracks()[0];
     if (!track || track.readyState !== 'live') return 0;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const cutoff = now - 1250;
+    const cutoff = now - 900;
     while (this.displayFrameTimestamps.length > 0 && this.displayFrameTimestamps[0] < cutoff) {
       this.displayFrameTimestamps.shift();
     }
-    if (this.displayFrameTimestamps.length >= 4) {
+    if (this.displayFrameTimestamps.length >= 3) {
       const first = this.displayFrameTimestamps[0];
       const last = this.displayFrameTimestamps[this.displayFrameTimestamps.length - 1];
       const spanMs = last - first;
-      if (spanMs >= 120) {
-        return Math.round(((this.displayFrameTimestamps.length - 1) * 1000) / spanMs);
+      if (spanMs >= 100) {
+        return Math.min(360, Math.round(((this.displayFrameTimestamps.length - 1) * 1000) / spanMs));
       }
     }
+
+    // 2. Background-safe fallback when Studio window is minimized/behind a fullscreen game and Chromium throttles requestVideoFrameCallback:
+    if (typeof this.displayVideo.getVideoPlaybackQuality === 'function') {
+      try {
+        const q = this.displayVideo.getVideoPlaybackQuality();
+        const totalFrames = q?.totalVideoFrames ?? 0;
+        if (totalFrames > 0) {
+          const prev = this.lastPlaybackQualitySample;
+          if (!prev) {
+            this.lastPlaybackQualitySample = { frames: totalFrames, tsMs: now, fps: 0 };
+          } else {
+            const dtMs = now - prev.tsMs;
+            if (dtMs >= 350) {
+              const df = Math.max(0, totalFrames - prev.frames);
+              const computed = df > 0 ? Math.min(360, Math.round((df * 1000) / dtMs)) : 0;
+              this.lastPlaybackQualitySample = { frames: totalFrames, tsMs: now, fps: computed };
+              if (computed > 0) return computed;
+            } else if (prev.fps > 0) {
+              return prev.fps;
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     const reportedRate = Number(track.getSettings?.().frameRate || 0);
-    return Number.isFinite(reportedRate) && reportedRate >= 1 ? Math.round(reportedRate) : 0;
+    return Number.isFinite(reportedRate) && reportedRate >= 1 ? Math.min(360, Math.round(reportedRate)) : 0;
   }
 
   public stopDisplayCapture() {

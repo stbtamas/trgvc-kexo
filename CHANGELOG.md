@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.21.0] - 2027-01-02
+
+### Added & Upgraded
+- **Real-Time High-Refresh In-Game FPS Counter Across All HUDs (`captureStability.ts`, `mediaEngine.ts`, `webCodecsRecorder.ts`, `desktop/main.cjs`, `desktop/hud.html`, `PrivateGameHud.tsx`, `StudioStatsBar.tsx`)**:
+  - Measures live uncapped In-Game FPS (`gameFps`, up to `360 Hz`, via `requestVideoFrameCallback` + background-safe `getVideoPlaybackQuality` deltas + pre-pacer WebCodecs `sourceFps`) alongside live Hardware Recording Encoder FPS (`recFps`) and frame-time (`ms`) at `2 Hz` (`500 ms` FFmpeg `-stats_period 0.5` & IPC sync).
+  - Eliminated fake static target-FPS readouts when idle (`FPS Cap` when no capture stream is active vs live `144 FPS · 6.9 ms` while gaming or `165G / 60R FPS` while recording) and removed artificial `±4%` snap-to-60 clamping in the native desktop engine.
+- **16:9 Widescreen Aspect-Ratio Suite (`widescreen16x9.ts`, `canvasCompositor.ts`, `SourceInspector.tsx`, `StudioView.tsx`, `PresetsView.tsx`, `ultimateSuite.ts`, `nativeGpuPipeline.ts`)**:
+  - **Distortion-Free 16:9 Scaling**: Automatically letterboxes `21:9` Ultrawide (`3440×1440`) and `16:10` (`2560×1600`, `1920×1200`) game feeds cleanly into `16:9` masters across FFmpeg CPU scale chains, WebCodecs `OffscreenCanvas`, and the Studio Scene Compositor—plus per-source **`16:9 Fit` / `16:9 Fill` / `Stretch`** controls (for 4:3 stretched esports titles like CS2).
+  - **Expanded 16:9 Studio Stage, Safe-Zone Grid & 1-Click PiP Snaps**: Expanded the desktop 16:9 Program Canvas (`max-w-[1200px]`), added a private non-recorded **16:9 Rule-of-Thirds & 90% Action-Safe Framing Grid** in the `View` menu, added 1-click **`Full / TL / TR / BL / BR` 16:9 Quick Layout** snaps in Source Inspector, and added instant **`Lock 16:9` / `Reset to 16:9 Widescreen`** controls whenever a non-16:9 output ratio is selected.
+
+---
+
 ## [2.20.0] - 2027-01-02
 
 ### Added & Upgraded

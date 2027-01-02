@@ -18,44 +18,50 @@
         height: 100%;
         overflow: hidden;
         background: transparent !important;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
       .hud {
         width: 100%;
         height: 100%;
         padding: 6px 10px;
-        background: transparent !important;
-        border: none !important;
-        box-shadow: none !important;
+        background: rgba(9, 9, 11, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
         display: flex;
         flex-direction: column;
         justify-content: center;
         gap: 3px;
         text-shadow:
           0 1px 2px rgba(0, 0, 0, 0.98),
-          0 0 6px rgba(0, 0, 0, 0.92),
-          0 0 12px rgba(0, 0, 0, 0.72);
+          0 0 6px rgba(0, 0, 0, 0.92);
       }
       .row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
+      }
+      .right-cluster {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
       }
       .status {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 800;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
         color: #f4f4f5;
+        white-space: nowrap;
       }
       .dot {
-        width: 8px;
-        height: 8px;
+        width: 7px;
+        height: 7px;
         border-radius: 999px;
-        background: #a1a1aa;
+        background: #34d399;
         box-shadow: 0 0 6px rgba(0, 0, 0, 0.95);
         flex-shrink: 0;
       }
@@ -72,18 +78,38 @@
       .paused .dot {
         background: #fbbf24;
       }
+      .fps-readout {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .fps-healthy {
+        color: #34d399;
+      }
+      .fps-warn {
+        color: #fbbf24;
+      }
+      .fps-critical {
+        color: #fb7185;
+      }
+      .fps-idle {
+        color: #d4d4d8;
+      }
       .timer {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 800;
         color: #ffffff;
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
       .meta {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 600;
-        color: #f4f4f5;
+        color: #e4e4e7;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -93,10 +119,11 @@
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 10px;
         font-weight: 600;
-        color: #e4e4e7;
+        color: #d4d4d8;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
       }
       .mic-muted {
         color: #fb7185;
@@ -160,10 +187,13 @@
   <body>
     <div id="hud" class="hud">
       <div class="row">
-        <span class="status"><span class="dot"></span><span id="label">READY</span></span>
-        <span id="timer" class="timer">00:00:00</span>
+        <span class="status"><span class="dot"></span><span id="label">IN GAME</span></span>
+        <span class="right-cluster">
+          <span id="fpsReadout" class="fps-readout fps-healthy">60 FPS</span>
+          <span id="timer" class="timer">00:00:00</span>
+        </span>
       </div>
-      <div id="meta" class="meta">2560×1440 · 60 FPS · 20.0 Mbps</div>
+      <div id="meta" class="meta">2560×1440 (16:9) · 16.7 ms · 28.0 Mbps</div>
       <div class="row">
         <span id="game" class="sub">In-Game HUD</span>
         <span id="mic" class="sub mic-live">MIC ON</span>
@@ -180,10 +210,23 @@
         const r = String(s % 60).padStart(2, '0');
         return h + ':' + m + ':' + r;
       }
+      function getAspectShort(resLabel) {
+        const m = String(resLabel || '').match(/^(\d+)[x×](\d+)$/i);
+        if (!m) return '';
+        const w = Number(m[1]);
+        const h = Number(m[2]);
+        if (!w || !h) return '';
+        const r = w / h;
+        if (Math.abs(r - 16 / 9) / (16 / 9) <= 0.015) return '16:9';
+        if (Math.abs(r - 9 / 16) / (9 / 16) <= 0.02) return '9:16';
+        if (Math.abs(r - 16 / 10) / (16 / 10) <= 0.02) return '16:10';
+        return '';
+      }
       if (window.kexoDesktop && window.kexoDesktop.onHudState) {
         window.kexoDesktop.onHudState((st) => {
           const el = document.getElementById('hud');
           const label = document.getElementById('label');
+          const fpsReadout = document.getElementById('fpsReadout');
           const timer = document.getElementById('timer');
           const meta = document.getElementById('meta');
           const game = document.getElementById('game');
@@ -206,7 +249,7 @@
             label.textContent = 'PAUSED';
           } else if (st.isRecording) {
             el.classList.add('rec');
-            label.textContent = st.isLive ? 'REC + LIVE' : 'RECORDING';
+            label.textContent = st.isLive ? 'REC + LIVE' : 'REC';
           } else if (st.isLive) {
             el.classList.add('rec');
             label.textContent = 'ON AIR';
@@ -214,21 +257,70 @@
             label.textContent = 'IN GAME · ' + (st.hotkeyStart || 'F9');
           }
 
-          if (st.hudShowTimer === false) {
-            timer.classList.add('hidden');
+          if (st.hudShowTimer === false || (!st.isRecording && !st.isLive)) {
+            if (st.hudShowTimer === false) {
+              timer.classList.add('hidden');
+            } else {
+              timer.classList.remove('hidden');
+              timer.textContent = fmt(st.recordDurationSec);
+            }
           } else {
             timer.classList.remove('hidden');
             timer.textContent = fmt(st.recordDurationSec);
           }
 
+          const targetFps = Math.max(24, Math.round(st.targetFps || 60));
+          const gameFps = typeof st.gameFps === 'number' && st.gameFps > 0 ? Math.round(st.gameFps) : null;
+          const recFps = typeof st.recFps === 'number' && st.recFps > 0 ? Math.round(st.recFps) : null;
+          const liveFps = Math.max(1, Math.round(st.liveFps || targetFps));
+          const isMeasured = Boolean(st.fpsIsLiveMeasured || gameFps !== null || recFps !== null || st.isRecording || st.isLive);
+
+          if (st.hudShowFps === false) {
+            fpsReadout.classList.add('hidden');
+          } else {
+            fpsReadout.classList.remove('hidden');
+            if ((st.isRecording && !st.isPaused) || st.isLive) {
+              const activeRec = recFps || liveFps;
+              if (gameFps !== null && Math.abs(gameFps - activeRec) >= 4) {
+                fpsReadout.textContent = gameFps + 'G / ' + activeRec + 'R FPS';
+              } else {
+                fpsReadout.textContent = activeRec + ' FPS';
+              }
+              const ratio = activeRec / Math.max(1, targetFps);
+              fpsReadout.className =
+                'fps-readout ' +
+                (ratio >= 0.88 ? 'fps-healthy' : ratio >= 0.65 ? 'fps-warn' : 'fps-critical');
+            } else if (isMeasured) {
+              const shown = gameFps || liveFps;
+              fpsReadout.textContent = shown + ' FPS';
+              const ratio = shown / Math.max(1, Math.min(60, targetFps));
+              fpsReadout.className =
+                'fps-readout ' +
+                (ratio >= 0.85 ? 'fps-healthy' : ratio >= 0.55 ? 'fps-warn' : 'fps-critical');
+            } else {
+              fpsReadout.textContent = targetFps + ' FPS Cap';
+              fpsReadout.className = 'fps-readout fps-idle';
+            }
+          }
+
           const parts = [];
-          if (st.resolutionLabel) parts.push(st.resolutionLabel);
-          if (st.hudShowFps !== false) {
-            const fpsVal = Math.max(1, Math.round(st.liveFps || st.targetFps || 60));
-            parts.push(st.isRecording || st.isLive ? fpsVal + ' FPS REC' : fpsVal + ' FPS Target');
+          if (st.resolutionLabel) {
+            const asp = getAspectShort(st.resolutionLabel);
+            parts.push(asp ? st.resolutionLabel + ' · ' + asp : st.resolutionLabel);
+          }
+          if (st.hudShowFps !== false && isMeasured) {
+            const ms =
+              typeof st.frameTimeMs === 'number' && st.frameTimeMs > 0
+                ? st.frameTimeMs.toFixed(1)
+                : (1000 / Math.max(1, gameFps || recFps || liveFps)).toFixed(1);
+            parts.push(ms + ' ms');
           }
           if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
-          if (st.codecLabel) parts.push(st.codecLabel);
+          if (st.isRecording && typeof st.droppedFrames === 'number') {
+            parts.push(st.droppedFrames + ' drops');
+          } else if (st.codecLabel) {
+            parts.push(st.codecLabel);
+          }
           if (st.isRecording && st.remainingDiskTimeLabel) parts.push(st.remainingDiskTimeLabel);
           meta.textContent = parts.join(' · ') || 'Kexo Studio';
 

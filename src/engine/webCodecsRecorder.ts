@@ -12,6 +12,7 @@ import {
   evaluateEncodeBackpressure,
   SampleAccurateAudioClockState,
 } from '../utils/captureStability';
+import { computeAspectFitRect } from '../utils/widescreen16x9';
 
 export interface PositionalDiskSink {
   writeAt: (data: Uint8Array, position: number) => Promise<void>;
@@ -38,6 +39,7 @@ export interface WebCodecsRecorderStartOptions {
 
 export interface WebCodecsEncodingMetrics {
   encodedFps: number;
+  sourceFps: number;
   encodedFrames: number;
   droppedFrames: number;
   dropRatePct: number;
@@ -90,6 +92,7 @@ export class WebCodecsProRecorder {
   private consecutiveDrops = 0;
   private forceNextKeyframe = false;
   private recentFrameTimestamps: number[] = [];
+  private recentSourceFrameTimestamps: number[] = [];
   private activeCodecLabel = 'H.264 GPU';
   private activeMimeType = 'video/mp4';
 
@@ -137,6 +140,7 @@ export class WebCodecsProRecorder {
     const dropRatePct = total > 0 ? Number(((this.droppedFrames / total) * 100).toFixed(2)) : 0;
     return {
       encodedFps: this.getCurrentEncodedFps(),
+      sourceFps: this.getCurrentSourceFps(),
       encodedFrames: this.encodedFrames,
       droppedFrames: this.droppedFrames,
       dropRatePct,
@@ -148,7 +152,7 @@ export class WebCodecsProRecorder {
 
   public getCurrentEncodedFps(): number {
     const now = performance.now();
-    while (this.recentFrameTimestamps.length > 0 && now - this.recentFrameTimestamps[0] > 1200) {
+    while (this.recentFrameTimestamps.length > 0 && now - this.recentFrameTimestamps[0] > 900) {
       this.recentFrameTimestamps.shift();
     }
     if (this.recentFrameTimestamps.length < 2) return 0;
@@ -158,6 +162,23 @@ export class WebCodecsProRecorder {
       1000;
     if (spanSec <= 0.05) return 0;
     return Math.round((this.recentFrameTimestamps.length - 1) / spanSec);
+  }
+
+  public getCurrentSourceFps(): number {
+    const now = performance.now();
+    while (
+      this.recentSourceFrameTimestamps.length > 0 &&
+      now - this.recentSourceFrameTimestamps[0] > 800
+    ) {
+      this.recentSourceFrameTimestamps.shift();
+    }
+    if (this.recentSourceFrameTimestamps.length < 2) return 0;
+    const spanSec =
+      (this.recentSourceFrameTimestamps[this.recentSourceFrameTimestamps.length - 1] -
+        this.recentSourceFrameTimestamps[0]) /
+      1000;
+    if (spanSec <= 0.05) return 0;
+    return Math.min(360, Math.round((this.recentSourceFrameTimestamps.length - 1) / spanSec));
   }
 
   public async start(opts: WebCodecsRecorderStartOptions): Promise<{
@@ -568,7 +589,16 @@ export class WebCodecsProRecorder {
           break;
         }
 
-        const rawTsUs = typeof frame.timestamp === 'number' ? frame.timestamp : performance.now() * 1000;
+        const nowPerfMs = performance.now();
+        this.recentSourceFrameTimestamps.push(nowPerfMs);
+        while (
+          this.recentSourceFrameTimestamps.length > 0 &&
+          nowPerfMs - this.recentSourceFrameTimestamps[0] > 800
+        ) {
+          this.recentSourceFrameTimestamps.shift();
+        }
+
+        const rawTsUs = typeof frame.timestamp === 'number' ? frame.timestamp : nowPerfMs * 1000;
         if (this.paused) {
           frame.close();
           continue;
@@ -622,11 +652,24 @@ export class WebCodecsProRecorder {
         const effectiveDurationUs = frame.duration && frame.duration > 0 ? frame.duration : targetFrameDurationUs;
 
         if (sizeMismatch) {
-          // GPU-accelerated OffscreenCanvas blit prevents slow per-frame CPU scaling inside MediaFoundation
+          // GPU-accelerated OffscreenCanvas blit with 16:9 aspect-ratio protection (never stretches 21:9 or 16:10 gameplay!)
           const rCtx = this.ensureResizeSurface(targetW, targetH);
           if (rCtx && this.resizeCanvas) {
             try {
-              rCtx.drawImage(frame, 0, 0, targetW, targetH);
+              const fit = computeAspectFitRect(
+                frame.codedWidth,
+                frame.codedHeight,
+                0,
+                0,
+                targetW,
+                targetH,
+                'contain'
+              );
+              if (fit.needsBackdropBars) {
+                rCtx.fillStyle = '#000000';
+                rCtx.fillRect(0, 0, targetW, targetH);
+              }
+              rCtx.drawImage(frame, fit.sx, fit.sy, fit.sw, fit.sh, fit.dx, fit.dy, fit.dw, fit.dh);
               frameToEncode = new VideoFrame(this.resizeCanvas, {
                 timestamp: adjustedTsUs,
                 duration: effectiveDurationUs,
