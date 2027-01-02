@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-const APP_VERSION = '2.19.0';
+const APP_VERSION = '2.20.0';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEV_URL = process.env.KEXO_DEV_URL || '';
@@ -968,7 +968,10 @@ function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path, preferHevcTag = fa
       return;
     }
     const timeoutMs = computeAdaptiveRemuxTimeoutMs(inputSizeBytes);
-    const tmpOutPath = inputMp4Path.replace(/\.mp4$/i, `.faststart-${process.pid}.mp4`);
+    const cleanDestPath = /\.frag\.mp4$/i.test(inputMp4Path)
+      ? inputMp4Path.replace(/\.frag\.mp4$/i, '.mp4')
+      : inputMp4Path;
+    const tmpOutPath = cleanDestPath.replace(/\.mp4$/i, `.faststart-${process.pid}.mp4`);
     const startedAt = Date.now();
     const buildArgs = (withHvc1) => [
       '-hide_banner',
@@ -999,11 +1002,18 @@ function finalizeHybridMp4Faststart(ffmpegPath, inputMp4Path, preferHevcTag = fa
       try {
         const finalSize = fs.statSync(tmpOutPath).size;
         if (finalSize > 1024) {
-          fs.renameSync(tmpOutPath, inputMp4Path);
-          recordedFilePaths.add(inputMp4Path);
+          fs.renameSync(tmpOutPath, cleanDestPath);
+          if (cleanDestPath !== inputMp4Path && fs.existsSync(inputMp4Path)) {
+            try {
+              fs.unlinkSync(inputMp4Path);
+            } catch {
+              // ignore if locked
+            }
+          }
+          recordedFilePaths.add(cleanDestPath);
           resolve({
             ok: true,
-            filePath: inputMp4Path,
+            filePath: cleanDestPath,
             totalBytes: finalSize,
             remuxMs: Math.max(1, Date.now() - startedAt),
           });

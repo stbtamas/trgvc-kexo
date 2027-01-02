@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { HostHardwareSnapshot } from './hardwareOptimizer';
 import {
   buildHardwareSmartPresets,
+  computeRemainingRecordingTimeLabel,
   recommendPresetFromPcTest,
   resolveActiveSimplePresetId,
 } from './smartPresets';
@@ -124,9 +125,9 @@ test('recommendPresetFromPcTest recommends Low PC for entry rigs, Balanced for m
   assert.equal(maxRec.recommendedName, 'Max Quality');
 });
 
-test('buildHardwareSmartPresets scales safely down for entry hardware and slow disks without upscaling past display', () => {
+test('buildHardwareSmartPresets scales safely down for entry hardware and 16:10 displays while keeping 60 FPS across all 3 gaming presets', () => {
   const presets = buildHardwareSmartPresets({
-    hw: ENTRY_HW,
+    hw: { ...ENTRY_HW, screenWidth: 1440, screenHeight: 900 },
     isNativeDesktop: false,
     ffmpegAvailable: false,
     gpuEncoders: [],
@@ -135,8 +136,12 @@ test('buildHardwareSmartPresets scales safely down for entry hardware and slow d
 
   assert.equal(presets[0].recommended, true);
   assert.equal(presets[0].recordingPreset.settings.resolution, '1280x720');
+  assert.equal(presets[0].fps, 60);
   assert.equal(presets[1].recordingPreset.settings.recordingCaptureMode, 'direct-game');
+  assert.equal(presets[1].recordingPreset.settings.resolution, '1920x1080');
+  assert.equal(presets[1].fps, 60);
   assert.equal(presets[2].recordingPreset.settings.resolution, '1920x1080');
+  assert.equal(presets[2].fps, 60);
   assert.ok((presets[2].recordingPreset.settings.videoBitrateKbps || 0) <= 24000);
 });
 
@@ -150,4 +155,21 @@ test('resolveActiveSimplePresetId maps current and legacy preset IDs cleanly ont
   assert.equal(resolveActiveSimplePresetId('smart-quality'), 'preset-max-quality');
   assert.equal(resolveActiveSimplePresetId('custom'), 'custom');
   assert.equal(resolveActiveSimplePresetId('my-saved-custom-id'), 'custom');
+});
+
+test('computeRemainingRecordingTimeLabel formats SSD remaining recording hours and safety floor accurately', () => {
+  assert.equal(computeRemainingRecordingTimeLabel(null, 150), null);
+  assert.equal(computeRemainingRecordingTimeLabel(10 * 1024 * 1024 * 1024, 0), null);
+  // Below or at 300 MB reserve -> <1m left
+  assert.equal(computeRemainingRecordingTimeLabel(250 * 1024 * 1024, 150), '<1m left');
+  // 5.3 GB total -> 5.0 GB usable @ 128 MB/min -> 40m
+  assert.equal(
+    computeRemainingRecordingTimeLabel(Math.round(5.3 * 1024 * 1024 * 1024), 128),
+    '~40m left'
+  );
+  // 100.3 GB total -> 100 GB usable @ 256 MB/min -> 400m -> 6h 40m
+  assert.equal(
+    computeRemainingRecordingTimeLabel(Math.round(100.3 * 1024 * 1024 * 1024), 256),
+    '~6h 40m left'
+  );
 });

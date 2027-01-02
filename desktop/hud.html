@@ -229,6 +229,7 @@
           }
           if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
           if (st.codecLabel) parts.push(st.codecLabel);
+          if (st.isRecording && st.remainingDiskTimeLabel) parts.push(st.remainingDiskTimeLabel);
           meta.textContent = parts.join(' · ') || 'Kexo Studio';
 
           const detectedLabel = st.detectedGameTitle || st.gameName || '';

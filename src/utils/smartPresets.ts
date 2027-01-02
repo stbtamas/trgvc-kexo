@@ -132,13 +132,45 @@ function resolutionShortLabel(res: ResolutionId): string {
 }
 
 function capResolutionToDisplay(desired: ResolutionId, screenWidth: number): ResolutionId {
-  if (desired === '3840x2160' && screenWidth > 0 && screenWidth < 2560) {
-    return screenWidth >= 1920 ? '1920x1080' : '1280x720';
+  if (screenWidth <= 0) return desired;
+  if (desired === '3840x2160' && screenWidth < 2400) {
+    return screenWidth >= 1360 ? '1920x1080' : '1280x720';
   }
-  if (desired === '2560x1440' && screenWidth > 0 && screenWidth < 1920) {
-    return '1280x720';
+  if (desired === '2560x1440' && screenWidth < 2400) {
+    return screenWidth >= 1360 ? '1920x1080' : '1280x720';
   }
   return desired;
+}
+
+/**
+ * Formats remaining recording duration on disk (accounting for Kexo's 300 MB marathon safety floor)
+ * into a concise tabular string such as "~7h 20m left" or "~44m left".
+ */
+export function computeRemainingRecordingTimeLabel(
+  availableBytes: number | null | undefined,
+  mbPerMinute: number
+): string | null {
+  if (
+    availableBytes === null ||
+    availableBytes === undefined ||
+    !Number.isFinite(availableBytes) ||
+    availableBytes <= 0 ||
+    !Number.isFinite(mbPerMinute) ||
+    mbPerMinute <= 0
+  ) {
+    return null;
+  }
+  const safetyReserveBytes = 300 * 1024 * 1024;
+  const usableBytes = Math.max(0, availableBytes - safetyReserveBytes);
+  const bytesPerMinute = mbPerMinute * 1024 * 1024;
+  const totalMinutes = Math.floor(usableBytes / bytesPerMinute);
+
+  if (totalMinutes <= 0) return '<1m left';
+  if (totalMinutes < 60) return `~${totalMinutes}m left`;
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours >= 99) return '99h+ left';
+  return mins > 0 ? `~${hours}h ${mins}m left` : `~${hours}h left`;
 }
 
 function computeEffectiveTier(ctx: SmartHardwareContext): {
@@ -278,13 +310,15 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
         ? effectiveScreenWidth >= 2400
           ? '2560x1440'
           : '1920x1080'
-        : '1280x720';
+        : effectiveScreenWidth >= 1360
+          ? '1920x1080'
+          : '1280x720';
   balRes = capResolutionToDisplay(balRes, effectiveScreenWidth);
   const balFps = 60;
-  let balBitrateMbps = balRes === '2560x1440' ? 32 : balRes === '1920x1080' ? 22 : 12;
+  let balBitrateMbps = balRes === '2560x1440' ? 32 : balRes === '1920x1080' ? 20 : 12;
   if (slowDisk) balBitrateMbps = Math.min(balBitrateMbps, 18);
 
-  // 3. Max Quality — Maximum sharpness capped to physical display (OBS Quality P5 + Lookahead + Spatial/Temporal AQ)
+  // 3. Max Quality — Maximum sharpness capped to physical display at a locked 60 FPS (OBS Quality P5 + Lookahead + Spatial/Temporal AQ)
   let maxRes: ResolutionId =
     effectiveTier === 'flagship'
       ? '3840x2160'
@@ -292,15 +326,13 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
         ? '2560x1440'
         : '1920x1080';
   maxRes = capResolutionToDisplay(maxRes, effectiveScreenWidth);
-  const maxFps = effectiveTier === 'ultralight' ? 30 : 60;
+  const maxFps = 60;
   let maxBitrateMbps =
     maxRes === '3840x2160'
       ? 60
       : maxRes === '2560x1440'
         ? 42
-        : maxFps === 60
-          ? 28
-          : 16;
+        : 28;
   if (slowDisk) maxBitrateMbps = Math.min(maxBitrateMbps, 24);
 
   const makeEntry = (opts: {

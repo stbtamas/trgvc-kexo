@@ -38,6 +38,7 @@ import {
 } from '../utils/presetsAndDesktop';
 import {
   buildHardwareSmartPresets,
+  computeRemainingRecordingTimeLabel,
   recommendPresetFromPcTest,
   resolveActiveSimplePresetId,
 } from '../utils/smartPresets';
@@ -207,6 +208,9 @@ export function PresetsView({
   const [customHwEncoder, setCustomHwEncoder] = useState<HardwareEncoderTarget>(
     settings.hardwareEncoder
   );
+  const [customNvencProfile, setCustomNvencProfile] = useState<
+    NonNullable<StudioSettings['nvencProfile']>
+  >(settings.nvencProfile ?? 'balanced');
   const [presetError, setPresetError] = useState('');
   const [customAppliedNotice, setCustomAppliedNotice] = useState('');
 
@@ -222,6 +226,7 @@ export function PresetsView({
     if (src.downscaleFilter) setCustomDownscale(src.downscaleFilter);
     if (src.storagePreset) setCustomStoragePreset(src.storagePreset);
     if (src.hardwareEncoder) setCustomHwEncoder(src.hardwareEncoder);
+    if (src.nvencProfile) setCustomNvencProfile(src.nvencProfile);
   }, []);
 
   useEffect(() => {
@@ -258,6 +263,20 @@ export function PresetsView({
   );
 
   const activeResolutionSpec = resolveOutputResolution(settings);
+  const activeStorageEst = useMemo(
+    () =>
+      estimateStorageMetrics(
+        settings.videoBitrateKbps,
+        settings.format,
+        settings.storagePreset,
+        availableStorageBytes
+      ),
+    [availableStorageBytes, settings.format, settings.storagePreset, settings.videoBitrateKbps]
+  );
+  const activeRemainingTimeLabel = useMemo(
+    () => computeRemainingRecordingTimeLabel(availableStorageBytes, activeStorageEst.mbPerMinute),
+    [activeStorageEst.mbPerMinute, availableStorageBytes]
+  );
 
   const customPreviewEst = useMemo(
     () =>
@@ -355,6 +374,7 @@ export function PresetsView({
     fps?: number;
     videoBitrateKbps?: number;
     format?: RecordingFormatId;
+    nvencProfile?: NonNullable<StudioSettings['nvencProfile']>;
   }) => {
     const nextRes = overrides?.resolution ?? customRes;
     const nextW = overrides?.customWidth ?? customWidth;
@@ -362,6 +382,7 @@ export function PresetsView({
     const nextFps = overrides?.fps ?? customFps;
     const nextBitrate = overrides?.videoBitrateKbps ?? customBitrate;
     const nextFmt = overrides?.format ?? customFormat;
+    const nextProfile = overrides?.nvencProfile ?? customNvencProfile;
 
     const draft = buildCustomPresetFromInput({
       name: customName.trim() || 'Custom Settings',
@@ -377,9 +398,11 @@ export function PresetsView({
       cqLevel: customCq,
       downscaleFilter: customDownscale,
       hardwareEncoder: customHwEncoder,
+      nvencProfile: nextProfile,
     });
     onUpdateSettings({
       ...draft.settings,
+      nvencProfile: nextProfile,
       recordingContainerMode:
         nextFmt === 'hevc-mp4' || nextFmt === 'h264-mp4'
           ? 'hybrid-mp4'
@@ -415,6 +438,7 @@ export function PresetsView({
       cqLevel: customCq,
       downscaleFilter: customDownscale,
       hardwareEncoder: customHwEncoder,
+      nvencProfile: customNvencProfile,
     });
     onSaveCustomPreset(created);
     onApplyPreset(created);
@@ -533,6 +557,44 @@ export function PresetsView({
               <Gauge className={`w-4 h-4 ${testingPc ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>{testingPc ? 'Running PC Test…' : hasRunPcTest ? 'Run PC Test Again' : 'Run PC Test'}</span>
             </button>
+          </div>
+
+          {/* Clean Unboxed Pre-Flight Readiness Strip */}
+          <div
+            data-testid="preflight-readiness-strip"
+            className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-[#A1A1AA]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-sans text-[#71717A]">Pre-Flight</span>
+              <span className="text-[#E4E4E7]">
+                {desktopProbe.isNativeDesktop && desktopProbe.ffmpegAvailable
+                  ? 'Bundled Native GPU FFmpeg'
+                  : 'Hardware WebCodecs'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {settings.nvencProfile === 'safe-gaming'
+                  ? 'Safe Gaming (P1)'
+                  : settings.nvencProfile === 'quality'
+                    ? 'Max Detail (P5)'
+                    : 'OBS Balanced (P4)'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {settings.rateControl === 'CQP'
+                  ? `CQP ${settings.cqLevel}`
+                  : `${settings.rateControl} ${(settings.videoBitrateKbps / 1000).toFixed(0)} Mbps`}
+              </span>
+            </div>
+            <div className="flex items-center gap-x-2 text-[#D4D4D8]">
+              <span>~{activeStorageEst.gbPerHour} GB/hr</span>
+              {activeRemainingTimeLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-400">{activeRemainingTimeLabel}</span>
+                </>
+              )}
+            </div>
           </div>
 
           {hasRunPcTest && (
@@ -859,18 +921,23 @@ export function PresetsView({
               {/* 4. Video Format */}
               <div className="space-y-2">
                 <label className="block text-xs font-medium text-[#D4D4D8]">4. Video Format</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
-                      {
-                        id: 'hevc-mp4' as RecordingFormatId,
-                        label: 'H.265 (.mp4)',
-                        note: 'Sharpest · 40% smaller file',
-                      },
                       {
                         id: 'h264-mp4' as RecordingFormatId,
                         label: 'H.264 (.mp4)',
                         note: 'Plays everywhere',
+                      },
+                      {
+                        id: 'hevc-mp4' as RecordingFormatId,
+                        label: 'H.265 (.mp4)',
+                        note: '40% smaller file',
+                      },
+                      {
+                        id: 'av1-webm' as RecordingFormatId,
+                        label: 'AV1',
+                        note: 'Next-gen GPU',
                       },
                     ] as const
                   ).map((fmt) => {
@@ -890,8 +957,57 @@ export function PresetsView({
                             : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:text-white'
                         }`}
                       >
-                        <div className="text-xs font-semibold text-white">{fmt.label}</div>
-                        <div className="text-[11px] text-[#A1A1AA]">{fmt.note}</div>
+                        <div className="text-xs font-semibold text-white whitespace-nowrap">{fmt.label}</div>
+                        <div className="text-[11px] text-[#A1A1AA] truncate">{fmt.note}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5. GPU Encoder Effort */}
+              <div className="space-y-2 md:col-span-2">
+                <label className="block text-xs font-medium text-[#D4D4D8]">
+                  5. GPU Encoder Effort (NVENC / AMF / QSV)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'safe-gaming' as const,
+                        label: 'Safe Gaming (P1)',
+                        note: 'Zero GPU load · Competitive FPS',
+                      },
+                      {
+                        id: 'balanced' as const,
+                        label: 'OBS Balanced (P4)',
+                        note: '2-pass qres + Spatial AQ · Recommended',
+                      },
+                      {
+                        id: 'quality' as const,
+                        label: 'Max Detail (P5)',
+                        note: '16-frame lookahead + Psychovisual AQ',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = customNvencProfile === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`custom-nvenc-profile-btn-${opt.id}`}
+                        onClick={() => {
+                          setCustomNvencProfile(opt.id);
+                          commitCustomDraft({ nvencProfile: opt.id });
+                        }}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'border-emerald-500/60 bg-emerald-500/12 text-white'
+                            : 'border-white/[0.08] bg-[#09090B] text-[#A1A1AA] hover:text-white'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-white whitespace-nowrap">{opt.label}</div>
+                        <div className="text-[11px] text-[#A1A1AA] truncate">{opt.note}</div>
                       </button>
                     );
                   })}

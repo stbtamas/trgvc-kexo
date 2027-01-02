@@ -512,6 +512,7 @@ export interface CustomPresetInput {
   cqLevel: number;
   downscaleFilter: DownscaleFilter;
   hardwareEncoder?: HardwareEncoderTarget;
+  nvencProfile?: StudioSettings['nvencProfile'];
   replayBufferSeconds?: 15 | 30 | 60 | 120 | 300;
   vodAudioTrackExclusion?: boolean;
 }
@@ -562,6 +563,7 @@ export function buildCustomPresetFromInput(input: CustomPresetInput): RecordingP
       cqLevel: safeCq,
       downscaleFilter: input.downscaleFilter,
       hardwareEncoder: input.hardwareEncoder ?? 'auto',
+      ...(input.nvencProfile ? { nvencProfile: input.nvencProfile } : {}),
       replayBufferSeconds: input.replayBufferSeconds ?? 30,
       vodAudioTrackExclusion: input.vodAudioTrackExclusion ?? false,
     },
@@ -583,6 +585,7 @@ export function createCustomPreset(
     videoBitrateKbps: settings.videoBitrateKbps,
     format: settings.format,
     storagePreset: settings.storagePreset,
+    nvencProfile: settings.nvencProfile,
     rateControl: settings.rateControl,
     cqLevel: settings.cqLevel,
     downscaleFilter: settings.downscaleFilter,

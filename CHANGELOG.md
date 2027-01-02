@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.20.0] - 2027-01-02
+
+### Added & Upgraded
+- **Cinema Theater Player & Instant PNG Frame Grab (`RecordingsView.tsx`)**: Added an expandable full-width Theater Player & Frame Inspector to the Recordings Library featuring live verified decoded resolution proof (`videoWidth × videoHeight`), playback speed controls (`0.5× / 1× / 1.5× / 2×`), frame-by-frame stepping (`-1f / +1f`), quick chapter jumping, and 1-click full-resolution PNG still frame export directly into the library.
+- **Direct GPU Encoder Effort Tuning & Pre-Flight Readiness (`PresetsView.tsx`, `presetsAndDesktop.ts`)**: Added a 1-click **GPU Encoder Effort (`Safe Gaming P1` · `OBS Balanced P4` · `Max Detail P5`)** selector and **AV1** format card inside Custom Settings alongside an unboxed Pre-Flight Readiness strip displaying active capture backend, CQP/bitrate mode, and remaining SSD recording hours.
+- **60 FPS Consistency Across Gaming Presets & 16:10 Display Matching (`smartPresets.ts`)**: Locked `Max Quality` to `60 FPS` across all hardware tiers and refined 16:10 / scaled display resolution matching so gaming laptops (`1440×900`, `1920×1200`, `2560×1600`) get crisp 1080p/1440p tiers without dropping to 30 FPS.
+- **Live SSD Remaining Recording Time Telemetry & Hybrid-MP4 Cleanup (`StudioStatsBar.tsx`, `desktop/hud.html`, `desktop/main.cjs`)**: Added live remaining SSD recording duration (`~Xh Ym left`, honoring the 300 MB marathon safety reserve) across the studio telemetry bar and desktop HUD, plus automatic `.frag.mp4` temp cleanup during `+faststart` Hybrid MP4 finalization.
+
+---
+
 ## [2.19.0] - 2027-01-01
 
 ### Fixed & Upgraded (OBS-Grade Quality, Zero False Overload & Hardware Playback)

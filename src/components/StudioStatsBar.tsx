@@ -2,6 +2,7 @@ import { LiveBroadcastStats } from '../engine/whipBroadcaster';
 import { formatViewerCount, LiveViewerSnapshot } from '../utils/liveViewers';
 import { evaluateStreamResilience } from '../utils/streamReadiness';
 import { computeObsThreeTierStats } from '../utils/obsArchitecture';
+import { computeRemainingRecordingTimeLabel } from '../utils/smartPresets';
 import { formatBytes, formatTimecode } from '../utils/studioLogic';
 
 interface StudioStatsBarProps {
@@ -53,6 +54,10 @@ export function StudioStatsBar({
 }: StudioStatsBarProps) {
   const diskText =
     availableStorageBytes !== null ? formatBytes(availableStorageBytes) : 'SSD Ready';
+  const remainingTimeLabel = computeRemainingRecordingTimeLabel(
+    availableStorageBytes,
+    mbPerMinute
+  );
   const frameTimeMs = liveFps > 0 ? (1000 / Math.max(liveFps, 1)).toFixed(1) : '16.7';
   const viewerPart = viewerSnapshot?.isLive
     ? `${formatViewerCount(viewerSnapshot.viewerCount)} watching`
@@ -127,10 +132,12 @@ export function StudioStatsBar({
               <span className="text-[#34D399]">
                 {isPaused ? 'PAUSED' : 'REC'} {formatTimecode(recordDurationSec)} · {formatBytes(recordedBytes)}
                 {writeRateMBps > 0 ? ` · ${writeRateMBps.toFixed(1)} MB/s` : ''}
+                {remainingTimeLabel ? ` · ${remainingTimeLabel}` : ''}
               </span>
             ) : (
               <span className="text-[#71717A]">
                 {resolutionShort} · {codecLabel} · {diskText}
+                {remainingTimeLabel ? ` (${remainingTimeLabel})` : ''}
               </span>
             )}
             {isLive && streamResilience && (
@@ -185,7 +192,9 @@ export function StudioStatsBar({
         <div className="flex items-center justify-between gap-2">
           <span className="text-[#71717A]">Disk</span>
           <span className="font-mono text-[#D4D4D8] tabular-nums">
-            {isRecording && writeRateMBps > 0 ? `${writeRateMBps.toFixed(1)} MB/s` : diskText}
+            {isRecording && writeRateMBps > 0
+              ? `${writeRateMBps.toFixed(1)} MB/s`
+              : `${diskText}${remainingTimeLabel ? ` · ${remainingTimeLabel}` : ''}`}
           </span>
         </div>
       </div>

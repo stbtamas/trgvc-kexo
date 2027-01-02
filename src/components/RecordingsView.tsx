@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FileText,
@@ -11,6 +14,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Layers,
+  Maximize2,
   Mic,
   Pencil,
   Play,
@@ -160,6 +164,13 @@ export function RecordingsView({
   const [montageOpen, setMontageOpen] = useState(false);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
+  const [theaterItemId, setTheaterItemId] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<0.5 | 1 | 1.5 | 2>(1);
+  const [theaterTimeSec, setTheaterTimeSec] = useState<number>(0);
+  const [decodedDimsById, setDecodedDimsById] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
+  const theaterVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const diskCleanupPlan = useMemo(
     () => (diskQuota ? planDiskAutoCleanup(recordings, diskQuota) : null),
@@ -194,16 +205,91 @@ export function RecordingsView({
     });
   }, [filter, gameFilter, recordings, searchQuery]);
 
-  const primaryActiveVideoId = useMemo(
-    () => activeVideoId ?? visibleItems.find((i) => i.kind !== 'screenshot')?.id ?? null,
-    [activeVideoId, visibleItems]
+  const theaterItem = useMemo(
+    () =>
+      theaterItemId
+        ? recordings.find((r) => r.id === theaterItemId && r.kind !== 'screenshot') ?? null
+        : null,
+    [recordings, theaterItemId]
   );
+
+  const primaryActiveVideoId = useMemo(() => {
+    if (theaterItem) return null;
+    return activeVideoId ?? visibleItems.find((i) => i.kind !== 'screenshot')?.id ?? null;
+  }, [activeVideoId, theaterItem, visibleItems]);
 
   const handleDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
+  };
+
+  const handleTheaterSpeedChange = (rate: 0.5 | 1 | 1.5 | 2) => {
+    setPlaybackRate(rate);
+    if (theaterVideoRef.current) {
+      theaterVideoRef.current.playbackRate = rate;
+    }
+  };
+
+  const handleTheaterFrameStep = (deltaFrames: -1 | 1, fps: number) => {
+    const video = theaterVideoRef.current;
+    if (!video) return;
+    video.pause();
+    const safeFps = Math.max(24, fps || 60);
+    const next = Math.max(
+      0,
+      Math.min(
+        Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity,
+        video.currentTime + deltaFrames / safeFps
+      )
+    );
+    video.currentTime = next;
+    setTheaterTimeSec(next);
+  };
+
+  const handleGrabFramePng = (item: RecordingItem, videoEl: HTMLVideoElement | null) => {
+    if (!videoEl || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) {
+      onNotice?.('Load or play a frame in the Theater Player first to capture a PNG still.');
+      return;
+    }
+    try {
+      const w = videoEl.videoWidth;
+      const h = videoEl.videoHeight;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/png');
+      const approxBytes = Math.max(1024, Math.round(((dataUrl.length - 22) * 3) / 4));
+      const stamp = formatTimecode(Math.floor(videoEl.currentTime || 0)).replace(/:/g, '-');
+      const baseTitle = item.title.replace(/\.[a-z0-9]+$/i, '').trim() || 'Gameplay';
+      const filename = `${baseTitle.replace(/[^a-z0-9_-]+/gi, '_')}_${stamp}_${w}x${h}.png`;
+
+      const frameItem: RecordingItem = {
+        id: `frame-${Date.now().toString(36)}`,
+        title: `${baseTitle} · Frame ${formatTimecode(Math.floor(videoEl.currentTime || 0))}`,
+        filename,
+        gameName: item.gameName,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        durationSec: 0,
+        sizeBytes: approxBytes,
+        resolution: `${w}x${h}`,
+        fps: 0,
+        codecLabel: 'PNG Still',
+        mimeType: 'image/png',
+        kind: 'screenshot',
+        url: dataUrl,
+        chapters: [],
+      };
+      onAddExportedClip(frameItem);
+      handleDownload(dataUrl, filename);
+      onNotice?.(`Captured ${w}×${h} PNG frame (${formatBytes(approxBytes)}) and added to Library.`);
+    } catch {
+      onNotice?.('Could not capture PNG frame from this video source.');
+    }
   };
 
   const startRename = (item: RecordingItem) => {
@@ -484,6 +570,161 @@ export function RecordingsView({
           </div>
         )}
 
+        {/* Expandable Cinema Theater Player & Frame Inspector */}
+        {theaterItem && (
+          <section
+            aria-label="Theater Player and Frame Inspector"
+            data-testid="recordings-theater-player"
+            className="rounded-2xl kexo-panel overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-white/[0.06]">
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-semibold text-[#FAFAFA] truncate">
+                  {theaterItem.title}
+                </h2>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-[#A1A1AA]">
+                  <span>
+                    {decodedDimsById[theaterItem.id]
+                      ? `Verified ${decodedDimsById[theaterItem.id].width}×${decodedDimsById[theaterItem.id].height}`
+                      : theaterItem.resolution}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{theaterItem.fps || 60} FPS</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{theaterItem.codecLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {formatTimecode(Math.floor(theaterTimeSec))} /{' '}
+                    {formatTimecode(theaterItem.durationSec)}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="close-theater-player-btn"
+                onClick={() => setTheaterItemId(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Close Theater</span>
+              </button>
+            </div>
+
+            <div className="aspect-video max-h-[62vh] w-full bg-black border-b border-white/[0.06] relative">
+              <video
+                key={theaterItem.id}
+                ref={theaterVideoRef}
+                src={theaterItem.url}
+                controls
+                autoPlay
+                playsInline
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  el.playbackRate = playbackRate;
+                  if (el.videoWidth > 0 && el.videoHeight > 0) {
+                    setDecodedDimsById((prev) => ({
+                      ...prev,
+                      [theaterItem.id]: { width: el.videoWidth, height: el.videoHeight },
+                    }));
+                  }
+                }}
+                onTimeUpdate={(e) => setTheaterTimeSec(e.currentTarget.currentTime)}
+                className="w-full h-full object-contain"
+              />
+            </div>
+
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Segmented Playback Speed Control */}
+                <div
+                  role="group"
+                  aria-label="Playback speed"
+                  className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#111114] border border-white/[0.08]"
+                >
+                  {([0.5, 1, 1.5, 2] as const).map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      data-testid={`theater-speed-${rate}`}
+                      onClick={() => handleTheaterSpeedChange(rate)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        playbackRate === rate
+                          ? 'bg-white/[0.14] text-white'
+                          : 'text-[#A1A1AA] hover:text-white'
+                      }`}
+                    >
+                      {rate}×
+                    </button>
+                  ))}
+                </div>
+
+                {/* Frame-by-frame step buttons */}
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="theater-prev-frame-btn"
+                    onClick={() => handleTheaterFrameStep(-1, theaterItem.fps)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-mono tabular-nums text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>-1f</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="theater-next-frame-btn"
+                    onClick={() => handleTheaterFrameStep(1, theaterItem.fps)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.09] text-xs font-mono tabular-nums text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>+1f</span>
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {/* Chapter Seek Buttons */}
+                {theaterItem.chapters.slice(0, 5).map((ch, idx) => (
+                  <button
+                    key={`${ch.timeSec}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      if (theaterVideoRef.current) {
+                        theaterVideoRef.current.currentTime = ch.timeSec;
+                        setTheaterTimeSec(ch.timeSec);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.08] text-xs font-mono tabular-nums text-[#D4D4D8] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {formatTimecode(ch.timeSec)} {ch.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="theater-grab-png-btn"
+                  onClick={() => handleGrabFramePng(theaterItem, theaterVideoRef.current)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Grab PNG Frame</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrimDefaultDiscord(false);
+                    setTrimmingItem(theaterItem);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Trim Clip</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
         {visibleItems.length === 0 ? (
           <div className="rounded-2xl kexo-panel p-14 text-center space-y-4">
             <div className="w-12 h-12 rounded-xl bg-[#18181D] border border-white/[0.08] mx-auto flex items-center justify-center text-[#A1A1AA]">
@@ -556,13 +797,22 @@ export function RecordingsView({
                         </span>
                       </button>
                     </div>
-                  ) : item.id === primaryActiveVideoId || visibleItems.length <= 2 ? (
+                  ) : item.id === primaryActiveVideoId || (!theaterItem && visibleItems.length <= 2) ? (
                     <video
                       src={item.url}
                       controls
                       playsInline
                       preload={item.id === primaryActiveVideoId ? 'metadata' : 'none'}
                       onPlay={() => setActiveVideoId(item.id)}
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        if (el.videoWidth > 0 && el.videoHeight > 0) {
+                          setDecodedDimsById((prev) => ({
+                            ...prev,
+                            [item.id]: { width: el.videoWidth, height: el.videoHeight },
+                          }));
+                        }
+                      }}
                       onError={() =>
                         setFailedVideoIds((prev) => ({
                           ...prev,
@@ -574,22 +824,26 @@ export function RecordingsView({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setActiveVideoId(item.id)}
+                      onClick={() => {
+                        if (theaterItem) {
+                          setTheaterItemId(item.id);
+                          setTheaterTimeSec(0);
+                        } else {
+                          setActiveVideoId(item.id);
+                        }
+                      }}
                       aria-label={`Load video player for ${item.title}`}
                       className="absolute inset-0 w-full h-full flex flex-col items-center justify-center gap-2 bg-gradient-to-b from-[#121217] to-[#09090B] hover:from-[#181820] transition-colors group"
                     >
                       <span className="w-11 h-11 rounded-full bg-white/10 group-hover:bg-white/20 border border-white/20 flex items-center justify-center text-white transition-colors">
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
-                      <span className="font-mono text-[11px] text-[#D4D4D8]">
-                        Click to Preview · {item.resolution} {item.fps}fps
+                      <span className="font-mono tabular-nums text-[11px] text-[#D4D4D8]">
+                        {theaterItem?.id === item.id
+                          ? 'Playing in Theater Above'
+                          : `Click to Preview · ${item.resolution} ${item.fps}fps`}
                       </span>
                     </button>
-                  )}
-                  {item.clipAspect === '9:16' && (
-                    <span className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-md bg-[#E11D48] text-white font-mono text-[10px] font-semibold">
-                      9:16 Short
-                    </span>
                   )}
                 </div>
 
@@ -627,8 +881,13 @@ export function RecordingsView({
                             {item.title}
                           </h2>
                           {item.starred && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[9px] font-mono font-semibold text-amber-300 shrink-0">
-                              PROTECTED
+                            <span className="text-[11px] font-medium text-amber-300 whitespace-nowrap shrink-0">
+                              · Protected
+                            </span>
+                          )}
+                          {item.clipAspect === '9:16' && (
+                            <span className="text-[11px] font-mono text-[#FB7185] whitespace-nowrap shrink-0">
+                              · 9:16
                             </span>
                           )}
                         </div>
@@ -669,20 +928,24 @@ export function RecordingsView({
                       {item.filename}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA] tabular-nums">
                       <span className="capitalize">{item.isClip ? 'Clip' : item.kind}</span>
                       <span aria-hidden="true" className="text-[#52525B]">·</span>
                       {item.kind !== 'screenshot' && (
                         <>
-                          <span className="font-mono">{formatTimecode(item.durationSec)}</span>
+                          <span className="font-mono tabular-nums">{formatTimecode(item.durationSec)}</span>
                           <span aria-hidden="true" className="text-[#52525B]">·</span>
                         </>
                       )}
-                      <span className="font-mono">{item.resolution}</span>
+                      <span className="font-mono tabular-nums">
+                        {decodedDimsById[item.id]
+                          ? `${decodedDimsById[item.id].width}×${decodedDimsById[item.id].height}`
+                          : item.resolution}
+                      </span>
                       <span aria-hidden="true" className="text-[#52525B]">·</span>
                       <span className="font-mono">{item.codecLabel}</span>
                       <span aria-hidden="true" className="text-[#52525B]">·</span>
-                      <span className="font-mono">{formatBytes(item.sizeBytes)}</span>
+                      <span className="font-mono tabular-nums">{formatBytes(item.sizeBytes)}</span>
                       {item.storageMode && item.kind === 'recording' && (
                         <>
                           <span aria-hidden="true" className="text-[#52525B]">·</span>
@@ -818,6 +1081,22 @@ export function RecordingsView({
 
                       {item.kind !== 'screenshot' && item.url && (
                         <>
+                          <button
+                            type="button"
+                            data-testid="open-theater-player-btn"
+                            onClick={() => {
+                              setTheaterItemId((prev) => (prev === item.id ? null : item.id));
+                              setTheaterTimeSec(0);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              theaterItem?.id === item.id
+                                ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                                : 'bg-[#16161B] hover:bg-[#222229] border-white/[0.1] text-[#E4E4E7]'
+                            }`}
+                          >
+                            <Maximize2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+                            <span>{theaterItem?.id === item.id ? 'In Theater' : 'Theater & Frame Grab'}</span>
+                          </button>
                           <button
                             type="button"
                             data-testid="open-clip-trimmer-btn"

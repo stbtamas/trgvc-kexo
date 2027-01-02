@@ -1,9 +1,9 @@
-# Kexo Studio v2.19.0 (TRGVC) — Native Windows (.exe NSIS Setup + Portable) Build Script
+# Kexo Studio v2.20.0 (TRGVC) — Native Windows (.exe NSIS Setup + Portable) Build Script
 # Builds the real Native Electron + Bundled FFmpeg GPU Engine (DXGI ddagrab + NVENC / AMF / QSV + WASAPI + In-Game HUD)
 # Prerequisites: Node.js 20+ on Windows 10/11 (x64) — NO Rust / Tauri required!
 $ErrorActionPreference = "Stop"
 
-Write-Host "1/4 Installing web dependencies & building Kexo Studio v2.19.0 frontend..." -ForegroundColor Cyan
+Write-Host "1/4 Installing web dependencies & building Kexo Studio v2.20.0 frontend..." -ForegroundColor Cyan
 npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
 
