@@ -61,6 +61,7 @@ mac:
   icon: ../public/pwa-512x512.png
   identity: null
   notarize: false
+  x64ArchFiles: "**/*"
   target:
     - target: dmg
       arch:

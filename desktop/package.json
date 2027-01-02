@@ -13,10 +13,10 @@
     "start": "electron .",
     "dev": "KEXO_DEV_URL=http://localhost:3000 electron .",
     "build:win": "npm run prepare:web && npm run stage:ffmpeg && electron-builder --win nsis portable --x64 --config electron-builder.yml --publish never",
-    "build:mac": "npm run prepare:web && node scripts/write-release-config.cjs && node scripts/stage-ffmpeg.cjs darwin && electron-builder --mac dmg --universal --config electron-builder.yml --publish never",
+    "build:mac": "npm run prepare:web && node scripts/write-release-config.cjs && node scripts/stage-ffmpeg.cjs darwin && npm run package:mac",
     "build:linux": "npm run prepare:web && node scripts/write-release-config.cjs && node scripts/stage-ffmpeg.cjs linux && electron-builder --linux AppImage deb --x64 --config electron-builder.yml --publish never",
     "package:win": "electron-builder --win nsis portable --x64 --config electron-builder.yml --publish never",
-    "package:mac": "electron-builder --mac dmg --universal --config electron-builder.yml --publish never",
+    "package:mac": "npm run package:mac:dir && node scripts/build-mac-dmg.cjs",
     "package:mac:dir": "electron-builder --mac dir --universal --config electron-builder.yml --publish never",
     "package:linux": "electron-builder --linux AppImage deb --x64 --config electron-builder.yml --publish never",
     "build:all": "npm run prepare:web && npm run stage:ffmpeg && electron-builder -mwl --config electron-builder.yml --publish never"

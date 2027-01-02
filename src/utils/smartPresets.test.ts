@@ -85,12 +85,32 @@ test('buildHardwareSmartPresets builds 3 simple presets (Low PC, Balanced, Max Q
   assert.equal(presets[1].recordingPreset.settings.recordingContainerMode, 'hybrid-mp4');
   assert.equal(presets[1].recordingPreset.settings.recordingCaptureMode, 'native-gpu-ffmpeg');
   assert.equal(presets[1].recordingPreset.settings.nvencProfile, 'balanced');
-  assert.equal(presets[1].recordingPreset.settings.cqLevel, 19);
+  assert.equal(presets[1].recordingPreset.settings.cqLevel, 18);
 
   assert.equal(presets[2].id, 'preset-max-quality');
   assert.equal(presets[2].name, 'Max Quality');
-  assert.equal(presets[2].recordingPreset.settings.nvencProfile, 'quality');
+  assert.equal(presets[2].recordingPreset.settings.nvencProfile, 'balanced');
+  assert.equal(presets[2].recordingPreset.settings.cqLevel, 16);
   assert.equal(presets[2].recommended, true);
+
+  // Hybrid Intel UHD WebGL + discrete NVIDIA NVENC encoders + 150% DPI scaling (1280 * 1.5 = 1920)
+  // MUST select NVENC at full 1080p60/1440p60 — never Intel QuickSync 720p!
+  const hybridPresets = buildHardwareSmartPresets({
+    hw: {
+      ...ENTRY_HW,
+      cpuThreads: 12,
+      screenWidth: 1280,
+      screenHeight: 720,
+      devicePixelRatio: 1.5,
+    },
+    isNativeDesktop: true,
+    ffmpegAvailable: true,
+    gpuEncoders: ['hevc_nvenc', 'h264_nvenc'],
+    ssdWriteMBps: 900,
+  });
+  assert.equal(hybridPresets[1].recordingPreset.settings.hardwareEncoder, 'nvenc');
+  assert.equal(hybridPresets[1].recordingPreset.settings.resolution, '1920x1080');
+  assert.ok((hybridPresets[1].recordingPreset.settings.videoBitrateKbps || 0) >= 30000);
 });
 
 test('recommendPresetFromPcTest recommends Low PC for entry rigs, Balanced for mainstream, and Max Quality for flagship', () => {

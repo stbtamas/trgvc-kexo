@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+desktop/release/
+desktop/ffmpeg/ffmpeg
+desktop/ffmpeg/ffmpeg.exe

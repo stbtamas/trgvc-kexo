@@ -52,7 +52,11 @@ test('formatRecoveredOpfsName and generateGitHubReleaseWorkflowYaml emit clean o
   );
   const yaml = generateGitHubReleaseWorkflowYaml('trgvc/kexo-studio');
   assert.ok(yaml.includes('stage-ffmpeg.cjs'));
+  assert.ok(yaml.includes('stage-ffmpeg.cjs darwin'));
   assert.ok(yaml.includes('package:win'));
+  assert.ok(yaml.includes('package:mac:dir'));
+  assert.ok(yaml.includes('build-mac-dmg.cjs'));
   assert.ok(yaml.includes('windows-latest'));
+  assert.ok(yaml.includes('macos-15'));
   assert.ok(yaml.includes('trgvc/kexo-studio'));
 });

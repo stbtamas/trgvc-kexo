@@ -126,6 +126,24 @@ test('buildDdagrabFilterGraph uses GPU-VRAM scale_cuda when downscaling 4K monit
   assert.equal(safeCpu.staysInVram, false);
   assert.ok(safeCpu.filterGraph.includes('hwdownload'));
   assert.ok(safeCpu.filterGraph.includes('fast_bilinear'));
+
+  // Minimal FFmpeg build without scale_d3d11 or scale_cuda on a 2560x1600 (16:10) gaming display targeting 2560x1440:
+  // MUST stay 100% zero-copy in D3D11 VRAM at native monitor resolution rather than falling back to ~30 FPS PCIe hwdownload!
+  const nativeVramLock = buildDdagrabFilterGraph({
+    monitorIndex: 0,
+    fps: 60,
+    targetWidth: 2560,
+    targetHeight: 1440,
+    sourceWidth: 2560,
+    sourceHeight: 1600,
+    encoder: 'hevc_nvenc',
+    bitDepth: 8,
+    pixelFormat: 'nv12',
+    supportsScaleD3d11: false,
+    supportsScaleCuda: false,
+  });
+  assert.equal(nativeVramLock.staysInVram, true);
+  assert.equal(nativeVramLock.filterGraph.includes('hwdownload'), false);
 });
 
 test('buildWasapiLoopbackAudioInputs wires zero-setup local PCM TCP pipes without bursty wallclock timestamps', () => {

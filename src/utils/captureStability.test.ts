@@ -240,8 +240,8 @@ test('resolveAuthoritativeHudFps reports real capture/encoder FPS across recordi
   );
 });
 
-test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+Rec FPS, and idle FPS Cap', () => {
-  // 1. Idle with NO active game capture: marks isLiveMeasured=false and shows "60 FPS Cap"
+test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+Rec FPS, and idle REC READY', () => {
+  // 1. Idle with NO active game capture: marks isLiveMeasured=false and shows "60 REC READY"
   const idleNoStream = resolveHudFpsTelemetry({
     isRecording: false,
     isLive: false,
@@ -256,10 +256,10 @@ test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+
   });
   assert.equal(idleNoStream.isLiveMeasured, false);
   assert.equal(idleNoStream.gameFps, null);
-  assert.equal(idleNoStream.badgeLabel, '60 FPS Cap');
+  assert.equal(idleNoStream.badgeLabel, '60 REC READY');
   assert.equal(idleNoStream.statusTone, 'idle');
 
-  // 2. Gaming at 144 FPS before pressing Record: shows real 144 FPS + 6.9 ms frame time!
+  // 2. Gaming at 144 FPS before pressing Record: shows real 144 GAME FPS + 6.9 ms frame time!
   const inGame144 = resolveHudFpsTelemetry({
     isRecording: false,
     isLive: false,
@@ -276,9 +276,9 @@ test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+
   assert.equal(inGame144.displayFps, 144);
   assert.equal(inGame144.gameFps, 144);
   assert.equal(inGame144.frameTimeMs, 6.9);
-  assert.equal(inGame144.badgeLabel, '144 FPS');
+  assert.equal(inGame144.badgeLabel, '144 GAME FPS');
 
-  // 3. Gaming at 165 FPS while recording 60 FPS: displays BOTH 165 Game FPS and 60 Rec FPS!
+  // 3. Gaming at 165 FPS while recording 60 FPS: displays BOTH 165 GAME and 60 REC!
   const recDual = resolveHudFpsTelemetry({
     isRecording: true,
     isLive: false,
@@ -296,10 +296,10 @@ test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+
   assert.equal(recDual.displayFps, 165);
   assert.equal(recDual.gameFps, 165);
   assert.equal(recDual.recFps, 60);
-  assert.equal(recDual.badgeLabel, '165 FPS · 60 REC');
+  assert.equal(recDual.badgeLabel, '165 GAME · 60 REC');
   assert.equal(recDual.statusTone, 'healthy');
 
-  // 4. Native GPU FFmpeg recording dip to 44 FPS during heavy scene: reports real 44 FPS warning honestly
+  // 4. Native GPU FFmpeg recording dip to 44 FPS during heavy scene: explicitly labeled 44 REC FPS
   const recDip = resolveHudFpsTelemetry({
     isRecording: true,
     isLive: false,
@@ -315,7 +315,7 @@ test('resolveHudFpsTelemetry distinguishes real uncapped In-Game FPS, dual Game+
   assert.equal(recDip.isLiveMeasured, true);
   assert.equal(recDip.displayFps, 44);
   assert.equal(recDip.recFps, 44);
-  assert.equal(recDip.badgeLabel, '44 FPS REC');
+  assert.equal(recDip.badgeLabel, '44 REC FPS');
   assert.equal(recDip.statusTone, 'warn');
 });
 

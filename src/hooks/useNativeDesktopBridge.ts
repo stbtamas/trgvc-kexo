@@ -270,6 +270,10 @@ export interface NativeDesktopBridgeApi {
     totalBytes?: number;
     remuxed?: boolean;
     remuxMs?: number;
+    frames?: number;
+    droppedFrames?: number;
+    averageFps?: number;
+    bitrateKbps?: number;
   }>;
   onGpuCaptureStatus?: (
     callback: (payload: {

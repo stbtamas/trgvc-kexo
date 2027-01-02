@@ -272,33 +272,46 @@
           const targetFps = Math.max(24, Math.round(st.targetFps || 60));
           const gameFps = typeof st.gameFps === 'number' && st.gameFps > 0 ? Math.round(st.gameFps) : null;
           const recFps = typeof st.recFps === 'number' && st.recFps > 0 ? Math.round(st.recFps) : null;
+          const monitorHz =
+            typeof st.monitorRefreshHz === 'number' && st.monitorRefreshHz >= 30
+              ? Math.round(st.monitorRefreshHz)
+              : null;
           const liveFps = Math.max(1, Math.round(st.liveFps || targetFps));
-          const isMeasured = Boolean(st.fpsIsLiveMeasured || gameFps !== null || recFps !== null || st.isRecording || st.isLive);
+          const isCapturingNow = Boolean((st.isRecording && !st.isPaused) || st.isLive);
 
           if (st.hudShowFps === false) {
             fpsReadout.classList.add('hidden');
           } else {
             fpsReadout.classList.remove('hidden');
-            if ((st.isRecording && !st.isPaused) || st.isLive) {
+            if (isCapturingNow) {
               const activeRec = recFps || liveFps;
+              const modeTag = st.isLive && !st.isRecording ? 'LIVE' : 'REC';
               if (gameFps !== null && Math.abs(gameFps - activeRec) >= 4) {
-                fpsReadout.textContent = gameFps + 'G / ' + activeRec + 'R FPS';
+                fpsReadout.textContent = gameFps + ' GAME · ' + activeRec + ' ' + modeTag;
+              } else if (gameFps !== null) {
+                fpsReadout.textContent = gameFps + ' FPS · ' + activeRec + ' ' + modeTag;
               } else {
-                fpsReadout.textContent = activeRec + ' FPS';
+                // Zero-hook Native DXGI GPU capture mode: explicitly label as REC FPS so a locked 60 FPS
+                // hardware encode is never confused with the game's uncapped >100 FPS render rate.
+                fpsReadout.textContent = activeRec + ' ' + modeTag + ' FPS';
               }
               const ratio = activeRec / Math.max(1, targetFps);
               fpsReadout.className =
                 'fps-readout ' +
                 (ratio >= 0.88 ? 'fps-healthy' : ratio >= 0.65 ? 'fps-warn' : 'fps-critical');
-            } else if (isMeasured) {
-              const shown = gameFps || liveFps;
-              fpsReadout.textContent = shown + ' FPS';
-              const ratio = shown / Math.max(1, Math.min(60, targetFps));
+            } else if (st.isRecording && st.isPaused) {
+              fpsReadout.textContent =
+                gameFps !== null ? gameFps + ' GAME FPS' : targetFps + ' REC PAUSED';
+              fpsReadout.className = 'fps-readout ' + (gameFps !== null ? 'fps-healthy' : 'fps-idle');
+            } else if (gameFps !== null) {
+              fpsReadout.textContent = gameFps + ' GAME FPS';
+              const ratio = gameFps / Math.max(1, Math.min(60, targetFps));
               fpsReadout.className =
                 'fps-readout ' +
                 (ratio >= 0.85 ? 'fps-healthy' : ratio >= 0.55 ? 'fps-warn' : 'fps-critical');
             } else {
-              fpsReadout.textContent = targetFps + ' FPS Cap';
+              fpsReadout.textContent =
+                (monitorHz && monitorHz >= 75 ? monitorHz + 'Hz · ' : '') + targetFps + ' REC READY';
               fpsReadout.className = 'fps-readout fps-idle';
             }
           }
@@ -308,12 +321,17 @@
             const asp = getAspectShort(st.resolutionLabel);
             parts.push(asp ? st.resolutionLabel + ' · ' + asp : st.resolutionLabel);
           }
-          if (st.hudShowFps !== false && isMeasured) {
-            const ms =
-              typeof st.frameTimeMs === 'number' && st.frameTimeMs > 0
-                ? st.frameTimeMs.toFixed(1)
-                : (1000 / Math.max(1, gameFps || recFps || liveFps)).toFixed(1);
-            parts.push(ms + ' ms');
+          if (monitorHz && monitorHz >= 75 && gameFps === null) {
+            parts.push(monitorHz + 'Hz Display');
+          }
+          if (st.hudShowFps !== false && (gameFps !== null || isCapturingNow)) {
+            if (gameFps !== null) {
+              const gameMs = (1000 / Math.max(1, gameFps)).toFixed(1);
+              parts.push(gameMs + ' ms');
+            } else {
+              const encFps = Math.max(1, recFps || liveFps);
+              parts.push((1000 / encFps).toFixed(1) + ' ms enc');
+            }
           }
           if (st.bitrateKbps) parts.push((st.bitrateKbps / 1000).toFixed(1) + ' Mbps');
           if (st.isRecording && typeof st.droppedFrames === 'number') {

@@ -32,7 +32,7 @@ test('buildSessionDebriefReport grades flawless sessions cleanly with zero unnec
   assert.equal(report.chapters.length, 1);
 });
 
-test('buildSessionDebriefReport flags bottlenecked scene sessions with concrete 1-click fixes', () => {
+test('buildSessionDebriefReport flags genuinely bottlenecked scene sessions without destructive -20% bitrate cuts or PC Scan nag loops', () => {
   const report = buildSessionDebriefReport({
     recordingId: 'rec-2',
     title: 'Heavy Fight Test',
@@ -57,7 +57,31 @@ test('buildSessionDebriefReport flags bottlenecked scene sessions with concrete 
   assert.ok(report.writeRateMBps > 0);
   assert.ok(report.suggestions.some((s) => s.id === 'switch-direct-game'));
   assert.ok(report.suggestions.some((s) => s.id === 'enable-low-overhead'));
-  assert.ok(report.suggestions.some((s) => s.id === 'lower-bitrate'));
+  assert.ok(report.suggestions.some((s) => s.id === 'enable-safe-nvenc'));
+  assert.equal(report.suggestions.some((s) => (s.id as string) === 'lower-bitrate'), false);
+  assert.equal(report.suggestions.some((s) => (s.id as string) === 'open-autoconfig'), false);
+
+  // Zero-drop recording that dipped during an Alt-Tab / menu VFR pause must NEVER be branded "bottlenecked"
+  const zeroDropSession = buildSessionDebriefReport({
+    recordingId: 'rec-3',
+    title: 'Valorant Match',
+    gameName: 'VALORANT',
+    durationSec: 180,
+    sizeBytes: 810_000_000,
+    resolution: '2560x1440',
+    targetFps: 60,
+    averageFps: 44,
+    droppedFrames: 0,
+    encodedFrames: 7920,
+    writeRateMBps: 4.5,
+    captureEngineLabel: 'Native DXGI GPU',
+    savedPathHint: 'C:\\Videos\\Kexo',
+    chapters: [],
+    lowOverheadPreview: true,
+    captureMode: 'direct-game',
+  });
+  assert.notEqual(zeroDropSession.grade, 'bottlenecked');
+  assert.equal(zeroDropSession.suggestions.length, 0);
 });
 
 test('clampSyncOffsetMs and peakLinearToDb bound values deterministically', () => {

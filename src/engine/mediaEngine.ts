@@ -1097,11 +1097,11 @@ export class StudioMediaEngine {
         if (errName === 'NotAllowedError' || errName === 'AbortError') {
           throw firstErr;
         }
-        // Retry 1: Relax video constraints while STILL keeping raw unprocessed stereo game audio!
+        // Retry 1: Relax dimension max constraints while keeping high-Hz frame delivery + raw unprocessed stereo game audio!
         try {
           await selectDesktopSourceIfNeeded();
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: targetFps } },
+            video: { frameRate: { ideal: captureIdealFps, max: captureMaxFps } },
             audio: rawAudioConstraints,
           });
         } catch (secondErr) {
@@ -1112,7 +1112,7 @@ export class StudioMediaEngine {
           // Retry 2: Video-only last resort if the OS refuses audio loopback
           await selectDesktopSourceIfNeeded();
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: targetFps } },
+            video: { frameRate: { ideal: captureIdealFps, max: captureMaxFps } },
             audio: false,
           });
         }

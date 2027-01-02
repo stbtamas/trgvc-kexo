@@ -58,22 +58,18 @@ function resolveHardwareVendorAndArchiveCodec(
   const renderer = (hw.gpuRenderer || '').toLowerCase();
 
   let encoderTarget: HardwareEncoderTarget = 'auto';
-  if (
-    renderer.includes('nvidia') ||
-    renderer.includes('geforce') ||
-    renderer.includes('rtx') ||
-    renderer.includes('gtx')
-  ) {
+  const isDiscreteNvidia = /nvidia|geforce|rtx|gtx|quadro/i.test(renderer);
+  const isDiscreteAmd = /radeon\s+rx|\brx\s*\d{3,4}|radeon\s+(pro|vii)/i.test(renderer);
+  const isDiscreteArc = /intel.*arc\s*[ab]\d{3}/i.test(renderer);
+  const isAppleSilicon = renderer.includes('apple') || /apple\s*m[1-9]/i.test(renderer);
+
+  if (isDiscreteNvidia) {
     encoderTarget = 'nvenc';
-  } else if (
-    renderer.includes('amd') ||
-    renderer.includes('radeon') ||
-    /\brx\s*\d{3,4}/i.test(renderer)
-  ) {
+  } else if (isDiscreteAmd) {
     encoderTarget = 'amf';
-  } else if (renderer.includes('apple')) {
+  } else if (isAppleSilicon) {
     encoderTarget = 'videotoolbox';
-  } else if (renderer.includes('intel') || renderer.includes('arc')) {
+  } else if (isDiscreteArc) {
     encoderTarget = 'quicksync';
   } else if (lower.some((e) => e.includes('nvenc'))) {
     encoderTarget = 'nvenc';
@@ -81,7 +77,9 @@ function resolveHardwareVendorAndArchiveCodec(
     encoderTarget = 'amf';
   } else if (lower.some((e) => e.includes('videotoolbox'))) {
     encoderTarget = 'videotoolbox';
-  } else if (lower.some((e) => e.includes('qsv'))) {
+  } else if (renderer.includes('amd') || renderer.includes('radeon')) {
+    encoderTarget = 'amf';
+  } else if (renderer.includes('intel') || lower.some((e) => e.includes('qsv'))) {
     encoderTarget = 'quicksync';
   } else if (lower.some((e) => e.includes('vaapi'))) {
     encoderTarget = 'vaapi';
@@ -187,15 +185,19 @@ function computeEffectiveTier(ctx: SmartHardwareContext): {
   const hasDedicatedHwEncoder =
     gpuEncoders.some((e) => /nvenc|amf|videotoolbox|qsv/i.test(e)) || hasDedicatedGpuString;
   const hasAv1Desktop = gpuEncoders.some((e) => /av1_/i.test(e));
+  const hasDiscreteEncoder =
+    gpuEncoders.some((e) => /nvenc|amf|videotoolbox/i.test(e)) || hasDedicatedGpuString;
 
   const effectiveTier: HostHardwareSnapshot['tier'] =
     hasAv1Desktop && hw.cpuThreads >= 8
       ? 'flagship'
-      : hasDedicatedHwEncoder && hw.tier === 'ultralight'
-        ? 'balanced'
-        : hasDedicatedHwEncoder && hw.tier === 'balanced' && hw.cpuThreads >= 8
-          ? 'performance'
-          : hw.tier;
+      : hasDiscreteEncoder && (hw.tier === 'ultralight' || hw.tier === 'balanced') && hw.cpuThreads >= 8
+        ? 'performance'
+        : hasDedicatedHwEncoder && hw.tier === 'ultralight'
+          ? 'balanced'
+          : hasDedicatedHwEncoder && hw.tier === 'balanced' && hw.cpuThreads >= 8
+            ? 'performance'
+            : hw.tier;
 
   const slowDisk = ssdWriteMBps !== null && ssdWriteMBps < 120;
   const verySlowDisk = ssdWriteMBps !== null && ssdWriteMBps < 60;
@@ -287,22 +289,22 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
     ? 'native-gpu-ffmpeg'
     : 'direct-game';
   const captureModeLabel = useNativeGpu ? 'Native GPU Engine' : 'Direct Game Capture';
+  const physicalHwWidth = Math.round(hw.screenWidth * Math.max(1, hw.devicePixelRatio || 1));
   const effectiveScreenWidth =
-    ctx.monitorWidth && ctx.monitorWidth > 0 ? ctx.monitorWidth : hw.screenWidth;
+    ctx.monitorWidth && ctx.monitorWidth > 0 ? ctx.monitorWidth : physicalHwWidth;
 
   const { effectiveTier, slowDisk } = computeEffectiveTier(ctx);
   const pcTestRec = recommendPresetFromPcTest(ctx);
 
-  // 1. Low PC Requirement — Smooth, light, universal H.264 MP4 (Safe Gaming P1/P2)
+  // 1. Low PC Requirement — Smooth, light, universal H.264 MP4 (Safe Gaming P2/P3)
   const lowRes: ResolutionId = capResolutionToDisplay(
     effectiveTier === 'ultralight' ? '1280x720' : '1920x1080',
     effectiveScreenWidth
   );
   const lowFps = 60;
-  const lowBitrateMbps = lowRes === '1920x1080' ? 14 : 8;
+  const lowBitrateMbps = lowRes === '1920x1080' ? 20 : 12;
 
-  // 2. Balanced — Universal hardware-decoded H.264 High MP4 + OBS Balanced (P4 + qres + Spatial AQ + 2 B-frames)
-  // Guarantees 100% GPU-accelerated stutter-free playback on every Windows 10/11 PC without paid HEVC extensions!
+  // 2. Balanced — Universal hardware-decoded H.264 High MP4 + pure dedicated NVENC ASIC P4 (zero CUDA 3D-core contention!)
   let balRes: ResolutionId =
     effectiveTier === 'flagship' || effectiveTier === 'performance'
       ? '2560x1440'
@@ -315,10 +317,10 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
           : '1280x720';
   balRes = capResolutionToDisplay(balRes, effectiveScreenWidth);
   const balFps = 60;
-  let balBitrateMbps = balRes === '2560x1440' ? 32 : balRes === '1920x1080' ? 20 : 12;
-  if (slowDisk) balBitrateMbps = Math.min(balBitrateMbps, 18);
+  let balBitrateMbps = balRes === '2560x1440' ? 42 : balRes === '1920x1080' ? 30 : 16;
+  if (slowDisk) balBitrateMbps = Math.min(balBitrateMbps, 22);
 
-  // 3. Max Quality — Maximum sharpness capped to physical display at a locked 60 FPS (OBS Quality P5 + Lookahead + Spatial/Temporal AQ)
+  // 3. Max Quality — CQP 16 razor-sharp master capped to physical display at locked 60 FPS using dedicated NVENC ASIC
   let maxRes: ResolutionId =
     effectiveTier === 'flagship'
       ? '3840x2160'
@@ -329,10 +331,10 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
   const maxFps = 60;
   let maxBitrateMbps =
     maxRes === '3840x2160'
-      ? 60
+      ? 75
       : maxRes === '2560x1440'
-        ? 42
-        : 28;
+        ? 50
+        : 36;
   if (slowDisk) maxBitrateMbps = Math.min(maxBitrateMbps, 24);
 
   const makeEntry = (opts: {
@@ -428,17 +430,17 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
       nativeCodec: 'h264-8bit',
       codecShortLabel: 'H.264 MP4',
       nvencProfile: 'safe-gaming',
-      rateControl: 'VBR',
-      cqLevel: 22,
+      rateControl: 'CQP',
+      cqLevel: 20,
       storagePreset: 'ultra-efficiency',
       category: 'streaming',
     }),
     makeEntry({
       id: 'preset-balanced',
       name: 'Balanced',
-      subtitle: 'OBS Balanced · Smooth & Sharp',
+      subtitle: 'High-FPS Gaming · Smooth & Sharp',
       summary:
-        'OBS-grade 2-pass hardware H.264 MP4 with Spatial AQ for razor-sharp 60 FPS gameplay and instant GPU playback everywhere.',
+        'Dedicated hardware NVENC/AMF CQP 18 MP4 with zero 3D-shader contention for razor-sharp 60 FPS capture during 100–240 FPS gameplay.',
       bestFor: 'Everyday gaming, ranked matches & instant Windows playback',
       fpsImpactLabel: 'Low PC Load',
       res: balRes,
@@ -449,16 +451,16 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
       codecShortLabel: 'H.264 MP4',
       nvencProfile: 'balanced',
       rateControl: 'CQP',
-      cqLevel: 19,
+      cqLevel: 18,
       storagePreset: 'balanced',
       category: 'gameplay',
     }),
     makeEntry({
       id: 'preset-max-quality',
       name: 'Max Quality',
-      subtitle: 'Highest Sharpness',
+      subtitle: 'CQP 16 Master Sharpness',
       summary:
-        'Maximum CQP visual detail with lookahead & psychovisual AQ for YouTube masters and NLE editing.',
+        'Near-lossless CQP 16 hardware encoding on dedicated media silicon so >100 FPS games stay smooth and recordings look razor-sharp.',
       bestFor: 'YouTube uploads, highlights & editing',
       fpsImpactLabel: 'High-End GPU',
       res: maxRes,
@@ -467,9 +469,9 @@ export function buildHardwareSmartPresets(ctx: SmartHardwareContext): SmartHardw
       format: codec.archiveFormat,
       nativeCodec: codec.archiveNativeCodec,
       codecShortLabel: codec.archiveShortLabel,
-      nvencProfile: 'quality',
+      nvencProfile: 'balanced',
       rateControl: 'CQP',
-      cqLevel: 17,
+      cqLevel: 16,
       storagePreset: 'archive-quality',
       category: 'archive',
     }),

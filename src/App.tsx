@@ -12,10 +12,9 @@ import {
   where,
 } from 'firebase/firestore';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
-import { CommandPaletteModal, ExecutableCommandAction } from './components/CommandPaletteModal';
+import type { ExecutableCommandAction } from './components/CommandPaletteModal';
 import { ObsImportCommitPayload } from './components/ObsImportPanel';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { StudioView } from './components/StudioView';
 import { TopBar } from './components/TopBar';
 import {
   deleteGameProfile,
@@ -38,7 +37,13 @@ import {
   stepDynamicBitrate,
 } from './utils/obsArchitecture';
 
-// Code-split secondary views & modals so Studio boots instantaneously with minimal idle RAM
+// Code-split Studio, secondary views & modals so both Promo and Studio boot fast with sub-500 kB chunks
+const StudioView = lazy(() =>
+  import('./components/StudioView').then((m) => ({ default: m.StudioView }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
 const AutoConfigWizardModal = lazy(() =>
   import('./components/AutoConfigWizardModal').then((m) => ({ default: m.AutoConfigWizardModal }))
 );
@@ -1072,7 +1077,7 @@ export default function App() {
   // Silent First-Launch Auto-Pilot: automatically tunes 16:9 60 FPS for host GPU/CPU/display without asking technical questions
   const handleRunSilentAutoPilot = useCallback(
     async (announce = false) => {
-      const hw = probeHostHardware();
+      let hw = probeHostHardware();
       let isNativeDesktop = false;
       let ffmpegAvailable = false;
       let gpuEncoders: string[] = [];
@@ -1083,12 +1088,23 @@ export default function App() {
       if (desktopApi?.isNativeDesktop) {
         isNativeDesktop = true;
         try {
-          const [rtmp, monRes] = await Promise.all([
+          const [rtmp, monRes, hwTel] = await Promise.all([
             desktopApi.checkRtmpEngine ? desktopApi.checkRtmpEngine().catch(() => null) : Promise.resolve(null),
             desktopApi.listMonitors ? desktopApi.listMonitors().catch(() => null) : Promise.resolve(null),
+            desktopApi.getHardwareTelemetry ? desktopApi.getHardwareTelemetry().catch(() => null) : Promise.resolve(null),
           ]);
           ffmpegAvailable = Boolean(rtmp?.available);
           gpuEncoders = Array.isArray(rtmp?.encoders) ? rtmp.encoders : [];
+          if (hwTel?.ok && hwTel.gpuName && hwTel.gpuName.trim()) {
+            hw = {
+              ...hw,
+              gpuRenderer: hwTel.gpuName.trim(),
+              memoryGb:
+                typeof hwTel.ramTotalGb === 'number' && hwTel.ramTotalGb > 0
+                  ? Math.round(hwTel.ramTotalGb)
+                  : hw.memoryGb,
+            };
+          }
           const primary =
             monRes?.ok && Array.isArray(monRes.monitors)
               ? monRes.monitors.find((m) => m.isPrimary) || monRes.monitors[0] || null
@@ -1785,8 +1801,8 @@ export default function App() {
                 nvencProfile: state.settings.nvencProfile || 'balanced',
               });
 
-              // Tier 2 Safe Mode fallback: STAY ON 60 FPS DXGI ddagrab with explicit `forceSafeCpuScale: true`
-              // and `minimalSafeEncoderFlags: true` so older FFmpeg / GPU drivers never reject optional flags!
+              // Tier 2 Safe Mode fallback: STAY IN 100% ZERO-COPY D3D11 GPU VRAM (`forceSafeCpuScale: false`)
+              // with `dup_frames=1` and full CQP/bitrate quality while stripping only optional encoder driver flags!
               const hasVerifiedHevc = (caps.encoders || []).some((e) => e.startsWith('hevc_'));
               const safeFallbackCodec =
                 preferredCodec.startsWith('hevc') && hasVerifiedHevc ? 'hevc-8bit' : 'h264-8bit';
@@ -1795,9 +1811,10 @@ export default function App() {
                 availableEncoders: caps.encoders || [],
                 preferredCodec: safeFallbackCodec,
                 supportsDdagrab: Boolean(caps.supportsDdagrab),
-                supportsScaleD3d11: false,
-                supportsScaleCuda: false,
-                forceSafeCpuScale: true,
+                supportsDdagrabDupFrames: Boolean(caps.supportsDdagrabDupFrames),
+                supportsScaleD3d11: Boolean(caps.supportsScaleD3d11),
+                supportsScaleCuda: Boolean(caps.supportsScaleCuda),
+                forceSafeCpuScale: false,
                 forceGdigrab: false,
                 minimalSafeEncoderFlags: true,
                 monitorIndex: monitorIdx,
@@ -1806,9 +1823,9 @@ export default function App() {
                 fps: state.settings.fps,
                 width: outRes.width,
                 height: outRes.height,
-                bitrateKbps: Math.min(36000, state.settings.videoBitrateKbps),
-                rateControl: 'vbr',
-                cqLevel: Math.max(20, state.settings.cqLevel),
+                bitrateKbps: state.settings.videoBitrateKbps,
+                rateControl: state.settings.rateControl,
+                cqLevel: state.settings.cqLevel,
                 outputPath: named.filename,
                 crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
                 containerMode,
@@ -1831,14 +1848,15 @@ export default function App() {
                 nvencProfile: 'safe-gaming',
               });
 
-              // Tier 3 Last-Resort fallback: Keep DXGI ddagrab enabled whenever supported (1080p60 H.264 GPU)
-              // with minimalSafeEncoderFlags so Windows 10/11 gaming PCs never fail startup on driver flags.
+              // Tier 3 Last-Resort fallback: Keep DXGI ddagrab + dup_frames=1 enabled whenever supported (1080p60 H.264 GPU)
+              // with minimalSafeEncoderFlags and crisp 30+ Mbps bitrate so compatibility fallback still looks sharp.
               const hasDdagrab = Boolean(caps.supportsDdagrab);
               const lastResortGdigrabPlan = buildNativeGpuCapturePlan({
                 platform: desktopApi.platform,
                 availableEncoders: caps.encoders || [],
                 preferredCodec: 'h264-8bit',
                 supportsDdagrab: hasDdagrab,
+                supportsDdagrabDupFrames: Boolean(caps.supportsDdagrabDupFrames),
                 supportsScaleD3d11: false,
                 supportsScaleCuda: false,
                 forceSafeCpuScale: true,
@@ -1853,9 +1871,9 @@ export default function App() {
                   outRes.width > 1920
                     ? Math.round((outRes.height * 1920) / outRes.width) & ~1
                     : outRes.height,
-                bitrateKbps: Math.min(20000, state.settings.videoBitrateKbps),
+                bitrateKbps: Math.min(35000, Math.max(28000, state.settings.videoBitrateKbps)),
                 rateControl: 'vbr',
-                cqLevel: Math.max(21, state.settings.cqLevel),
+                cqLevel: Math.min(19, Math.max(16, state.settings.cqLevel)),
                 outputPath: named.filename,
                 crashSafeFragmented: state.settings.crashSafeFragmentedMp4 !== false,
                 containerMode,
@@ -2208,6 +2226,20 @@ export default function App() {
           nativeFilePath: stopRes.filePath,
         };
         setRecordings((prev) => [item, ...prev]);
+        const finalFrames =
+          (typeof stopRes.frames === 'number' && stopRes.frames > 0
+            ? stopRes.frames
+            : liveEncoderStats.frames) || duration * state.settings.fps;
+        const finalDrops =
+          typeof stopRes.droppedFrames === 'number'
+            ? stopRes.droppedFrames
+            : liveEncoderStats.droppedFrames || 0;
+        const finalAvgFps =
+          (typeof stopRes.averageFps === 'number' && stopRes.averageFps > 0
+            ? stopRes.averageFps
+            : finalFrames > 0 && duration >= 2
+              ? Math.round(finalFrames / duration)
+              : liveEncoderStats.fps) || state.settings.fps;
         const debrief = buildSessionDebriefReport({
           recordingId: item.id,
           title: item.title,
@@ -2216,9 +2248,9 @@ export default function App() {
           sizeBytes: item.sizeBytes,
           resolution: item.resolution,
           targetFps: state.settings.fps,
-          averageFps: liveEncoderStats.fps || studioLiveFps || state.settings.fps,
-          droppedFrames: liveEncoderStats.droppedFrames || 0,
-          encodedFrames: liveEncoderStats.frames || duration * state.settings.fps,
+          averageFps: finalAvgFps,
+          droppedFrames: finalDrops,
+          encodedFrames: finalFrames,
           writeRateMBps: 0,
           captureEngineLabel: item.codecLabel,
           savedPathHint: stopRes.filePath,
@@ -2227,13 +2259,10 @@ export default function App() {
           captureMode: 'native-gpu-ffmpeg',
         });
         setLastSessionReport(debrief);
-        if (duration >= 2) {
-          setSessionSummaryOpen(true);
-        }
         flashStatus(
           stopRes.remuxed
-            ? `Saved & lossless-remuxed MKV → MP4 in ${stopRes.remuxMs || 250}ms: ${finalFilename}`
-            : `Saved Native GPU recording to SSD: ${stopRes.filePath}`
+            ? `Saved & finalized MP4 (${finalAvgFps} FPS · 0 loss): ${finalFilename}`
+            : `Saved Native GPU recording (${finalAvgFps} FPS): ${stopRes.filePath}`
         );
       } else {
         flashStatus('Native GPU recording stopped');
@@ -2364,9 +2393,6 @@ export default function App() {
         captureMode: state.settings.recordingCaptureMode || 'direct-game',
       });
       setLastSessionReport(debrief);
-      if (duration >= 2) {
-        setSessionSummaryOpen(true);
-      }
       flashStatus(
         savedVertical
           ? `Saved 16:9 master + 9:16 Dual Vertical Short!`
@@ -5796,6 +5822,13 @@ export default function App() {
         </div>
       )}
 
+      <Suspense
+        fallback={
+          <div className="flex-1 flex items-center justify-center bg-[#070709] text-xs text-[#71717A]">
+            Loading workspace…
+          </div>
+        }
+      >
       <div className={activeTab === 'studio' ? 'flex-1 flex min-h-0' : 'hidden'}>
         <StudioView
           state={state}
@@ -6223,13 +6256,6 @@ export default function App() {
         />
       </div>
 
-      <Suspense
-        fallback={
-          <div className="flex-1 flex items-center justify-center bg-[#070709] text-xs text-[#71717A]">
-            Loading workspace…
-          </div>
-        }
-      >
       {activeTab === 'live' && (
         <LiveStreamView
           config={streamConfig}
@@ -6801,22 +6827,18 @@ export default function App() {
                 lowOverheadPreviewWhileRecording: true,
               },
             }));
-            flashStatus('Enabled Low-Overhead Preview during recording');
-          } else if (actionId === 'lower-bitrate') {
+            flashStatus('Enabled Auto-Pause Studio Preview during recording');
+          } else if (actionId === 'enable-safe-nvenc') {
             setState((prev) => ({
               ...prev,
               settings: {
                 ...prev.settings,
-                videoBitrateKbps: Math.max(
-                  8000,
-                  Math.round((prev.settings.videoBitrateKbps || 24000) * 0.8)
-                ),
+                nvencProfile: 'safe-gaming',
+                lowOverheadPreviewWhileRecording: true,
+                autoPausePreviewWhileGaming: true,
               },
             }));
-            flashStatus('Reduced recording bitrate by 20% for smoother capture');
-          } else if (actionId === 'open-autoconfig') {
-            setSessionSummaryOpen(false);
-            setAutoConfigOpen(true);
+            flashStatus('Switched to Zero-Overload Safe Gaming encoder profile (full CQP clarity)');
           }
         }}
       />

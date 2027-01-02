@@ -781,8 +781,12 @@ export function StudioView({
         (!isRecordingRef.current || directPassthroughActive || nativeGpuModeActive);
       if (canSkipCanvasForPreviewOff || !framePower.shouldDrawCanvas) {
         if (now - fpsWindowStart >= 1000) {
-          setLiveFps(cur.settings.fps);
-          onLiveFpsChangeRef.current?.(cur.settings.fps);
+          const bgMeasured =
+            (isRecordingRef.current ? mediaEngine.getActiveEncodedFps() : 0) ||
+            (displayLiveRef.current ? mediaEngine.getLiveCaptureFps() : 0) ||
+            cur.settings.fps;
+          setLiveFps(bgMeasured);
+          onLiveFpsChangeRef.current?.(bgMeasured);
           drawnFrames = 0;
           fpsWindowStart = now;
         }
@@ -831,6 +835,7 @@ export function StudioView({
           !dragRef.current;
         const hwEncodedFps = isRecordingRef.current ? mediaEngine.getActiveEncodedFps() : 0;
         const liveCaptureFps = displayLiveRef.current ? mediaEngine.getLiveCaptureFps() : 0;
+        const hasMeasuredHardwareOrCapture = hwEncodedFps > 0 || liveCaptureFps > 0;
         const measured =
           hwEncodedFps > 0
             ? hwEncodedFps
@@ -839,7 +844,9 @@ export function StudioView({
               : directPassthroughActive || nativeGpuModeActive || isPowerSaveIdle
                 ? cur.settings.fps
                 : Math.round((drawnFrames * 1000) / (now - fpsWindowStart));
-        const clamped = Math.min(cur.settings.fps, Math.max(1, measured));
+        const clamped = hasMeasuredHardwareOrCapture
+          ? Math.min(360, Math.max(1, measured))
+          : Math.min(cur.settings.fps, Math.max(1, measured));
         setLiveFps(clamped);
         onLiveFpsChangeRef.current?.(clamped);
         drawnFrames = 0;
@@ -982,25 +989,31 @@ export function StudioView({
         !isNativeGpuRecordingRef.current);
     if (canvasFeedsEncoder && typeof Worker !== 'undefined') {
       try {
-        const targetMs = Math.max(8, Math.floor(1000 / Math.min(120, Math.max(30, stateRef.current.settings.fps || 60))));
-        const workerSrc = `let t=setInterval(()=>postMessage(0),${targetMs});onmessage=e=>{if(e.data==='stop')clearInterval(t);};`;
+        const targetFpsVal = Math.min(120, Math.max(30, stateRef.current.settings.fps || 60));
+        const targetMs = 1000 / targetFpsVal;
+        // Poll slightly faster (half-frame cadence, min 4ms) so 60/120fps frame deadlines never double-skip to ~30fps!
+        const pollMs = Math.max(4, Math.floor(targetMs * 0.5));
+        const workerSrc = `let t=setInterval(()=>postMessage(0),${pollMs});onmessage=e=>{if(e.data==='stop')clearInterval(t);};`;
         const blob = new Blob([workerSrc], { type: 'application/javascript' });
         bgWorkerUrl = URL.createObjectURL(blob);
         bgWorker = new Worker(bgWorkerUrl);
-        let lastWorkerEndMs = 0;
-        let lastWorkerDurationMs = 0;
+        let workerDrawing = false;
         bgWorker.onmessage = () => {
-          // Only drive canvas draws from the worker when the window is hidden/minimized (rAF paused).
-          // When visible, requestAnimationFrame already paces frames cleanly without main-thread queue pile-up.
-          if (typeof document === 'undefined' || !document.hidden) return;
+          // Drive canvas draws whenever Kexo is minimized OR occluded/unfocused behind a fullscreen/borderless game
+          // (where document.hidden stays false on Windows even though DWM throttles requestAnimationFrame!).
+          const isUnfocusedBehindGame =
+            typeof document !== 'undefined' &&
+            (document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus()));
+          if (!isUnfocusedBehindGame || workerDrawing) return;
           if (mediaEngine.isUsingDirectPassthrough() || isNativeGpuRecordingRef.current) return;
           const nowMs = performance.now();
-          const minGapMs = Math.max(targetMs, lastWorkerDurationMs * 1.25);
-          if (nowMs - lastWorkerEndMs < minGapMs || nowMs - lastDraw < targetMs) return;
-          renderFrame(nowMs);
-          const doneMs = performance.now();
-          lastWorkerDurationMs = doneMs - nowMs;
-          lastWorkerEndMs = doneMs;
+          if (nowMs - lastDraw < targetMs * 0.82) return;
+          workerDrawing = true;
+          try {
+            renderFrame(nowMs);
+          } finally {
+            workerDrawing = false;
+          }
         };
       } catch {
         bgWorker = null;

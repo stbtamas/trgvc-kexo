@@ -370,9 +370,9 @@ export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTeleme
       ratio >= 0.88 ? 'healthy' : ratio >= 0.65 ? 'warn' : 'critical';
 
     const badgeLabel = hasDistinctHighHzGame
-      ? `${gameFps} FPS · ${recFps} REC`
-      : `${recFps} FPS REC`;
-    const compactLabel = hasDistinctHighHzGame ? `${gameFps}/${recFps} FPS` : `${recFps} FPS`;
+      ? `${gameFps} GAME · ${recFps} REC`
+      : `${recFps} REC FPS`;
+    const compactLabel = hasDistinctHighHzGame ? `${gameFps}G/${recFps}R` : `${recFps} REC`;
 
     return {
       displayFps,
@@ -397,8 +397,8 @@ export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTeleme
       targetFps: safeTarget,
       frameTimeMs: Number((1000 / Math.max(1, displayFps)).toFixed(1)),
       isLiveMeasured,
-      badgeLabel: isLiveMeasured ? `${displayFps} FPS · PAUSED` : `PAUSED · ${safeTarget} Cap`,
-      compactLabel: isLiveMeasured ? `${displayFps} FPS` : `${safeTarget} Cap`,
+      badgeLabel: isLiveMeasured ? `${displayFps} GAME · PAUSED` : `PAUSED · ${safeTarget} REC`,
+      compactLabel: isLiveMeasured ? `${displayFps} GAME` : `${safeTarget} Cap`,
       statusTone: isLiveMeasured ? 'healthy' : 'idle',
     };
   }
@@ -416,8 +416,8 @@ export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTeleme
       targetFps: safeTarget,
       frameTimeMs: Number((1000 / Math.max(1, displayFps)).toFixed(1)),
       isLiveMeasured: streamFps > 0 || gameFps !== null,
-      badgeLabel: hasDistinctGame ? `${gameFps} FPS · ${recFps} LIVE` : `${recFps} FPS LIVE`,
-      compactLabel: hasDistinctGame ? `${gameFps}/${recFps} FPS` : `${recFps} FPS`,
+      badgeLabel: hasDistinctGame ? `${gameFps} GAME · ${recFps} LIVE` : `${recFps} LIVE FPS`,
+      compactLabel: hasDistinctGame ? `${gameFps}G/${recFps}L` : `${recFps} LIVE`,
       statusTone: ratio >= 0.88 ? 'healthy' : ratio >= 0.65 ? 'warn' : 'critical',
     };
   }
@@ -431,8 +431,8 @@ export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTeleme
       targetFps: safeTarget,
       frameTimeMs: Number((1000 / Math.max(1, gameFps)).toFixed(1)),
       isLiveMeasured: true,
-      badgeLabel: `${gameFps} FPS`,
-      compactLabel: `${gameFps} FPS`,
+      badgeLabel: `${gameFps} GAME FPS`,
+      compactLabel: `${gameFps} GAME`,
       statusTone: ratio >= 0.85 ? 'healthy' : ratio >= 0.55 ? 'warn' : 'critical',
     };
   }
@@ -444,7 +444,7 @@ export function resolveHudFpsTelemetry(opts: ResolveHudFpsOptions): HudFpsTeleme
     targetFps: safeTarget,
     frameTimeMs: Number((1000 / Math.max(1, safeTarget)).toFixed(1)),
     isLiveMeasured: false,
-    badgeLabel: `${safeTarget} FPS Cap`,
+    badgeLabel: `${safeTarget} REC READY`,
     compactLabel: `${safeTarget} Cap`,
     statusTone: 'idle',
   };

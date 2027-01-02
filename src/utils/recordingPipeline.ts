@@ -32,31 +32,31 @@ export function computeProVideoBitrateBps(input: ProBitrateInput): number {
   const safeFps = Math.min(120, Math.max(24, Math.round(input.fps || 60)));
   const pixels = safeW * safeH;
 
-  // Resolution-scaled 60fps H.264 baseline quality floors (in Kbps)
+  // Resolution-scaled 60fps H.264 baseline quality floors (in Kbps) for razor-sharp high-motion gameplay
   let baseFloorKbps: number;
   if (pixels >= 7680 * 4320 * 0.85) {
-    baseFloorKbps = 90_000; // 8K60
+    baseFloorKbps = 110_000; // 8K60
   } else if (pixels >= 3840 * 2160 * 0.85) {
-    baseFloorKbps = 56_000; // 4K60
+    baseFloorKbps = 72_000; // 4K60
   } else if (pixels >= 2560 * 1440 * 0.85) {
-    baseFloorKbps = 32_000; // 1440p60 (2K Warzone / AAA sharp standard)
+    baseFloorKbps = 45_000; // 1440p60 (2K AAA high-motion clarity floor)
   } else if (pixels >= 1920 * 1080 * 0.85) {
-    baseFloorKbps = 22_000; // 1080p60
+    baseFloorKbps = 30_000; // 1080p60
   } else {
-    baseFloorKbps = 12_000; // 720p60
+    baseFloorKbps = 16_000; // 720p60
   }
 
   // Scale smoothly for 120fps high-refresh capture (~1.45x bitrate for double frame rate)
   const fpsMultiplier = safeFps > 60 ? 1 + ((safeFps - 60) / 60) * 0.45 : safeFps < 45 ? 0.78 : 1.0;
 
-  // Modern codecs (AV1 / HEVC / VP9) achieve the same visual clarity with ~18-24% fewer bits than H.264
+  // Modern codecs (AV1 / HEVC / VP9) achieve the same visual clarity with ~15-20% fewer bits than H.264
   const codecFactor =
     input.formatId === 'av1-webm'
-      ? 0.76
+      ? 0.78
       : input.formatId === 'hevc-mp4'
-        ? 0.82
+        ? 0.85
         : input.formatId === 'vp9-mkv'
-          ? 0.84
+          ? 0.86
           : 1.0;
 
   const presetFactor =
@@ -69,7 +69,7 @@ export function computeProVideoBitrateBps(input: ProBitrateInput): number {
   const qualityFloorKbps = Math.round(baseFloorKbps * fpsMultiplier * codecFactor * presetFactor);
   const requestedKbps = Math.round(input.requestedBitrateKbps || 0);
   const chosenKbps = Math.max(qualityFloorKbps, requestedKbps);
-  const clampedKbps = Math.min(120_000, Math.max(6_000, chosenKbps));
+  const clampedKbps = Math.min(160_000, Math.max(8_000, chosenKbps));
   return clampedKbps * 1000;
 }
 

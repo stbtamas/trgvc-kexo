@@ -88,7 +88,6 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_macos != false }}
     runs-on: macos-15
     timeout-minutes: 30
-    continue-on-error: true
     env:
       CI: 'true'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -114,26 +113,14 @@ jobs:
       - name: Inject built-in Auto-Updater feed config
         run: node desktop/scripts/write-release-config.cjs
 
-      - name: Stage bundled Native GPU FFmpeg engine
+      - name: Stage bundled Native GPU FFmpeg engine (Universal arm64 + x64)
         run: node desktop/scripts/stage-ffmpeg.cjs darwin
 
-      - name: Package macOS Universal .app & fast UDZO .dmg
+      - name: Package, ad-hoc sign & build macOS Universal UDZO .dmg
         run: |
           set -euo pipefail
           npm --prefix desktop run package:mac:dir
-          VER=$(node -p "require('./desktop/package.json').version")
-          APP_DIR=$(find desktop/release -maxdepth 3 -name "Kexo Studio.app" -type d | head -n 1)
-          if [ -z "$APP_DIR" ]; then
-            echo "ERROR: Could not locate packaged Kexo Studio.app"
-            ls -la desktop/release
-            exit 1
-          fi
-          rm -rf /tmp/kexo-dmg-stage
-          mkdir -p /tmp/kexo-dmg-stage
-          cp -R "$APP_DIR" /tmp/kexo-dmg-stage/
-          ln -s /Applications /tmp/kexo-dmg-stage/Applications
-          hdiutil create -volname "Kexo Studio" -srcfolder /tmp/kexo-dmg-stage -ov -format UDZO "desktop/release/Kexo-Studio-${VER}-macOS-universal.dmg"
-          rm -rf /tmp/kexo-dmg-stage
+          node desktop/scripts/build-mac-dmg.cjs
           ls -lh desktop/release/*.dmg
 
       - name: Upload macOS build artifact
@@ -148,7 +135,7 @@ jobs:
     needs:
       - build-native
       - build-macos
-    if: always() && needs.build-native.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))))
+    if: always() && needs.build-native.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

@@ -28,6 +28,16 @@ test('detectGpuVendorAndTier prioritizes physical GPU renderer vendor over unver
   const entry = detectGpuVendorAndTier('Intel(R) UHD Graphics 620', [], 4, 4);
   assert.equal(entry.vendor, 'quicksync');
   assert.equal(entry.tier, 'entry');
+
+  // Hybrid Intel UHD iGPU WebGL + verified discrete NVIDIA NVENC encoders MUST detect as NVIDIA NVENC enthusiast (never entry 720p!)
+  const hybridOptimus = detectGpuVendorAndTier(
+    'ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11)',
+    ['hevc_nvenc', 'h264_nvenc', 'h264_qsv'],
+    16,
+    8
+  );
+  assert.equal(hybridOptimus.vendor, 'nvenc');
+  assert.equal(hybridOptimus.tier, 'enthusiast');
 });
 
 test('computeAutoConfigRecommendation locks 2K 60 FPS H.265 (.mp4) by default even on 165Hz monitors and honors explicit preferredFps: 120 opt-in', () => {

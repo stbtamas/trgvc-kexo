@@ -42,10 +42,10 @@ export const OBS_NVENC_PROFILES: Record<ObsNvencProfileId, ObsNvencProfileSpec> 
   'safe-gaming': {
     id: 'safe-gaming',
     label: 'Safe Gaming (Zero Overload)',
-    shortLabel: 'Safe P1/P2',
-    tagline: 'Disables lookahead, B-frames & multipass so heavy DX12/Vulkan games never crash or drop frames.',
-    presetStandard: 'p2',
-    presetHighFps: 'p1',
+    shortLabel: 'Safe P2/P3',
+    tagline: 'Pure dedicated NVENC ASIC path (0% 3D shader CUDA cores) so uncapped >100 FPS DX12/Vulkan games never stall capture.',
+    presetStandard: 'p3',
+    presetHighFps: 'p2',
     multipass: 'disabled',
     lookaheadFrames: 0,
     bframes: 0,
@@ -55,15 +55,15 @@ export const OBS_NVENC_PROFILES: Record<ObsNvencProfileId, ObsNvencProfileSpec> 
   },
   balanced: {
     id: 'balanced',
-    label: 'Balanced (OBS Default)',
+    label: 'Balanced (High-FPS Gaming Default)',
     shortLabel: 'Balanced P3/P4',
-    tagline: 'Quarter-res 2-pass with spatial AQ and 2 B-frames for sharp 1080p/2K gameplay.',
+    tagline: 'Dedicated NVENC P4 single-pass CQP with zero CUDA 3D-shader contention for locked 60/120 FPS while gaming at 100–240 FPS.',
     presetStandard: 'p4',
     presetHighFps: 'p3',
-    multipass: 'qres',
+    multipass: 'disabled',
     lookaheadFrames: 0,
-    bframes: 2,
-    spatialAq: true,
+    bframes: 0,
+    spatialAq: false,
     temporalAq: false,
     splitEncode: false,
   },
@@ -71,14 +71,14 @@ export const OBS_NVENC_PROFILES: Record<ObsNvencProfileId, ObsNvencProfileSpec> 
     id: 'quality',
     label: 'Max Quality (Creator VOD)',
     shortLabel: 'Quality P4/P5',
-    tagline: 'Adds 16-frame lookahead plus spatial & temporal AQ for crisp foliage and dark scenes.',
+    tagline: 'Quarter-res 2-pass with spatial AQ and 2 B-frames for maximum archival compression efficiency when GPU load < 90%.',
     presetStandard: 'p5',
     presetHighFps: 'p4',
     multipass: 'qres',
-    lookaheadFrames: 16,
+    lookaheadFrames: 8,
     bframes: 2,
     spatialAq: true,
-    temporalAq: true,
+    temporalAq: false,
     splitEncode: false,
   },
   'dual-nvenc-split': {
@@ -87,11 +87,11 @@ export const OBS_NVENC_PROFILES: Record<ObsNvencProfileId, ObsNvencProfileSpec> 
     shortLabel: 'Split Encode',
     tagline: 'Splits HEVC/AV1 frames across two hardware NVENC engines for 2K120 & 4K60 throughput.',
     presetStandard: 'p4',
-    presetHighFps: 'p2',
-    multipass: 'qres',
+    presetHighFps: 'p3',
+    multipass: 'disabled',
     lookaheadFrames: 0,
-    bframes: 2,
-    spatialAq: true,
+    bframes: 0,
+    spatialAq: false,
     temporalAq: false,
     splitEncode: true,
   },
@@ -127,8 +127,8 @@ export function buildObsNvencArgs(opts: {
 }): string[] {
   const spec = resolveObsNvencProfile(opts.profile);
   const safeFps = Math.max(24, Math.min(240, Math.round(opts.fps || 60)));
-  const safeBitrate = Math.max(2500, Math.min(120000, Math.round(opts.bitrateKbps || 20000)));
-  const safeCq = Math.max(14, Math.min(34, Math.round(opts.cqLevel ?? 20)));
+  const safeBitrate = Math.max(2500, Math.min(160000, Math.round(opts.bitrateKbps || 35000)));
+  const safeCq = Math.max(14, Math.min(34, Math.round(opts.cqLevel ?? 18)));
   const preset = safeFps > 60 ? spec.presetHighFps : spec.presetStandard;
   const tune = opts.isLiveStream && opts.rateControl === 'cbr' ? 'll' : 'hq';
 
@@ -138,7 +138,8 @@ export function buildObsNvencArgs(opts: {
     args.push('-multipass', spec.multipass);
   }
 
-  // Rate control mapping (supports OBS 31+ VBR with Target Quality ceiling)
+  // Rate control mapping: CQP needs generous burst headroom (>= 80 Mbps on 1080p/1440p, up to 160 Mbps on 4K)
+  // so fast mouse flicks, foliage, and confetti never hit a low bitrate ceiling and macroblock.
   if (opts.rateControl === 'cbr') {
     args.push(
       '-rc',
@@ -153,16 +154,8 @@ export function buildObsNvencArgs(opts: {
       `${safeBitrate * 2}k`
     );
   } else if (opts.rateControl === 'cqp') {
-    // OBS-grade CQP headroom: Safe Gaming keeps a tight 1.45x ceiling, while Balanced / Max Quality
-    // allow up to 2.25x (min 60 Mbps) burst headroom so fast 1440p60/4K60 motion & foliage never macroblock.
-    const maxRateKbps =
-      spec.id === 'safe-gaming'
-        ? Math.round(safeBitrate * 1.45)
-        : Math.min(140000, Math.max(60000, Math.round(safeBitrate * 2.25)));
-    const bufSizeKbps =
-      spec.id === 'safe-gaming'
-        ? Math.round(safeBitrate * 2.0)
-        : Math.min(180000, Math.max(80000, Math.round(safeBitrate * 3.0)));
+    const maxRateKbps = Math.min(160000, Math.max(80000, Math.round(safeBitrate * 2.4)));
+    const bufSizeKbps = Math.min(240000, Math.max(120000, Math.round(safeBitrate * 3.2)));
     args.push(
       '-rc',
       'vbr',
@@ -184,9 +177,9 @@ export function buildObsNvencArgs(opts: {
       '-b:v',
       `${safeBitrate}k`,
       '-maxrate',
-      `${Math.round(safeBitrate * 1.35)}k`,
+      `${Math.max(60000, Math.round(safeBitrate * 1.65))}k`,
       '-bufsize',
-      `${safeBitrate * 2}k`
+      `${Math.max(90000, safeBitrate * 2)}k`
     );
   } else {
     args.push(
@@ -197,17 +190,21 @@ export function buildObsNvencArgs(opts: {
       '-b:v',
       `${safeBitrate}k`,
       '-maxrate',
-      `${Math.round(safeBitrate * 1.4)}k`,
+      `${Math.max(60000, Math.round(safeBitrate * 1.65))}k`,
       '-bufsize',
-      `${safeBitrate * 2}k`
+      `${Math.max(90000, safeBitrate * 2)}k`
     );
   }
+
+  // Only pass `-bf 2` on H.264 or explicit quality profile; Pascal/TU117 HEVC NVENC rejects B-frames > 0 with EINVAL
+  const effectiveBframes =
+    opts.encoder === 'hevc_nvenc' && spec.id !== 'quality' ? 0 : spec.bframes;
 
   args.push(
     '-rc-lookahead',
     String(spec.lookaheadFrames),
     '-bf',
-    String(spec.bframes),
+    String(effectiveBframes),
     '-spatial-aq',
     spec.spatialAq ? '1' : '0',
     ...(spec.spatialAq ? ['-aq-strength', '8'] : []),
@@ -215,7 +212,7 @@ export function buildObsNvencArgs(opts: {
     spec.temporalAq ? '1' : '0'
   );
 
-  if (spec.lookaheadFrames === 0 && spec.bframes === 0) {
+  if (spec.lookaheadFrames === 0 && effectiveBframes === 0) {
     // Universal across h264_nvenc, hevc_nvenc, and av1_nvenc in FFmpeg 6.x/7.x:
     // bound NVENC VRAM pool to 12 surfaces (vs 32 default) to cut D3D11 VRAM pressure by >60%.
     // Scope `-delay 0` strictly to h264/hevc_nvenc because FFmpeg's `av1_nvenc` omits `-delay`, `-zerolatency`, and `-no-scenecut`.

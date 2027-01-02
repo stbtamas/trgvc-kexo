@@ -98,13 +98,14 @@ export default defineConfig(() => {
       // in production builds. Do not remove.
       {
         name: 'copy-unbundled-src-assets',
-        apply: 'build',
+        apply: 'build' as const,
         closeBundle(error?: Error): void {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const rootDir = import.meta.dirname;
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -126,19 +127,47 @@ export default defineConfig(() => {
       ],
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('node_modules/lucide-react')) {
-              return 'vendor-icons';
-            }
-            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
-              return 'vendor-react';
-            }
-            return undefined;
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-firestore',
+                test: /node_modules[\\/](?:@firebase[\\/]firestore|firebase[\\/]firestore)/,
+                priority: 40,
+                maxSize: 360 * 1024,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](?:@firebase|firebase)[\\/]/,
+                priority: 35,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-media',
+                test: /node_modules[\\/](?:mp4-muxer|qrcode)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'kexo-engine',
+                test: /[\\/]src[\\/]engine[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'kexo-utils',
+                test: /[\\/]src[\\/]utils[\\/]/,
+                priority: 10,
+              },
+            ],
           },
         },
       },
@@ -146,12 +175,12 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
       // Allow AI Studio / Cloud Run preview proxy hostnames in Vite 8+
-      allowedHosts: true,
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

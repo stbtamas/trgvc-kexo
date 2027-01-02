@@ -111,19 +111,25 @@ export function detectGpuVendorAndTier(
   let vendor: HardwareEncoderTarget = 'auto';
   let vendorLabel = 'Hardware GPU';
 
-  // Prefer physical GPU renderer vendor string first, then hardware-verified FFmpeg encoders
-  if (r.includes('nvidia') || r.includes('geforce') || r.includes('rtx') || r.includes('gtx')) {
+  const isExplicitDiscreteNvidia = /nvidia|geforce|rtx|gtx|quadro/i.test(r);
+  const isExplicitDiscreteAmd = /radeon\s*rx|\brx\s*\d{3,4}|radeon\s*(pro|vii)/i.test(r);
+  const isExplicitDiscreteArc = /intel.*arc\s*[ab]\d{3}/i.test(r);
+  const isExplicitAppleSilicon = /apple\s*m[1-9]/i.test(r) || r.includes('apple');
+
+  // Hybrid iGPU + dGPU protection (Optimus laptops & Intel/Ryzen desktops where Chromium WebGL runs on Intel UHD / Radeon iGPU):
+  // Only trust gpuRenderer directly when it names a discrete GPU; otherwise prefer verified discrete FFmpeg encoders (NVENC / AMF) first!
+  if (isExplicitDiscreteNvidia) {
     vendor = 'nvenc';
     vendorLabel = 'NVIDIA NVENC';
-  } else if (r.includes('amd') || r.includes('radeon') || /\brx\s*\d{3,4}/i.test(r)) {
+  } else if (isExplicitDiscreteAmd) {
     vendor = 'amf';
     vendorLabel = 'AMD AMF';
-  } else if (r.includes('apple')) {
+  } else if (isExplicitAppleSilicon) {
     vendor = 'videotoolbox';
     vendorLabel = 'Apple VideoToolbox';
-  } else if (r.includes('intel') || r.includes('arc')) {
+  } else if (isExplicitDiscreteArc) {
     vendor = 'quicksync';
-    vendorLabel = 'Intel QuickSync';
+    vendorLabel = 'Intel Arc QuickSync';
   } else if (enc.some((e) => e.includes('nvenc'))) {
     vendor = 'nvenc';
     vendorLabel = 'NVIDIA NVENC';
@@ -133,7 +139,10 @@ export function detectGpuVendorAndTier(
   } else if (enc.some((e) => e.includes('videotoolbox'))) {
     vendor = 'videotoolbox';
     vendorLabel = 'Apple VideoToolbox';
-  } else if (enc.some((e) => e.includes('qsv'))) {
+  } else if (r.includes('amd') || r.includes('radeon')) {
+    vendor = 'amf';
+    vendorLabel = 'AMD AMF';
+  } else if (r.includes('intel') || enc.some((e) => e.includes('qsv'))) {
     vendor = 'quicksync';
     vendorLabel = 'Intel QuickSync';
   } else if (enc.some((e) => e.includes('vaapi'))) {
@@ -142,15 +151,24 @@ export function detectGpuVendorAndTier(
   }
 
   const hasAv1Hw = enc.some((e) => e.includes('av1_'));
+  const hasDiscreteHw =
+    vendor === 'nvenc' ||
+    vendor === 'amf' ||
+    vendor === 'videotoolbox' ||
+    isExplicitDiscreteArc ||
+    enc.some((e) => /nvenc|amf|videotoolbox/i.test(e));
   const hasDedicatedHw = enc.some((e) => /nvenc|amf|qsv|videotoolbox/i.test(e)) || vendor !== 'auto';
   const isFlagshipGpu =
     hasAv1Hw ||
     /rtx\s*(40[789]0|50[6789]0|3090|3080)|rx\s*(7900|9070)|apple\s*m[234]\s*(pro|max|ultra)/i.test(r);
   const isEnthusiastGpu =
+    hasDiscreteHw ||
     /rtx\s*(4060|4050|3070|3060|2080|2070|2060)|gtx\s*1660|rx\s*(7800|7700|7600|6950|6900|6800|6750|6700|6600)|arc\s*[ab][57]|apple\s*m[1234]/i.test(
       r
     );
+  // Never downgrade a hybrid gaming PC with verified discrete NVENC/AMF to 'entry' just because WebGL reported the CPU's Intel UHD / Vega iGPU!
   const isEntryGpu =
+    !hasDiscreteHw &&
     /intel\s*(uhd|hd\s*graphics)|swiftshader|llvmpipe|basic\s*render|vega\s*[368]/i.test(r);
 
   const cores = Math.max(2, Math.round(cpuCores || 8));
@@ -215,23 +233,23 @@ export function computeAutoConfigRecommendation(
     if (tier === 'flagship') {
       resolution = '2560x1440';
       fps = wants120Fps ? 120 : 60;
-      videoBitrateMbps = fps === 120 ? 40 : 26;
+      videoBitrateMbps = fps === 120 ? 64 : 45;
       replayBufferSeconds = 60;
     } else if (tier === 'enthusiast') {
       const is2kMonitor = Boolean(!input.monitorWidth || input.monitorWidth >= 2400);
       resolution = is2kMonitor ? '2560x1440' : '1920x1080';
       fps = wants120Fps ? 120 : 60;
-      videoBitrateMbps = fps === 120 ? (is2kMonitor ? 36 : 28) : is2kMonitor ? 24 : 18;
+      videoBitrateMbps = fps === 120 ? (is2kMonitor ? 58 : 44) : is2kMonitor ? 42 : 30;
       replayBufferSeconds = 60;
     } else if (tier === 'mainstream') {
       resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = resolution === '2560x1440' ? 24 : 20;
+      videoBitrateMbps = resolution === '2560x1440' ? 38 : 28;
       replayBufferSeconds = 30;
     } else {
       resolution = '1280x720';
       fps = 60;
-      videoBitrateMbps = 12;
+      videoBitrateMbps = 16;
       replayBufferSeconds = 30;
     }
   } else if (input.goal === 'cinematic-archive') {
@@ -247,22 +265,22 @@ export function computeAutoConfigRecommendation(
     if (tier === 'flagship') {
       resolution = '3840x2160';
       fps = wants120Fps ? 120 : 60;
-      videoBitrateMbps = 52;
+      videoBitrateMbps = 78;
       replayBufferSeconds = 60;
     } else if (tier === 'enthusiast') {
       resolution = '2560x1440';
       fps = wants120Fps ? 120 : 60;
-      videoBitrateMbps = 32;
+      videoBitrateMbps = 50;
       replayBufferSeconds = 60;
     } else if (tier === 'mainstream') {
       resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = resolution === '2560x1440' ? 26 : 22;
+      videoBitrateMbps = resolution === '2560x1440' ? 42 : 32;
       replayBufferSeconds = 30;
     } else {
       resolution = '1920x1080';
       fps = 30;
-      videoBitrateMbps = 16;
+      videoBitrateMbps = 20;
       replayBufferSeconds = 30;
     }
   } else if (input.goal === 'live-streaming') {
@@ -273,7 +291,7 @@ export function computeAutoConfigRecommendation(
           ? '2560x1440'
           : '1920x1080';
     fps = 60;
-    videoBitrateMbps = resolution === '2560x1440' ? 24 : tier === 'entry' ? 12 : 18;
+    videoBitrateMbps = resolution === '2560x1440' ? 40 : tier === 'entry' ? 16 : 28;
     if (hasHevcGpu) {
       recordingFormat = 'hevc-mp4';
       nativeCodec = 'hevc-8bit';
@@ -284,17 +302,17 @@ export function computeAutoConfigRecommendation(
     if (tier === 'flagship' || tier === 'enthusiast') {
       resolution = '2560x1440';
       fps = wants120Fps ? 120 : 60;
-      videoBitrateMbps = fps === 120 ? 38 : 28;
+      videoBitrateMbps = fps === 120 ? 62 : 45;
       replayBufferSeconds = 60;
     } else if (tier === 'mainstream') {
       resolution = input.monitorWidth && input.monitorWidth >= 2400 ? '2560x1440' : '1920x1080';
       fps = 60;
-      videoBitrateMbps = resolution === '2560x1440' ? 24 : 20;
+      videoBitrateMbps = resolution === '2560x1440' ? 38 : 30;
       replayBufferSeconds = 30;
     } else {
       resolution = '1280x720';
       fps = 60;
-      videoBitrateMbps = 12;
+      videoBitrateMbps = 16;
       replayBufferSeconds = 15;
     }
     if (hasHevcGpu) {
@@ -325,10 +343,10 @@ export function computeAutoConfigRecommendation(
 
   // Never upscale above the user's physical display resolution
   resolution = capResolutionToNativeMonitor(resolution, input.monitorWidth);
-  if (resolution === '1920x1080' && videoBitrateMbps > 32) {
-    videoBitrateMbps = fps === 120 ? 28 : 22;
-  } else if (resolution === '2560x1440' && videoBitrateMbps > 45) {
-    videoBitrateMbps = 38;
+  if (resolution === '1920x1080' && videoBitrateMbps > 45) {
+    videoBitrateMbps = fps === 120 ? 44 : 32;
+  } else if (resolution === '2560x1440' && videoBitrateMbps > 68) {
+    videoBitrateMbps = fps === 120 ? 64 : 48;
   }
 
   // Cap bitrate cleanly if SSD is slow
@@ -453,12 +471,10 @@ export function computeAutoConfigRecommendation(
     nvencProfile:
       tier === 'entry' || (input.goal === 'competitive-fps' && fps === 120)
         ? 'safe-gaming'
-        : input.goal === 'cinematic-archive' && tier === 'flagship'
-          ? 'quality'
-          : 'balanced',
+        : 'balanced',
     hdrToneMapping: 'off',
     rateControl: input.goal === 'live-streaming' ? 'CBR' : 'CQP',
-    cqLevel: tier === 'flagship' ? 18 : tier === 'enthusiast' ? 19 : 20,
+    cqLevel: tier === 'flagship' ? 16 : tier === 'enthusiast' ? 17 : 18,
     downscaleFilter: 'bicubic',
     zeroCopyCapture: true,
     gameModePriority: true,

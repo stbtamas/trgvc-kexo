@@ -11,7 +11,7 @@ import {
   stepDynamicBitrate,
 } from './obsArchitecture';
 
-test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode and VBR Target Quality', () => {
+test('buildObsNvencArgs uses pure dedicated NVENC ASIC path for high-FPS gaming profiles and enables qres/AQ only on Max Quality VOD', () => {
   const safe = buildObsNvencArgs({
     profile: 'safe-gaming',
     encoder: 'h264_nvenc',
@@ -20,15 +20,14 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
     bitrateKbps: 28000,
     cqLevel: 20,
   });
-  assert.ok(safe.includes('p1'));
+  assert.ok(safe.includes('p2'));
   assert.ok(safe.includes('-rc-lookahead'));
   assert.equal(safe[safe.indexOf('-rc-lookahead') + 1], '0');
   assert.equal(safe[safe.indexOf('-bf') + 1], '0');
   assert.equal(safe[safe.indexOf('-surfaces') + 1], '12');
   assert.equal(safe[safe.indexOf('-forced-idr') + 1], '1');
   assert.equal(safe[safe.indexOf('-delay') + 1], '0');
-  assert.equal(safe.includes('-zerolatency'), false);
-  assert.equal(safe.includes('-no-scenecut'), false);
+  assert.equal(safe[safe.indexOf('-spatial-aq') + 1], '0');
   assert.equal(safe.includes('-multipass'), false);
   assert.equal(safe.includes('-split_encode_mode'), false);
 
@@ -40,9 +39,8 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
     bitrateKbps: 28000,
     cqLevel: 20,
   });
+  assert.ok(safeAv1.includes('p3'));
   assert.equal(safeAv1.includes('-delay'), false);
-  assert.equal(safeAv1.includes('-zerolatency'), false);
-  assert.equal(safeAv1.includes('-no-scenecut'), false);
 
   const split = buildObsNvencArgs({
     profile: 'dual-nvenc-split',
@@ -53,28 +51,39 @@ test('buildObsNvencArgs mirrors OBS Studio NVENC profiles including split encode
     cqLevel: 18,
   });
   assert.ok(split.includes('p4'));
-  assert.ok(split.includes('-multipass'));
-  assert.ok(split.includes('qres'));
   assert.ok(split.includes('-split_encode_mode'));
   assert.ok(split.includes('forced'));
-  assert.equal(split[split.indexOf('-spatial-aq') + 1], '1');
-  assert.equal(split[split.indexOf('-aq-strength') + 1], '8');
+  // Dual-NVENC gaming profile avoids 3D CUDA shader starvation when GPU is 99% loaded
+  assert.equal(split[split.indexOf('-spatial-aq') + 1], '0');
+  assert.equal(split.includes('-multipass'), false);
 
   const balancedCqp = buildObsNvencArgs({
     profile: 'balanced',
+    encoder: 'hevc_nvenc',
+    fps: 60,
+    rateControl: 'cqp',
+    bitrateKbps: 35000,
+    cqLevel: 18,
+  });
+  assert.ok(balancedCqp.includes('p4'));
+  assert.equal(balancedCqp.includes('-multipass'), false);
+  assert.equal(balancedCqp[balancedCqp.indexOf('-spatial-aq') + 1], '0');
+  assert.equal(balancedCqp[balancedCqp.indexOf('-bf') + 1], '0');
+  const maxRateVal = Number.parseInt(balancedCqp[balancedCqp.indexOf('-maxrate') + 1], 10);
+  assert.ok(maxRateVal >= 80000, `Expected CQP burst maxrate >= 80000k, got ${maxRateVal}`);
+
+  const maxQuality = buildObsNvencArgs({
+    profile: 'quality',
     encoder: 'h264_nvenc',
     fps: 60,
     rateControl: 'cqp',
-    bitrateKbps: 22000,
-    cqLevel: 19,
+    bitrateKbps: 45000,
+    cqLevel: 16,
   });
-  assert.ok(balancedCqp.includes('p4'));
-  assert.equal(balancedCqp[balancedCqp.indexOf('-multipass') + 1], 'qres');
-  assert.equal(balancedCqp[balancedCqp.indexOf('-spatial-aq') + 1], '1');
-  assert.equal(balancedCqp[balancedCqp.indexOf('-aq-strength') + 1], '8');
-  assert.equal(balancedCqp[balancedCqp.indexOf('-bf') + 1], '2');
-  const maxRateVal = Number.parseInt(balancedCqp[balancedCqp.indexOf('-maxrate') + 1], 10);
-  assert.ok(maxRateVal >= 60000, `Expected CQP burst maxrate >= 60000k, got ${maxRateVal}`);
+  assert.ok(maxQuality.includes('p5'));
+  assert.equal(maxQuality[maxQuality.indexOf('-multipass') + 1], 'qres');
+  assert.equal(maxQuality[maxQuality.indexOf('-spatial-aq') + 1], '1');
+  assert.equal(maxQuality[maxQuality.indexOf('-bf') + 1], '2');
 
   assert.equal(resolveObsNvencProfile('unknown-value').id, 'safe-gaming');
 });

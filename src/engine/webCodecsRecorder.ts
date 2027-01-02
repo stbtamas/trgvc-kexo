@@ -277,7 +277,7 @@ export class WebCodecsProRecorder {
               {
                 list: hwCandidates,
                 dims: scaleDimensionsToLongEdge(aligned.width, aligned.height, 1920),
-                bitrateBps: Math.min(targetBitrateBps, 20_000_000),
+                bitrateBps: Math.min(targetBitrateBps, 35_000_000),
               },
             ]
           : []),

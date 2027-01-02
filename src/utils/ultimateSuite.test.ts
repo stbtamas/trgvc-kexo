@@ -61,7 +61,7 @@ test('buildNativeGpuCapturePlan builds shell-free ddagrab AV1 10-bit fMP4 args o
   assert.ok(plan.ffmpegArgs.includes('hq'));
   assert.ok(plan.ffmpegArgs.includes('-rc-lookahead'));
   assert.ok(plan.ffmpegArgs.includes('-bf'));
-  assert.ok(plan.ffmpegArgs.includes('p1'));
+  assert.ok(plan.ffmpegArgs.includes('p2'));
   assert.ok(plan.ffmpegArgs.includes('-fps_mode'));
   assert.ok(plan.ffmpegArgs.includes('vfr'));
   // CRITICAL: ddagrab VRAM output must NOT pass output `-r`, which triggers FFmpeg software auto_scale crashes on D3D11 surfaces!
@@ -92,7 +92,7 @@ test('buildNativeGpuCapturePlan keeps explicit SDR recordings 8-bit without HDR1
   assert.equal(sdr.pixelFormat, 'nv12');
   assert.ok(!sdr.ffmpegArgs.includes('smpte2084'));
   assert.ok(!sdr.ffmpegArgs.includes('bt2020'));
-  assert.ok(sdr.ffmpegArgs.includes('p2'));
+  assert.ok(sdr.ffmpegArgs.includes('p3'));
 
   const safe = buildNativeGpuCapturePlan({
     platform: 'win32',
@@ -376,18 +376,23 @@ test('buildNativeGpuCapturePlan supports 2K 60 FPS H.265 / HEVC 8-bit (.mp4) wit
     availableEncoders: ['hevc_nvenc', 'h264_nvenc'],
     preferredCodec: 'hevc-8bit',
     supportsDdagrab: true,
-    forceSafeCpuScale: true,
+    supportsDdagrabDupFrames: true,
+    forceSafeCpuScale: false,
     minimalSafeEncoderFlags: true,
     fps: 60,
     width: 2560,
     height: 1440,
-    bitrateKbps: 28000,
-    cqLevel: 20,
+    bitrateKbps: 38000,
+    cqLevel: 18,
     outputPath: 'D:\\Captures\\SafeFallback_2K60.mp4',
     crashSafeFragmented: true,
   });
   assert.equal(safeFallbackPlan.ffmpegArgs.includes('-surfaces'), false);
   assert.equal(safeFallbackPlan.ffmpegArgs.includes('-delay'), false);
+  assert.ok(safeFallbackPlan.ffmpegArgs.includes('p3'));
+  assert.ok(safeFallbackPlan.ffmpegArgs.includes('-cq'));
+  assert.ok(safeFallbackPlan.ffmpegArgs.some((a) => a.includes('dup_frames=1')));
+  assert.equal(safeFallbackPlan.ffmpegArgs.some((a) => a.includes('hwdownload')), false);
 
   const amfPlan = buildNativeGpuCapturePlan({
     platform: 'win32',

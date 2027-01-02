@@ -130,12 +130,12 @@ export function buildDdagrabFilterGraph(opts: {
   const hdrSuffix = opts.hdrFilterSuffix ? `,${opts.hdrFilterSuffix.replace(/^,/, '')}` : '';
   const isNvenc = opts.encoder.endsWith('_nvenc');
   const isAmf = opts.encoder.endsWith('_amf');
-  const supportsD3d11ScaleZeroCopy = isNvenc || (isAmf && opts.bitDepth === 8);
+  const supportsDirectD3d11Vram = isNvenc || (isAmf && opts.bitDepth === 8);
 
-  // Best case 1: Native resolution on NVENC with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
+  // Best case 1: Native resolution on NVENC or AMD AMF with no CPU HDR filter -> 100% D3D11 VRAM zero-copy.
   // `setpts=PTS-STARTPTS` is metadata-only in FFmpeg (zero VRAM download!) and rebases
   // ddagrab's Windows QPC boot-uptime timestamps to 0.000s so video & PCM audio start in exact lockstep.
-  if (isNvenc && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
+  if (supportsDirectD3d11Vram && !needsScale && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `${ddaSrc},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: false,
@@ -145,7 +145,7 @@ export function buildDdagrabFilterGraph(opts: {
   }
 
   // Best case 2: Resizing directly in D3D11 VRAM via `scale_d3d11` (NVENC and 8-bit AMF via D3D11 surfaces)
-  if (supportsD3d11ScaleZeroCopy && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
+  if (supportsDirectD3d11Vram && needsScale && opts.supportsScaleD3d11 && !hdrSuffix && !opts.forceSafeCpuScale) {
     return {
       filterGraph: `${ddaSrc},scale_d3d11=width=${safeW}:height=${safeH},setpts=PTS-STARTPTS[${outLabel}]`,
       usesGpuVramScaling: true,
@@ -165,7 +165,32 @@ export function buildDdagrabFilterGraph(opts: {
     };
   }
 
-  // Safe DXGI hardware capture + fast async DMA download for AMD AMF, Intel QSV, HDR tone-mapping, or Tier 2 DXGI Safe Mode
+  // Best case 4: Monitor vs preset resolution differs (e.g. 2560x1600 16:10 laptop or 4K display targeting 1440p)
+  // on a minimal FFmpeg build lacking BOTH `scale_d3d11` and `scale_cuda`.
+  // Downloading 1440p/4K BGRA frames over PCIe via `hwdownload` + CPU swscale during >100 FPS DX12 games
+  // stalls D3D11 and collapses recording to ~30 FPS! Stay 100% in GPU VRAM at native monitor resolution
+  // whenever source dimensions fit within standard hardware encoder limits (<= 4096x2304, even-aligned).
+  if (
+    supportsDirectD3d11Vram &&
+    needsScale &&
+    !hdrSuffix &&
+    !opts.forceSafeCpuScale &&
+    opts.sourceWidth &&
+    opts.sourceHeight &&
+    opts.sourceWidth <= 4096 &&
+    opts.sourceHeight <= 2304 &&
+    opts.sourceWidth % 2 === 0 &&
+    opts.sourceHeight % 2 === 0
+  ) {
+    return {
+      filterGraph: `${ddaSrc},setpts=PTS-STARTPTS[${outLabel}]`,
+      usesGpuVramScaling: false,
+      staysInVram: true,
+      usesCudaDerive: false,
+    };
+  }
+
+  // Safe DXGI hardware capture + fast async DMA download for Intel QSV, HDR CPU tone-mapping, or explicit CPU fallback
   // Automatically preserves 16:9 aspect ratio with clean centered letterboxing when capturing 21:9 or 16:10 monitors!
   const cpuScaleExpr = buildFfmpeg16x9CpuScaleFilter({
     targetWidth: safeW,

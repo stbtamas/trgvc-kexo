@@ -21,6 +21,8 @@ const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
+const { pipeline } = require('node:stream/promises');
 const { execFile, spawn } = require('node:child_process');
 
 const APP_VERSION = '2.22.0';
@@ -389,7 +391,7 @@ let activeGpuCaptureHybridFaststart = false;
 let activeGpuCaptureDeleteMkv = true;
 let activeGpuCaptureExitPromise = null;
 let activeGpuCaptureIntentionalStop = false;
-let activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
+let activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, lastOutTimeUs: 0, startedAtMs: 0, instFps: 0 };
 let activeGpuCaptureStats = {
   active: false,
   fps: 0,
@@ -442,7 +444,7 @@ function resolveFfmpegCandidates() {
 
 const ALLOWED_FFMPEG_HOSTS = new Set([
   'www.gyan.dev',
-  'evermeet.cx',
+  'gyan.dev',
   'johnvansickle.com',
   'github.com',
   'objects.githubusercontent.com',
@@ -828,11 +830,21 @@ function stopActiveGpuCaptureProcess(intentional = true) {
   const hybridFaststart = activeGpuCaptureHybridFaststart;
   const deleteMkv = activeGpuCaptureDeleteMkv;
   const exitPromise = activeGpuCaptureExitPromise;
+  const prevStats = { ...activeGpuCaptureStats };
+  const prevTracker = { ...activeGpuCaptureFpsTracker };
+  const mediaDurationSec = prevTracker.lastOutTimeUs > 0 ? prevTracker.lastOutTimeUs / 1_000_000 : 0;
+  const wallDurationSec = prevTracker.startedAtMs > 0 ? (Date.now() - prevTracker.startedAtMs) / 1000 : 0;
+  const effectiveDurationSec = mediaDurationSec >= 0.4 ? mediaDurationSec : wallDurationSec;
+  const averageFps =
+    prevStats.frames > 0 && effectiveDurationSec >= 0.5
+      ? Math.max(1, Math.min(360, Math.round(prevStats.frames / effectiveDurationSec)))
+      : prevStats.fps || 0;
+
   activeGpuCaptureFilePath = null;
   activeGpuCaptureAutoRemux = false;
   activeGpuCaptureHybridFaststart = false;
   activeGpuCaptureExitPromise = null;
-  activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, instFps: 0 };
+  activeGpuCaptureFpsTracker = { lastFrames: 0, lastTs: 0, lastOutTimeUs: 0, startedAtMs: 0, instFps: 0 };
   activeGpuCaptureStats = {
     active: false,
     fps: 0,
@@ -849,6 +861,10 @@ function stopActiveGpuCaptureProcess(intentional = true) {
       autoRemux,
       hybridFaststart,
       deleteMkv,
+      frames: prevStats.frames || 0,
+      droppedFrames: prevStats.droppedFrames || 0,
+      averageFps,
+      bitrateKbps: prevStats.bitrateKbps || 0,
       exitPromise: Promise.resolve(),
     };
   }
@@ -873,6 +889,10 @@ function stopActiveGpuCaptureProcess(intentional = true) {
     autoRemux,
     hybridFaststart,
     deleteMkv,
+    frames: prevStats.frames || 0,
+    droppedFrames: prevStats.droppedFrames || 0,
+    averageFps,
+    bitrateKbps: prevStats.bitrateKbps || 0,
     exitPromise: exitPromise || Promise.resolve(),
   };
 }
@@ -2032,15 +2052,56 @@ function syncHudWindow() {
       ? activeGpuStreamStats.droppedFrames || 0
       : liveState.droppedFrames || 0;
 
+  let monitorRefreshHz = 60;
+  try {
+    const primaryDisp = screen.getPrimaryDisplay();
+    if (primaryDisp && typeof primaryDisp.displayFrequency === 'number' && primaryDisp.displayFrequency >= 30) {
+      monitorRefreshHz = Math.round(primaryDisp.displayFrequency);
+    }
+  } catch {
+    monitorRefreshHz = 60;
+  }
+
+  let effectiveHwTelemetryLine = liveState.hardwareTelemetryLine || '';
+  if (!effectiveHwTelemetryLine && IS_WIN) {
+    void queryNvidiaGpuTelemetry();
+    const hwParts = [];
+    if (cachedNvidiaTelemetry) {
+      if (typeof cachedNvidiaTelemetry.gpuLoadPct === 'number') {
+        hwParts.push(
+          typeof cachedNvidiaTelemetry.gpuTempC === 'number'
+            ? `GPU ${cachedNvidiaTelemetry.gpuLoadPct}% · ${cachedNvidiaTelemetry.gpuTempC}°C`
+            : `GPU ${cachedNvidiaTelemetry.gpuLoadPct}%`
+        );
+      }
+      if (
+        typeof cachedNvidiaTelemetry.vramUsedGb === 'number' &&
+        typeof cachedNvidiaTelemetry.vramTotalGb === 'number' &&
+        cachedNvidiaTelemetry.vramTotalGb > 0
+      ) {
+        hwParts.push(`VRAM ${cachedNvidiaTelemetry.vramUsedGb}/${cachedNvidiaTelemetry.vramTotalGb}GB`);
+      }
+    }
+    const cpuPct = sampleCpuPercent();
+    if (cpuPct > 0) {
+      hwParts.push(`CPU ${cpuPct}%`);
+    }
+    if (hwParts.length > 0) {
+      effectiveHwTelemetryLine = hwParts.join(' · ');
+    }
+  }
+
   const hudPayload = {
     ...liveState,
     liveFps: authoritativeNativeFps,
     gameFps: effectiveGameFps,
     recFps: effectiveRecFps,
+    monitorRefreshHz,
     frameTimeMs,
     fpsIsLiveMeasured,
     bitrateKbps: liveBitrateKbps,
     droppedFrames: liveDroppedFrames,
+    hardwareTelemetryLine: effectiveHwTelemetryLine,
     detectedGameTitle,
   };
   if (!win.webContents.isLoading()) {
@@ -2252,6 +2313,11 @@ function setupDisplayCaptureHandler() {
           chosen = sources.find((s) => s.id === pendingCaptureSourceId) || null;
           pendingCaptureSourceId = null;
         }
+        // When no explicit window handle was requested, prefer primary screen DXGI/WGC output capture
+        // over window-thumbnail capture (window handles on Windows often throttle to ~30 FPS or miss flip-model DX12 swapchains).
+        if (!chosen) {
+          chosen = sources.find((s) => s.id.startsWith('screen:')) || null;
+        }
         if (!chosen && detectedGameTitle) {
           const needle = detectedGameTitle.toLowerCase();
           const winNeedle = (detectedGameWindowTitle || '').toLowerCase();
@@ -2266,16 +2332,7 @@ function setupDisplayCaptureHandler() {
             }) || null;
         }
         if (!chosen) {
-          chosen =
-            sources.find((s) => {
-              if (s.id.startsWith('screen:')) return false;
-              const lower = (s.name || '').toLowerCase();
-              if (!lower || lower.startsWith('kexo studio')) return false;
-              return Boolean(matchWindowTitleToGame(s.name));
-            }) || null;
-        }
-        if (!chosen) {
-          chosen = sources.find((s) => s.id.startsWith('screen:')) || sources[0];
+          chosen = sources[0] || null;
         }
         if (!chosen) {
           callback({});
@@ -3834,6 +3891,13 @@ function setupIpcHandlers() {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+        } catch {
+          // ignore if OS denies priority boost
+        }
+      }
       activeGpuStreamProcess = proc;
       activeGpuStreamLocalMasterPath = localMasterPath;
       activeGpuStreamStats = {
@@ -4049,15 +4113,24 @@ function setupIpcHandlers() {
           lastFrames: 0,
           lastTs: Date.now(),
           lastOutTimeUs: 0,
+          startedAtMs: Date.now(),
           instFps: attemptTargetFps,
         };
 
-        // Spawn at Normal OS priority so games never suffer DX12/Vulkan thread starvation
+        // Boost FFmpeg to ABOVE_NORMAL OS scheduling priority (matching OBS Studio) so Windows Game Mode
+        // never starves DXGI ddagrab AcquireNextFrame wakeups when a fullscreen DX12/Vulkan game runs >100 FPS.
         const proc = spawn(probe.ffmpegPath, attemptArgs, {
           shell: false,
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe'],
         });
+        if (proc.pid && os.constants?.priority?.PRIORITY_ABOVE_NORMAL !== undefined) {
+          try {
+            os.setPriority(proc.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+          } catch {
+            // ignore if OS denies priority boost
+          }
+        }
         activeGpuCaptureProcess = proc;
         activeGpuCaptureFilePath = outPath;
         activeGpuCaptureAutoRemux = Boolean(opts?.autoRemuxToMp4 && /\.mkv$/i.test(outPath));
@@ -4127,12 +4200,18 @@ function setupIpcHandlers() {
                 const n = pendingFrameVal;
                 if (n !== null && n > activeGpuCaptureFpsTracker.lastFrames) {
                   const wallDt = (now - activeGpuCaptureFpsTracker.lastTs) / 1000;
+                  const outDt =
+                    pendingOutTimeUs && activeGpuCaptureFpsTracker.lastOutTimeUs > 0
+                      ? (pendingOutTimeUs - activeGpuCaptureFpsTracker.lastOutTimeUs) / 1_000_000
+                      : 0;
                   if (activeGpuCaptureFpsTracker.lastFrames === 0) {
                     activeGpuCaptureFpsTracker.lastFrames = n;
                     activeGpuCaptureFpsTracker.lastTs = now;
                     activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
-                  } else if (wallDt >= 0.38) {
-                    const measured = (n - activeGpuCaptureFpsTracker.lastFrames) / wallDt;
+                  } else if (wallDt >= 0.35 || outDt >= 0.35) {
+                    const effectiveDt =
+                      outDt >= 0.32 && Math.abs(outDt - wallDt) <= 0.45 ? outDt : Math.max(0.1, wallDt);
+                    const measured = (n - activeGpuCaptureFpsTracker.lastFrames) / effectiveDt;
                     const smoothed =
                       activeGpuCaptureFpsTracker.instFps > 0
                         ? measured * 0.72 + activeGpuCaptureFpsTracker.instFps * 0.28
@@ -4140,7 +4219,9 @@ function setupIpcHandlers() {
                     activeGpuCaptureFpsTracker.instFps = Math.max(1, Math.min(360, Math.round(smoothed)));
                     activeGpuCaptureFpsTracker.lastFrames = n;
                     activeGpuCaptureFpsTracker.lastTs = now;
-                    activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs || 0;
+                    if (pendingOutTimeUs) {
+                      activeGpuCaptureFpsTracker.lastOutTimeUs = pendingOutTimeUs;
+                    }
                     activeGpuCaptureStats.fps = activeGpuCaptureFpsTracker.instFps;
                     if (
                       hudWindow &&
@@ -4344,6 +4425,10 @@ function setupIpcHandlers() {
       ok: true,
       filePath: finalPath,
       totalBytes,
+      frames: res.frames || 0,
+      droppedFrames: res.droppedFrames || 0,
+      averageFps: res.averageFps || 0,
+      bitrateKbps: res.bitrateKbps || 0,
       remuxed,
       remuxMs,
     };
@@ -4501,61 +4586,88 @@ function setupIpcHandlers() {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kexo-ffmpeg-'));
     try {
       const binName = IS_WIN ? 'ffmpeg.exe' : 'ffmpeg';
-      const url = IS_WIN
-        ? 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
-        : IS_MAC
-          ? 'https://evermeet.cx/ffmpeg/getrelease/zip'
-          : 'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz';
-      const archiveExt = IS_WIN || IS_MAC ? '.zip' : '.tar.xz';
+      const macArchSlug = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const winUrls = [
+        'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip',
+        'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+      ];
+      const nonWinUrl = IS_MAC
+        ? `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-${macArchSlug}.gz`
+        : 'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz';
+      const candidateUrls = IS_WIN ? winUrls : [nonWinUrl];
+      const archiveExt = IS_WIN ? '.zip' : IS_MAC ? '.gz' : '.tar.xz';
       const archivePath = path.join(tempDir, `ffmpeg-engine${archiveExt}`);
       const extractDir = path.join(tempDir, 'extracted');
       fs.mkdirSync(extractDir, { recursive: true });
 
       emitProgress({ phase: 'downloading', percent: 5, message: 'Connecting to verified FFmpeg build server...' });
-      await downloadHttpsToFile(url, archivePath, (pct, received, total) => {
-        const mb = (received / (1024 * 1024)).toFixed(1);
-        const totalMb = total > 0 ? ` / ${(total / (1024 * 1024)).toFixed(1)} MB` : ' MB';
-        emitProgress({
-          phase: 'downloading',
-          percent: Math.max(5, Math.min(75, Math.round(pct * 0.72) + 5)),
-          message: `Downloading FFmpeg engine (${mb}${totalMb})...`,
-        });
-      });
+      let lastDownloadErr = null;
+      for (const candidateUrl of candidateUrls) {
+        try {
+          await downloadHttpsToFile(candidateUrl, archivePath, (pct, received, total) => {
+            const mb = (received / (1024 * 1024)).toFixed(1);
+            const totalMb = total > 0 ? ` / ${(total / (1024 * 1024)).toFixed(1)} MB` : ' MB';
+            emitProgress({
+              phase: 'downloading',
+              percent: Math.max(5, Math.min(75, Math.round(pct * 0.72) + 5)),
+              message: `Downloading FFmpeg GPU engine (${mb}${totalMb})...`,
+            });
+          });
+          lastDownloadErr = null;
+          break;
+        } catch (dlErr) {
+          lastDownloadErr = dlErr;
+        }
+      }
+      if (lastDownloadErr) {
+        throw lastDownloadErr;
+      }
 
       emitProgress({ phase: 'extracting', percent: 80, message: 'Extracting FFmpeg binary into Kexo bin folder...' });
-      await new Promise((resolve, reject) => {
-        execFile('tar', ['-xf', archivePath, '-C', extractDir], { windowsHide: true, timeout: 180000 }, (err) => {
-          if (!err) {
-            resolve();
-            return;
-          }
-          if (IS_WIN) {
-            execFile(
-              'powershell.exe',
-              [
-                '-NoProfile',
-                '-NonInteractive',
-                '-Command',
-                'Expand-Archive -LiteralPath $env:KEXO_ZIP -DestinationPath $env:KEXO_OUT -Force',
-              ],
-              {
-                windowsHide: true,
-                timeout: 180000,
-                env: { ...process.env, KEXO_ZIP: archivePath, KEXO_OUT: extractDir },
-              },
-              (psErr) => {
-                if (psErr) reject(psErr);
-                else resolve();
-              }
-            );
-            return;
-          }
-          reject(err);
+      let foundBinary = null;
+      if (IS_MAC) {
+        const directBin = path.join(extractDir, binName);
+        await pipeline(
+          fs.createReadStream(archivePath),
+          zlib.createGunzip(),
+          fs.createWriteStream(directBin)
+        );
+        foundBinary = directBin;
+      } else {
+        await new Promise((resolve, reject) => {
+          execFile('tar', ['-xf', archivePath, '-C', extractDir], { windowsHide: true, timeout: 180000 }, (err) => {
+            if (!err) {
+              resolve();
+              return;
+            }
+            if (IS_WIN) {
+              execFile(
+                'powershell.exe',
+                [
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  'Expand-Archive -LiteralPath $env:KEXO_ZIP -DestinationPath $env:KEXO_OUT -Force',
+                ],
+                {
+                  windowsHide: true,
+                  timeout: 180000,
+                  env: { ...process.env, KEXO_ZIP: archivePath, KEXO_OUT: extractDir },
+                },
+                (psErr) => {
+                  if (psErr) reject(psErr);
+                  else resolve();
+                }
+              );
+              return;
+            }
+            reject(err);
+          });
         });
-      });
+        foundBinary = findFileRecursive(extractDir, binName, 5);
+      }
 
-      const foundBinary = findFileRecursive(extractDir, binName, 5);
-      if (!foundBinary) {
+      if (!foundBinary || !fs.existsSync(foundBinary)) {
         throw new Error(`Downloaded archive did not contain ${binName}.`);
       }
 

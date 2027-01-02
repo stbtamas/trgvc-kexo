@@ -204,7 +204,7 @@ export function buildNativeGpuCapturePlan(opts: {
           pixelFormat,
           supportsScaleD3d11: opts.supportsScaleD3d11,
           supportsScaleCuda: opts.supportsScaleCuda,
-          supportsDdagrabDupFrames: !opts.minimalSafeEncoderFlags && opts.supportsDdagrabDupFrames,
+          supportsDdagrabDupFrames: Boolean(opts.supportsDdagrabDupFrames),
           forceSafeCpuScale: opts.forceSafeCpuScale,
           hdrFilterSuffix: hdrSpec.videoFilterAppend,
           outputPadLabel: 'vout',
@@ -320,17 +320,20 @@ export function buildNativeGpuCapturePlan(opts: {
 
   if (encoder.endsWith('_nvenc')) {
     if (opts.minimalSafeEncoderFlags) {
+      const fallbackMaxRate = Math.min(120000, Math.max(60000, Math.round(safeBitrate * 1.8)));
       args.push(
         '-preset',
-        'p2',
+        'p3',
         '-rc',
         'vbr',
+        '-cq',
+        String(safeCq),
         '-b:v',
-        `${safeBitrate}k`,
+        useCqp ? '0' : `${safeBitrate}k`,
         '-maxrate',
-        `${Math.round(safeBitrate * 1.35)}k`,
+        `${fallbackMaxRate}k`,
         '-bufsize',
-        `${safeBitrate * 2}k`,
+        `${fallbackMaxRate * 2}k`,
         '-bf',
         '0'
       );
