@@ -93,6 +93,9 @@ const SessionSummaryModal = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+const SoundCheckModal = lazy(() =>
+  import('./components/SoundCheckModal').then((m) => ({ default: m.SoundCheckModal }))
+);
 import { DEFAULT_FILTERS, INITIAL_STUDIO_STATE } from './data/defaultStudio';
 import { LiveInstantReplayFeed } from './engine/canvasCompositor';
 import { DiskTargetInfo, StudioMediaEngine } from './engine/mediaEngine';
@@ -239,6 +242,11 @@ import {
   resolveAuthoritativeRecordingFps,
   resolveHudFpsTelemetry,
 } from './utils/captureStability';
+import {
+  evaluateAutoProtectFpsGuard,
+  runSilentAutoPilotTune,
+} from './utils/creatorAutopilot';
+import { probeHostHardware } from './utils/hardwareOptimizer';
 import { analyze16x9Compliance } from './utils/widescreen16x9';
 import {
   buildNativeGpuStreamPlan,
@@ -592,7 +600,10 @@ export default function App() {
   const [recordingSetupOpen, setRecordingSetupOpen] = useState(false);
   const [gameProfilesOpen, setGameProfilesOpen] = useState(false);
   const [autoConfigOpen, setAutoConfigOpen] = useState(false);
+  const [soundCheckOpen, setSoundCheckOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const autoProtectedSessionRef = useRef(false);
+  const lastAutoProtectDropsRef = useRef(0);
   const [lastSessionReport, setLastSessionReport] = useState<SessionDebriefReport | null>(null);
   const [sessionSummaryOpen, setSessionSummaryOpen] = useState(false);
   const [gameProfiles, setGameProfiles] = useState<GameRecordingProfile[]>(() =>
@@ -1057,6 +1068,117 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, [isRecording]);
+
+  // Silent First-Launch Auto-Pilot: automatically tunes 16:9 60 FPS for host GPU/CPU/display without asking technical questions
+  const handleRunSilentAutoPilot = useCallback(
+    async (announce = false) => {
+      const hw = probeHostHardware();
+      let isNativeDesktop = false;
+      let ffmpegAvailable = false;
+      let gpuEncoders: string[] = [];
+      let monitorWidth: number | null = null;
+      let monitorRefreshHz: number | null = null;
+
+      const desktopApi = typeof window !== 'undefined' ? window.kexoDesktop : undefined;
+      if (desktopApi?.isNativeDesktop) {
+        isNativeDesktop = true;
+        try {
+          const [rtmp, monRes] = await Promise.all([
+            desktopApi.checkRtmpEngine ? desktopApi.checkRtmpEngine().catch(() => null) : Promise.resolve(null),
+            desktopApi.listMonitors ? desktopApi.listMonitors().catch(() => null) : Promise.resolve(null),
+          ]);
+          ffmpegAvailable = Boolean(rtmp?.available);
+          gpuEncoders = Array.isArray(rtmp?.encoders) ? rtmp.encoders : [];
+          const primary =
+            monRes?.ok && Array.isArray(monRes.monitors)
+              ? monRes.monitors.find((m) => m.isPrimary) || monRes.monitors[0] || null
+              : null;
+          monitorWidth = primary?.width ?? null;
+          monitorRefreshHz = primary?.refreshRate ?? null;
+        } catch {
+          // fall back to WebGL hardware snapshot
+        }
+      }
+
+      const tuned = runSilentAutoPilotTune({
+        hw,
+        isNativeDesktop,
+        ffmpegAvailable,
+        gpuEncoders,
+        ssdWriteMBps: null,
+        monitorWidth,
+        monitorRefreshHz,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...tuned.settingsPatch,
+        },
+      }));
+
+      if (announce) {
+        flashStatus(`${tuned.plainSummary} (${tuned.humanQualityLabel})`);
+      }
+    },
+    [flashStatus]
+  );
+
+  useEffect(() => {
+    if (showPromo || state.settings.autoPilotInitialized) return;
+    void handleRunSilentAutoPilot(false);
+  }, [handleRunSilentAutoPilot, showPromo, state.settings.autoPilotInitialized]);
+
+  // Live Self-Healing FPS Guardrail ("Auto-Protect Game FPS"): steps encoder effort down to Safe Gaming if sustained lag occurs
+  useEffect(() => {
+    if (!isRecording) {
+      autoProtectedSessionRef.current = false;
+      lastAutoProtectDropsRef.current = 0;
+      return;
+    }
+    const droppedDelta = Math.max(0, liveEncoderStats.droppedFrames - lastAutoProtectDropsRef.current);
+    lastAutoProtectDropsRef.current = liveEncoderStats.droppedFrames;
+
+    const decision = evaluateAutoProtectFpsGuard({
+      isRecording,
+      autoProtectEnabled: state.settings.autoProtectFps !== false,
+      recordDurationSec,
+      targetFps: state.settings.fps,
+      recFps: liveEncoderStats.fps,
+      droppedFramesDelta: droppedDelta,
+      encoderSpeed: liveEncoderStats.speed,
+      encodeQueueSize: liveEncoderStats.encodeQueueSize,
+      currentNvencProfile: state.settings.nvencProfile,
+      alreadyProtectedThisSession: autoProtectedSessionRef.current,
+    });
+
+    if (decision.shouldTrigger) {
+      autoProtectedSessionRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          nvencProfile: decision.nextNvencProfile,
+          lowOverheadPreviewWhileRecording: true,
+        },
+      }));
+      if (decision.plainEnglishNotice) {
+        flashStatus(decision.plainEnglishNotice);
+      }
+    }
+  }, [
+    flashStatus,
+    isRecording,
+    liveEncoderStats.droppedFrames,
+    liveEncoderStats.encodeQueueSize,
+    liveEncoderStats.fps,
+    liveEncoderStats.speed,
+    recordDurationSec,
+    state.settings.autoProtectFps,
+    state.settings.fps,
+    state.settings.nvencProfile,
+  ]);
 
   // Sample real-time incoming Game / Display capture FPS at 2 Hz (500ms) while capturing, streaming, or recording
   useEffect(() => {
@@ -5904,6 +6026,7 @@ export default function App() {
             recordingSetupOpen ||
             gameProfilesOpen ||
             autoConfigOpen ||
+            soundCheckOpen ||
             sessionSummaryOpen ||
             commandPaletteOpen
           }
@@ -5911,6 +6034,33 @@ export default function App() {
           onOpenGameProfiles={() => setGameProfilesOpen(true)}
           onOpenAutoConfig={() => setAutoConfigOpen(true)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onChangeExperienceMode={(mode) => {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, studioExperienceMode: mode },
+            }));
+            flashStatus(
+              mode === 'simple'
+                ? 'Simple Mode active — effortless 16:9 canvas, visual scenes & auto-tuned controls'
+                : 'Pro Studio active — full multi-track mixer, scenes/sources dock & telemetry unlocked'
+            );
+          }}
+          onOpenSoundCheck={() => setSoundCheckOpen(true)}
+          onReTuneAutoPilot={() => {
+            void handleRunSilentAutoPilot(true);
+          }}
+          onToggleAutoProtectFps={() => {
+            const next = state.settings.autoProtectFps === false;
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, autoProtectFps: next },
+            }));
+            flashStatus(
+              next
+                ? 'Auto-Protect Game FPS ON — automatically keeps gameplay smooth if GPU load spikes'
+                : 'Auto-Protect Game FPS OFF'
+            );
+          }}
           onChangeVocalPreset={(preset) => {
             const resolved = resolveVocalChainConfig(preset);
             setState((prev) => ({
@@ -6561,6 +6711,68 @@ export default function App() {
             ...streamPatch,
           }));
           flashStatus(`Auto-Config applied: ${summaryLabel}`);
+        }}
+      />
+      )}
+
+      {soundCheckOpen && (
+      <SoundCheckModal
+        open={soundCheckOpen}
+        onClose={() => setSoundCheckOpen(false)}
+        mediaEngine={mediaEngineRef.current!}
+        channels={state.audioChannels}
+        micLive={micLive}
+        onEnsureMicConnected={async () => {
+          const engine = mediaEngineRef.current;
+          if (!engine) return false;
+          const micCh = state.audioChannels.find((c) => c.id === 'ch-mic');
+          const res = await engine.startMicCapture(micCh, state.settings.selectedMicDeviceId || undefined);
+          if (res.ok) {
+            setMicLive(true);
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, recordMicAudio: true },
+            }));
+            return true;
+          }
+          return false;
+        }}
+        onApplyCalibration={(cal) => {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              audioDuckingEnabled: true,
+              audioDuckingAmountDb: cal.duckingAmountDb,
+              micNoiseGateEnabled: true,
+              micNoiseGateThresholdDb: cal.recommendedGateThresholdDb,
+              vocalChain: resolveVocalChainConfig('broadcast'),
+              recordSystemAudio: true,
+            },
+            audioChannels: prev.audioChannels.map((ch) => {
+              if (ch.id === 'ch-mic') {
+                return {
+                  ...ch,
+                  volumeDb: cal.recommendedMicDb,
+                  muted: false,
+                  filters: {
+                    ...ch.filters,
+                    noiseSuppression: true,
+                    compressor: true,
+                  },
+                };
+              }
+              if (ch.id === 'ch-desktop') {
+                return {
+                  ...ch,
+                  volumeDb: cal.recommendedGameDb,
+                  muted: false,
+                };
+              }
+              return ch;
+            }),
+          }));
+          flashStatus(cal.plainResultSummary);
         }}
       />
       )}

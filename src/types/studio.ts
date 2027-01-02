@@ -440,7 +440,12 @@ export interface RecordingItem {
   starred?: boolean;
 }
 
+export type StudioExperienceMode = 'simple' | 'pro';
+
 export interface StudioSettings {
+  studioExperienceMode?: StudioExperienceMode;
+  autoProtectFps?: boolean;
+  autoPilotInitialized?: boolean;
   activePresetId: string;
   resolution: ResolutionId;
   customWidth?: number;

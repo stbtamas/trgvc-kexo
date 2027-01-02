@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.22.0] - 2027-01-02
+
+### Added & Upgraded (Zero-Knowledge Creator Experience + 2027 Spatial Obsidian Redesign)
+- **1-Click `Simple Mode | Pro Studio` Workspace Switch (`SimpleStudioDeck.tsx`, `StudioView.tsx`, `App.tsx`)**:
+  - **Simple Mode (Default)**: Launches directly into an effortless, clutter-free 16:9 widescreen stage with two plain-English sliders (**`My Voice`** and **`Game Sound`**), visual 16:9 scene layout cards, instant Replay/Screenshot/Clip actions, and zero intimidating encoder jargon.
+  - **1-Click `Pro Studio` Mode**: Instantly unlocks the full OBS-grade 3-pane broadcast console (multi-layer Scenes & Sources, Crop/PiP Inspector, full DSP Audio Mixer, Macros, and 3-tier `R / E / N` pipeline diagnostics) from the Studio workspace toolbar.
+- **Silent First-Launch Auto-Pilot & Plain-English Outcomes (`creatorAutopilot.ts`, `PresetsView.tsx`, `App.tsx`)**:
+  - Automatically probes GPU hardware encoders, CPU threads, display resolution/refresh rate, and storage write throughput on first studio launch—configuring optimal 16:9 60 FPS settings silently in the background with a 1-click **`Re-Tune PC`** refresh button and human-friendly outcome summaries.
+- **5-Second Guided Sound Check (`SoundCheckModal.tsx`, `creatorAutopilot.ts`, `AudioMixerPanel.tsx`)**:
+  - Interactive 5-second voice & room-noise check that measures vocal peak dB and ambient floor dB (with real microphone capture + instant 5s sample playback, or guided fallback calibration), then automatically balances **`My Voice`**, **`Game Sound`**, Noise Gate threshold, RNNoise background cleanup, Broadcast Vocal Chain, and Voice Auto-Ducking (`-9 dB`) in one click.
+- **Live Self-Healing FPS Guardrail — `Auto-Protect Game FPS` (`creatorAutopilot.ts`, `StudioView.tsx`, `PresetsView.tsx`, `App.tsx`)**:
+  - Enabled by default (`autoProtectFps: true`); continuously monitors live hardware encoder speed, queue depth, and frame drops during gameplay recording and automatically steps background encoder effort down to **`Safe Gaming (P1)` + Eco Preview** if GPU load spikes during heavy combat—protecting in-game FPS without interrupting the recording.
+- **Visual 16:9 Scene Layout Cards & Destination-Named 1-Click Exports (`SimpleStudioDeck.tsx`, `RecordingsView.tsx`, `ClipTrimmerModal.tsx`)**:
+  - Added miniature 16:9 schematic scene cards (*Game + Facecam*, *Clean Gameplay*, *Side-by-Side 16:9*, *Co-Stream Duo*, *Animated Intro*) and 1-click destination exports (**`YouTube 16:9`**, **`Discord <10 MB`**, and **`Shorts / TikTok 9:16`**) on every recording card and inside the Theater Player.
+- **2027 Spatial Obsidian Design System, Rebuilt Promo Landing Page & Docs (`index.css`, `index.html`, `PromoLandingPage.tsx`, `README.md`)**:
+  - Upgraded studio and marketing surfaces with refined Spatial Obsidian ambient lighting, specular hairline surfaces, interactive Simple vs. Pro Studio previewing, updated Schema.org structured metadata (`v2.22.0`), and comprehensive documentation.
+
+---
+
 ## [2.21.0] - 2027-01-02
 
 ### Added & Upgraded

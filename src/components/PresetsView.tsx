@@ -5,6 +5,7 @@ import {
   Cpu,
   Gauge,
   Plus,
+  ShieldCheck,
   Sliders,
   Trash2,
   Zap,
@@ -43,6 +44,7 @@ import {
   resolveActiveSimplePresetId,
 } from '../utils/smartPresets';
 import { analyze16x9Compliance } from '../utils/widescreen16x9';
+import { translatePresetToPlainEnglish } from '../utils/creatorAutopilot';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PresetsViewProps {
@@ -280,7 +282,27 @@ export function PresetsView({
   );
   const activeRemainingTimeLabel = useMemo(
     () => computeRemainingRecordingTimeLabel(availableStorageBytes, activeStorageEst.mbPerMinute),
-    [activeStorageEst.mbPerMinute, availableStorageBytes]
+    [availableStorageBytes, activeStorageEst.mbPerMinute]
+  );
+
+  const activePlainSummary = useMemo(
+    () =>
+      translatePresetToPlainEnglish({
+        activePresetId: settings.activePresetId,
+        resolutionShort: `${activeResolutionSpec.height}p`,
+        aspectRatioLabel: active16x9Info.ratioLabel,
+        fps: settings.fps,
+        remainingTimeLabel: activeRemainingTimeLabel,
+        autoProtectEnabled: settings.autoProtectFps !== false,
+      }),
+    [
+      active16x9Info.ratioLabel,
+      activeRemainingTimeLabel,
+      activeResolutionSpec.height,
+      settings.activePresetId,
+      settings.autoProtectFps,
+      settings.fps,
+    ]
   );
 
   const customPreviewEst = useMemo(
@@ -485,7 +507,7 @@ export function PresetsView({
   const isCustomActive = activeSimpleId === 'custom';
 
   return (
-    <main className="flex-1 overflow-y-auto bg-[#09090B]">
+    <main className="flex-1 overflow-y-auto kexo-ambient-stage">
       <div className="max-w-5xl mx-auto px-5 md:px-8 py-8 space-y-6">
         {/* Clean Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.06] pb-5">
@@ -493,8 +515,8 @@ export function PresetsView({
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#FAFAFA]">
               Quality Presets
             </h1>
-            <p className="text-sm text-[#A1A1AA] mt-1">
-              Run a quick PC Test for recommended settings, then choose Low PC, Balanced, Max Quality, or Custom.
+            <p className="text-sm text-[#A1A1AA] mt-1" data-testid="presets-plain-readiness">
+              {activePlainSummary.readinessLine} — pick a simple quality goal below or run a 2-second PC Test.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
@@ -587,6 +609,36 @@ export function PresetsView({
               <Gauge className={`w-4 h-4 ${testingPc ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>{testingPc ? 'Running PC Test…' : hasRunPcTest ? 'Run PC Test Again' : 'Run PC Test'}</span>
             </button>
+          </div>
+
+          {/* Self-Healing FPS Guardrail Row (Plain-English Beginner Safety Net) */}
+          <div
+            data-testid="presets-autoprotect-row"
+            className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#FAFAFA]">
+                  Auto-Protect Game FPS (Self-Healing Guardrail)
+                </div>
+                <p className="text-xs text-[#A1A1AA]">
+                  Keeps your game smooth by automatically easing background encoder effort if GPU load ever spikes during intense fights.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0" data-testid="presets-autoprotect-toggle">
+              <span className="text-xs font-medium text-[#D4D4D8]">
+                {settings.autoProtectFps !== false ? 'Protected' : 'Off'}
+              </span>
+              <ToggleSwitch
+                checked={settings.autoProtectFps !== false}
+                onChange={() =>
+                  onUpdateSettings({ autoProtectFps: settings.autoProtectFps === false })
+                }
+                ariaLabel="Toggle Auto-Protect Game FPS"
+              />
+            </div>
           </div>
 
           {/* Clean Unboxed Pre-Flight Readiness Strip */}

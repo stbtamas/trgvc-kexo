@@ -723,6 +723,9 @@ export const DEFAULT_PLUGINS: StudioPlugin[] = [
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
+  studioExperienceMode: 'simple',
+  autoProtectFps: true,
+  autoPilotInitialized: false,
   activePresetId: 'preset-balanced',
   resolution: '2560x1440',
   fps: 60,

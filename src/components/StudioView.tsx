@@ -80,6 +80,7 @@ import {
   StreamAlertEvent,
   StreamAlertKind,
   StreamWidgetsConfig,
+  StudioExperienceMode,
   StudioState,
   TransitionKind,
   TrgvcMotionVariant,
@@ -119,6 +120,7 @@ import { LiveChatDock } from './LiveChatDock';
 import { ObsImportModal } from './ObsImportModal';
 import { ObsImportCommitPayload } from './ObsImportPanel';
 import { PrivateGameHud } from './PrivateGameHud';
+import { SimpleStudioDeck } from './SimpleStudioDeck';
 import { SoundAlertsDock } from './SoundAlertsDock';
 import { SourceInspector } from './SourceInspector';
 import { StudioStatsBar } from './StudioStatsBar';
@@ -298,6 +300,10 @@ interface StudioViewProps {
   onChangeVocalPreset?: (preset: VocalChainPresetId) => void;
   hasLastSessionReport?: boolean;
   onOpenLastSessionReport?: () => void;
+  onChangeExperienceMode?: (mode: StudioExperienceMode) => void;
+  onOpenSoundCheck?: () => void;
+  onReTuneAutoPilot?: () => void;
+  onToggleAutoProtectFps?: () => void;
 }
 
 function SourceKindIcon({ kind }: { kind: SourceKind }) {
@@ -459,7 +465,13 @@ export function StudioView({
   onChangeVocalPreset,
   hasLastSessionReport = false,
   onOpenLastSessionReport,
+  onChangeExperienceMode,
+  onOpenSoundCheck,
+  onReTuneAutoPilot,
+  onToggleAutoProtectFps,
 }: StudioViewProps) {
+  const experienceMode: StudioExperienceMode = state.settings.studioExperienceMode ?? 'simple';
+  const isSimpleMode = experienceMode === 'simple';
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [obsImportOpen, setObsImportOpen] = useState(false);
   const [openStageMenu, setOpenStageMenu] = useState<StudioStageMenuId | null>(null);
@@ -1377,7 +1389,7 @@ export function StudioView({
   const stageHeader = (
     <div className="px-2 md:px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A1A1AA] shrink-0">
       <div className="flex flex-wrap items-center gap-2 min-w-0">
-        {!isVerticalWorkspace && responsiveTier === 'desktop' && (
+        {!isSimpleMode && !isVerticalWorkspace && responsiveTier === 'desktop' && (
           <button
             type="button"
             data-testid="toggle-left-dock-btn"
@@ -1461,6 +1473,61 @@ export function StudioView({
         ref={stageMenuBarRef}
         className="flex items-center justify-end gap-1.5 min-w-0 max-w-full"
       >
+        {/* 1-Click Segmented Experience Switch: Simple | Pro Studio */}
+        {onChangeExperienceMode && (
+          <div
+            role="group"
+            aria-label="Studio workspace mode"
+            className="inline-flex items-center p-0.5 rounded-xl bg-[#0D0E13] border border-white/[0.09] shrink-0"
+          >
+            <button
+              type="button"
+              data-testid="mode-toggle-simple"
+              aria-pressed={isSimpleMode}
+              onClick={() => onChangeExperienceMode('simple')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                isSimpleMode
+                  ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
+                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+              }`}
+            >
+              Simple
+            </button>
+            <button
+              type="button"
+              data-testid="mode-toggle-pro"
+              aria-pressed={!isSimpleMode}
+              onClick={() => onChangeExperienceMode('pro')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                !isSimpleMode
+                  ? 'bg-[#FAFAFA] text-[#09090B] font-semibold'
+                  : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+              }`}
+            >
+              Pro Studio
+            </button>
+          </div>
+        )}
+
+        {/* Live Self-Healing FPS Guardrail Toggle */}
+        {onToggleAutoProtectFps && (
+          <button
+            type="button"
+            data-testid="toggle-autoprotect-fps-btn"
+            aria-pressed={state.settings.autoProtectFps !== false}
+            onClick={onToggleAutoProtectFps}
+            title="Automatically lightens background encoder load if your game ever needs extra GPU headroom"
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              state.settings.autoProtectFps !== false
+                ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                : 'bg-[#111116] text-[#A1A1AA] border-white/[0.08] hover:text-[#FAFAFA]'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>FPS Guard {state.settings.autoProtectFps !== false ? 'On' : 'Off'}</span>
+          </button>
+        )}
+
         {onOpenCommandPalette && (
           <button
             type="button"
@@ -1476,6 +1543,8 @@ export function StudioView({
           </button>
         )}
 
+        {!isSimpleMode && (
+        <>
         {/* Menu 1: Capture (Sources, 100GB+ Storage, Automation & Safety) */}
         <div className="relative">
           <button
@@ -2202,6 +2271,8 @@ export function StudioView({
             )}
           </button>
         )}
+        </>
+        )}
       </div>
     </div>
   );
@@ -2214,7 +2285,9 @@ export function StudioView({
           ? 'w-full px-1 py-1 shrink-0'
           : responsiveTier !== 'desktop'
             ? 'w-full px-2.5 py-2 shrink-0'
-            : 'flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3'
+            : isSimpleMode
+              ? 'flex-1 min-h-[220px] px-3 py-1.5 md:px-4 md:py-2'
+              : 'flex-1 min-h-[280px] px-3 py-2 md:px-4 md:py-3'
       }`}
     >
       {state.studioMode ? (
@@ -2343,7 +2416,9 @@ export function StudioView({
                 ? 'aspect-video w-full max-w-[min(100%,calc(36vh*16/9))]'
                 : responsiveTier !== 'desktop'
                   ? 'aspect-video w-full max-w-[min(100%,calc(40vh*16/9))]'
-                  : 'w-full max-w-[min(100%,1200px,calc((100vh-196px)*16/9))] aspect-video'
+                  : isSimpleMode
+                    ? 'w-full max-w-[min(100%,1120px,calc(max(220px,100vh-448px)*16/9))] aspect-video'
+                    : 'w-full max-w-[min(100%,1200px,calc((100vh-196px)*16/9))] aspect-video'
           }`}
         >
           <canvas
@@ -2503,6 +2578,7 @@ export function StudioView({
                 onToggleMicLive={onToggleMicCapture}
                 onUpdateChannel={onUpdateAudioChannel}
                 onChangeVocalPreset={onChangeVocalPreset}
+                onOpenSoundCheck={onOpenSoundCheck}
               />
             </div>
           </aside>
@@ -2887,6 +2963,7 @@ export function StudioView({
           onToggleMicLive={onToggleMicCapture}
           onUpdateChannel={onUpdateAudioChannel}
           onChangeVocalPreset={onChangeVocalPreset}
+          onOpenSoundCheck={onOpenSoundCheck}
         />
       </div>
     ) : activeRightTab === 'fx' ? (
@@ -2994,12 +3071,71 @@ export function StudioView({
       />
     );
 
+  // EFFORTLESS 2027 SIMPLE MODE WORKSPACE (Zero Jargon · Spacious 16:9 Canvas + Visual Scene Cards + Two Audio Sliders)
+  if (isSimpleMode && !isVerticalWorkspace) {
+    return (
+      <div
+        data-studio-layout="simple"
+        data-testid="studio-simple-workspace"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto kexo-ambient-stage px-2.5 py-2 gap-1"
+      >
+        <div className="w-full max-w-[1160px] mx-auto flex-1 flex flex-col min-h-0">
+          {stageHeader}
+          {canvasViewport}
+        </div>
+        <SimpleStudioDeck
+          scenes={state.scenes}
+          activeSceneId={state.activeSceneId}
+          settings={state.settings}
+          audioChannels={state.audioChannels}
+          mediaEngine={mediaEngine}
+          resolutionShort={resSpec.shortLabel}
+          aspectRatioLabel={widescreenInfo.ratioLabel}
+          mbPerMinute={storageEstimate.mbPerMinute}
+          availableStorageBytes={availableStorageBytes}
+          displayLive={displayLive}
+          cameraLive={cameraLive}
+          micLive={micLive}
+          isRecording={isRecording}
+          isPaused={isPaused}
+          isLive={isLive}
+          replayBufferActive={replayBufferActive}
+          animateMeters={isVisible && previewPower.shouldAnimateMeters}
+          onSelectScene={onSelectScene}
+          onToggleDisplayCapture={onToggleDisplayCapture}
+          onToggleCameraCapture={onToggleCameraCapture}
+          onToggleMicCapture={onToggleMicCapture}
+          onUpdateAudioChannel={onUpdateAudioChannel}
+          onTogglePause={onTogglePause}
+          onToggleReplayBuffer={onToggleReplayBuffer}
+          onSaveReplay={onSaveReplay}
+          onTakeScreenshot={onTakeScreenshot}
+          onOpenManageBroadcast={onOpenManageBroadcast}
+          onOpenSoundCheck={() => onOpenSoundCheck?.()}
+          onReTuneAutoPilot={() => onReTuneAutoPilot?.()}
+          onSwitchToProStudio={() => onChangeExperienceMode?.('pro')}
+        />
+
+        <AddSourceModal
+          open={addSourceOpen}
+          onClose={() => setAddSourceOpen(false)}
+          onAdd={onAddSource}
+        />
+        <ObsImportModal
+          open={obsImportOpen}
+          onClose={() => setObsImportOpen(false)}
+          onCommitImport={onImportObsCollection}
+        />
+      </div>
+    );
+  }
+
   // COMPACT / HALF-SCREEN / MOBILE RESPONSIVE WORKSPACE (< 1080px)
   if (responsiveTier !== 'desktop') {
     return (
       <div
         data-studio-layout={responsiveTier}
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#070709] p-2 gap-2"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto kexo-ambient-stage p-2 gap-2"
       >
         {/* Top Stage: Header + Hero Canvas + Action Bar + Compact Telemetry */}
         <main className="rounded-2xl kexo-panel flex flex-col shrink-0">
@@ -3082,7 +3218,8 @@ export function StudioView({
   return (
     <div
       data-studio-layout="widescreen"
-      className={`flex-1 flex flex-row min-h-0 overflow-hidden bg-[#070709] p-2.5 ${
+      data-testid="studio-pro-workspace"
+      className={`flex-1 flex flex-row min-h-0 overflow-hidden kexo-ambient-stage p-2.5 ${
         draggingPane ? 'select-none cursor-col-resize' : ''
       }`}
     >

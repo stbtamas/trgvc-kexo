@@ -5,18 +5,23 @@ import {
   Check,
   Download,
   Laptop,
+  Mic,
   Monitor,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import heroCommandPhoto from '../assets/images/promo_broadcast_command_1798197902512.jpg';
 import audioStudioPhoto from '../assets/images/promo_audio_studio_1798197902457.jpg';
-import mobileDeckPhoto from '../assets/images/promo_mobile_deck_1798197903810.jpg';
+import mobileDeckPhoto from '../assets/images/promo_phone_front_deck_1798886944103.jpg';
 import deskRigPhoto from '../assets/images/kexo_promo_desk_rig_1797689205860.jpg';
 import { KEXO_APP_VERSION } from '../utils/desktopInstaller';
 import { KexoLogoMark } from './KexoIcons';
 
 type PromoOs = 'windows' | 'macos' | 'linux';
-type SuitePillarId = 'capture' | 'broadcast' | 'audio' | 'studio';
+type SuitePillarId = 'autopilot' | 'capture' | 'audio' | 'broadcast';
+type ExperiencePreviewMode = 'simple' | 'pro';
 
 interface PromoLandingPageProps {
   onLaunchStudio: () => void;
@@ -45,7 +50,7 @@ const OS_META: Record<
     label: 'Windows',
     cta: 'Download for Windows',
     subtitle:
-      'Windows 10 & 11 (64-bit) native desktop app with 1-click built-in FFmpeg GPU engine, zero-setup WASAPI audio, capture-excluded HUD, and permanent settings vault.',
+      'Windows 10 & 11 (64-bit) native desktop app shipping with bundled static FFmpeg GPU capture, Simple & Pro Studio modes, 5-Second Sound Check, Auto-Protect FPS, and zero-setup WASAPI audio.',
     packageLabel: 'NSIS Installer (.exe) & Portable',
     hardwareNote: 'DXGI · scale_cuda · NVENC · AMD AMF · Intel QSV · AV1',
   },
@@ -53,7 +58,7 @@ const OS_META: Record<
     label: 'macOS',
     cta: 'Download for macOS',
     subtitle:
-      'Universal native app for Apple Silicon (M1–M4) and Intel Macs with VideoToolbox hardware encoding, global hotkeys, and built-in auto-updates.',
+      'Universal native app for Apple Silicon (M1–M4) and Intel Macs with VideoToolbox hardware encoding, Silent Auto-Pilot, global hotkeys, and built-in auto-updates.',
     packageLabel: 'Universal (.dmg)',
     hardwareNote: 'ScreenCaptureKit · Apple VideoToolbox · HEVC / H.264',
   },
@@ -61,7 +66,7 @@ const OS_META: Record<
     label: 'Linux',
     cta: 'Download for Linux',
     subtitle:
-      'Native desktop build for Ubuntu, Fedora, Arch, and SteamOS with 1-click static FFmpeg setup, direct NVMe streaming, and persistent local config vault.',
+      'Native desktop build for Ubuntu, Fedora, Arch, and SteamOS with bundled static FFmpeg, direct NVMe recording, and atomic disk settings persistence.',
     packageLabel: 'AppImage & .deb (x64)',
     hardwareNote: 'PipeWire / X11 · VA-API · NVENC · Vulkan Video',
   },
@@ -85,158 +90,158 @@ interface SuitePillar {
 
 const SUITE_PILLARS: SuitePillar[] = [
   {
-    id: 'capture',
-    tabLabel: '01 · Native Capture',
-    eyebrow: 'Full-Hardware PC Engine',
-    headline: 'Hardware-direct capture engineered to keep 100% of your in-game FPS.',
+    id: 'autopilot',
+    tabLabel: '01. Zero-Config Simple Mode',
+    eyebrow: 'Built for Day-One Creators',
+    headline: 'Open the app, press Record, and get OBS-grade 16:9 quality automatically.',
     summary:
-      'Bypass browser bottlenecks completely. Kexo pipes frames directly from your GPU display surface through hardware scaling and CQP/ICQ encoding straight to NVMe storage.',
+      'Kexo eliminates bitrate calculators, encoder dropdowns, and audio routing headaches. Silent Auto-Pilot tunes your PC in the background while Auto-Protect guards your game FPS live.',
     metrics: [
-      { value: '8K · 120 FPS', label: 'Direct hardware capture ceiling' },
-      { value: '0% Preview GPU', label: '1-click preview kill & auto-pause' },
-      { value: 'MKV → MP4', label: 'Crash-proof write + instant remux' },
+      { value: '0 Settings', label: 'Silent first-launch GPU & SSD calibration' },
+      { value: '5 Seconds', label: 'Guided voice & game audio sound check' },
+      { value: '1 Click', label: 'Instant switch between Simple & Pro Studio' },
+    ],
+    items: [
+      {
+        title: 'Silent First-Launch Auto-Pilot',
+        detail:
+          'Automatically probes your GPU hardware encoders, monitor refresh rate, and SSD speed to configure distortion-free 16:9 60 FPS capture with plain-English readiness.',
+        spec: 'Auto-Tuned 16:9 · 1-Click Re-Tune PC',
+      },
+      {
+        title: 'Auto-Protect Game FPS Guardrail',
+        detail:
+          'Watches live encoder speed and frame pacing during intense fights—automatically easing background encoder effort to Safe Gaming (P1) so your game never stutters.',
+        spec: 'Self-healing P1 fallback · Zero dropped sessions',
+      },
+      {
+        title: 'Visual 16:9 Scene Layout Cards',
+        detail:
+          'Switch between Game + Facecam, Clean Gameplay, Co-Stream Duo, and Animated Intro using clear 16:9 miniature layout cards instead of abstract layer trees.',
+        spec: '16:9 Fit / Fill · Zero aspect stretch',
+      },
+      {
+        title: 'Destination-Named 1-Click Exports',
+        detail:
+          'Every finished recording features direct buttons for YouTube 16:9 master export, Discord <10 MB auto-fit compression, and Shorts / TikTok 9:16 vertical framing.',
+        spec: 'YouTube 16:9 · Discord <10 MB · Shorts 9:16',
+      },
+    ],
+  },
+  {
+    id: 'capture',
+    tabLabel: '02. Native 8K120 GPU Engine',
+    eyebrow: 'Full-Hardware PC Architecture',
+    headline: 'Hardware-direct DXGI capture with a real-time 360 Hz in-game FPS HUD.',
+    summary:
+      'Bundled native FFmpeg pipes frames directly from GPU VRAM through hardware scaling and CQP/ICQ encoding straight to NVMe storage—keeping 100% of your competitive frame rate.',
+    metrics: [
+      { value: '8K · 120 FPS', label: 'Direct hardware GPU capture ceiling' },
+      { value: 'Up to 360 Hz', label: 'Uncapped real-time In-Game FPS HUD' },
+      { value: 'MKV → MP4', label: 'Crash-proof recording + instant remux' },
     ],
     items: [
       {
         title: 'Multi-Monitor DXGI & GPU VRAM Scaling',
         detail:
-          'Pick any display by index and downscale 4K or 1440p gameplay inside GPU VRAM via scale_cuda—eliminating CPU frame copies and encoder overload warnings.',
+          'Target any display by index with dup_frames=1 constant pacing and downscale inside GPU VRAM via scale_cuda—eliminating CPU copies and false overload alerts.',
         spec: 'ddagrab · output_idx · scale_cuda',
       },
       {
-        title: 'Crash-Proof MKV + Auto-Remux to MP4',
+        title: 'Real-Time 360 Hz Capture-Excluded HUD',
         detail:
-          'Write long sessions safely into resilient MKV containers, then automatically remux losslessly to edit-ready MP4 the moment recording stops.',
-        spec: 'Zero corrupt files · FFmpeg -c copy',
+          'Track true uncapped game FPS, frame-time ms, and encoder health on a transparent click-through Windows overlay that stays completely invisible in your videos.',
+        spec: 'WDA_EXCLUDEFROMCAPTURE · 2 Hz live sync',
       },
       {
-        title: 'CQP / ICQ Quality & HDR10 Tone-Mapping',
+        title: 'Crash-Proof MKV & OBS Hybrid MP4',
         detail:
-          'Constant-quality NVENC, AMF, QSV, VideoToolbox, and AV1 encoding shrinks SSD files by 30–50% while automatically preserving contrast on HDR monitors.',
-        spec: '4 Smart Presets · Hable / Mobius HDR',
+          'Record marathon sessions into resilient MKV or fragmented Hybrid MP4 containers that auto-finalize losslessly to universal +faststart MP4 on stop.',
+        spec: 'Zero corrupt files · Mid-session crash rescue',
       },
       {
-        title: 'Low-RAM Replay Ring & Per-Game Profiles',
+        title: '0% Preview GPU & Distortion-Free 16:9',
         detail:
-          'Auto-detect running games to switch bitrate, FPS, and scenes on launch, while rolling replay buffers stream directly to SSD instead of eating system RAM.',
-        spec: '100 GB+ NVMe · Auto Game Detect',
-      },
-    ],
-  },
-  {
-    id: 'broadcast',
-    tabLabel: '02 · 2K60 Broadcast',
-    eyebrow: 'Direct GPU Live Streaming',
-    headline: 'Razor-sharp 2K 60 FPS streams with built-in network protection.',
-    summary:
-      'Go live on YouTube, Twitch, Kick, and TikTok Live simultaneously from one GPU pipeline—with automatic upload testing, congestion recovery, and privacy safeguards.',
-    metrics: [
-      { value: '2K · 60 FPS', label: 'Enhanced RTMP HEVC & AV1 ingest' },
-      { value: 'Dual-Encode', label: 'Stream bitrate + clean CQP local master' },
-      { value: 'Auto-Guard', label: 'Exponential reconnect + congestion guard' },
-    ],
-    items: [
-      {
-        title: 'Enhanced RTMP (HEVC / AV1) & SRT',
-        detail:
-          'Deliver twice the visual detail per megabit on YouTube 1440p60 with hardware HEVC or AV1, or broadcast over ultra-low-latency SRT links.',
-        spec: 'YouTube · Twitch · Kick · SRT',
-      },
-      {
-        title: '1-Click Bandwidth Test & Congestion Guard',
-        detail:
-          'Measure real upload stability before going live, automatically lock safe headroom, and recover cleanly from ISP drops with exponential backoff reconnect.',
-        spec: 'Live RTT monitor · Auto-reconnect',
-      },
-      {
-        title: 'Simultaneous Dual-Encode & Alt+Tab Guard',
-        detail:
-          'Stream at platform-safe CBR while recording a high-bitrate CQP master locally—and automatically freeze or blur the feed the instant you Alt+Tab.',
-        spec: 'Dual output · Alt+Tab privacy',
-      },
-      {
-        title: 'Animated Scenes, OBS Import & Vertical Chat',
-        detail:
-          'Import existing OBS Studio scene collections in seconds, run animated TRGVC broadcast overlays, and dock live multi-platform chat on a vertical side monitor.',
-        spec: 'OBS .json import · 1080×1920 layout',
+          'Halt background preview rendering completely while in-game and automatically fit 21:9 Ultrawide or 16:10 laptop screens cleanly into 16:9 widescreen.',
+        spec: '0 Hz preview sleep · 16:9 safe-zone grid',
       },
     ],
   },
   {
     id: 'audio',
-    tabLabel: '03 · Audio & Mixing',
+    tabLabel: '03. 5s Sound Check & WASAPI',
     eyebrow: 'Zero-Setup Broadcast Audio',
-    headline: 'Native game sound at 0.0 dB—with isolated tracks for editing.',
+    headline: 'Perfectly balanced voice and game sound in 5 seconds—no virtual cables.',
     summary:
-      'No virtual cables, no Stereo Mix hacks, and no muffled browser capture. Kexo grabs pristine 48 kHz Windows WASAPI system audio automatically and isolates every voice.',
+      'Speak normally for 5 seconds and let Kexo set microphone gain, room noise cleanup, vocal compression, and automatic game ducking on top of a drift-free 48 kHz WASAPI pipe.',
     metrics: [
-      { value: '48 kHz · 320k', label: 'Bit-perfect native WASAPI pipe' },
-      { value: '3 Tracks', label: 'Isolated Game, Discord & Mic streams' },
-      { value: 'RNNoise DSP', label: 'Real-time voice gate, comp & ducking' },
+      { value: '48 kHz · 320k', label: 'Off-main-thread AudioWorklet WASAPI pipe' },
+      { value: '3 Tracks', label: 'Isolated Game, Discord & Mic MP4 streams' },
+      { value: '-9 dB Duck', label: 'Automatic game volume dip when you speak' },
     ],
     items: [
       {
+        title: '5-Second Guided Sound Check',
+        detail:
+          'Measures your real vocal peak and room hum, plays back a 5-second test sample, and balances My Voice and Game Sound automatically in a single click.',
+        spec: 'Peak & floor analysis · Instant test playback',
+      },
+      {
         title: 'Zero-Setup Native WASAPI Loopback',
         detail:
-          'Capture the exact native audio stream leaving your speakers or gaming headset automatically at 0.0 dB gain with sub-10 ms sync.',
+          'Captures bit-perfect native Windows game audio straight from your headphones or speakers at 0.0 dB with asynchronous drift compensation and USB hot-plug recovery.',
         spec: 'Direct WASAPI · Zero virtual cables',
       },
       {
-        title: '3-Track Multi-Stream MP4 Recording',
+        title: '3-Track Isolated MP4 Stems',
         detail:
-          'Write Game Audio (Track 1), Discord/Chat (Track 2), and Microphone (Track 3) into a single MP4 ready for Premiere Pro or DaVinci Resolve.',
-        spec: 'Discrete tracks · NLE-ready timeline',
+          'Writes Game Audio (Track 1), Discord Voice (Track 2), and Microphone (Track 3) into one edit-ready MP4 for Premiere Pro or DaVinci Resolve.',
+        spec: 'Discrete NLE tracks · Per-app routing',
       },
       {
-        title: 'Real-Time Voice Chain & Auto-Ducking',
+        title: 'RNNoise AI Cleanup & VOD Music Split',
         detail:
-          'Clean keyboard and fan noise with RNNoise suppression, tighten vocals with Noise Gate and Compressor, and duck gameplay automatically when you speak.',
-        spec: 'RNNoise · Gate · Compressor · Ducking',
-      },
-      {
-        title: 'Twitch VOD Music Exclusion',
-        detail:
-          'Route background music exclusively to your live broadcast mix while stripping it cleanly from saved VOD and archive tracks.',
-        spec: 'DMCA-safe VOD split · Live VU meters',
+          'Eliminates mechanical keyboard clicks and fan hum with RNNoise + Noise Gate, while excluding background music from saved Twitch VOD archives.',
+        spec: 'RNNoise · Compressor · DMCA-safe VOD track',
       },
     ],
   },
   {
-    id: 'studio',
-    tabLabel: '04 · Studio, HUD & Vault',
-    eyebrow: 'Control, Overlays & Post-Production',
-    headline: 'Every overlay, macro, and publishing tool inside one workspace.',
+    id: 'broadcast',
+    tabLabel: '04. 2K60 Live & Instant Ship',
+    eyebrow: 'Streaming, Phone Deck & Finishing',
+    headline: 'Broadcast 2K 60 FPS live and ship clips without opening another app.',
     summary:
-      'From click-through in-game telemetry and phone QR deck control to ~1-second lossless clipping and permanent disk settings persistence across every update.',
+      'Stream to YouTube, Twitch, Kick, and SRT with automatic Dynamic Bitrate protection, control scenes from your phone over Wi-Fi QR, and cut highlights losslessly in ~1 second.',
     metrics: [
-      { value: '~1s Trim', label: 'Native FFmpeg lossless stream-copy' },
-      { value: '<10 MB', label: '1-click Discord clip compression' },
-      { value: 'Port 41731', label: 'Pinned origin + atomic disk vault' },
+      { value: '2K · 60 FPS', label: 'Enhanced RTMP (HEVC / AV1) & SRT live' },
+      { value: '~1s Trim', label: 'Lossless FFmpeg stream-copy clipper' },
+      { value: '<10 MB', label: '1-click Discord clip auto-compression' },
     ],
     items: [
       {
-        title: 'Resizable Workspace & Capture-Excluded HUD',
+        title: 'Enhanced RTMP (HEVC / AV1) & Dynamic Bitrate',
         detail:
-          'Snap collapsible docks onto narrow side monitors, jump anywhere with Ctrl+K, and monitor FPS, timer, and P99 frame-time on a click-through WDA HUD invisible to viewers.',
-        spec: 'Ctrl+K Palette · WDA HUD · Input Overlay',
+          'Probe real upload headroom before going live, stream 1440p60 HEVC/AV1 alongside a local CQP master, and ride out ISP congestion without dropped connections.',
+        spec: 'DBR hysteresis · R / E / N live stats bar',
       },
       {
-        title: 'Auto-Clipper & Multi-Action Macro Sequencer',
+        title: 'Phone QR Stream Deck & WebRTC Guest Cam',
         detail:
-          'Stamp Kill, Clutch, or Victory markers live, batch-merge multi-kill windows into SSD clips, and chain scene switches, mic mute, SFX, and alerts on one hotkey.',
-        spec: 'Global F-keys · Multi-step macros',
+          'Scan a local Wi-Fi QR code to trigger scenes, markers, and macros from any phone with zero login—or bring co-streamers onto your canvas via peer-to-peer WebRTC.',
+        spec: 'Local Wi-Fi QR · P2P WebRTC co-stream',
       },
       {
-        title: 'Thumbnail Studio, Chapters & Discord <10 MB',
+        title: '~1s Lossless Trimmer & Cinema Theater',
         detail:
-          'Scrub any frame to export 16:9 YouTube or 9:16 TikTok covers, compress highlights under 10 MB for Discord, and auto-prune unstarred footage with Smart SSD Quota.',
-        spec: '16:9 / 9:16 Covers · Smart SSD Quota',
+          'Step frame-by-frame (-1f / +1f) in the Cinema Theater Player, grab full-res PNG stills, auto-cut dead air, burn Word-Pop captions, and design 16:9 or 9:16 thumbnails.',
+        spec: 'Waveform scrub · Auto-Clipper queue',
       },
       {
-        title: 'Permanent Login & Disk Settings Vault',
+        title: 'Permanent Login & Self-Healing Disk Vault',
         detail:
-          'Your account session, scenes, audio routing, and hardware presets persist atomically in your OS userData vault and never reset after restarts or app updates.',
-        spec: 'Atomic JSON Vault · Optional Cloud Sync',
+          'Pins desktop origin port 41731 and mirrors your scenes, audio calibration, and presets atomically with .bak recovery across every restart and app update.',
+        spec: 'Atomic JSON vault · Smart SSD quota',
       },
     ],
   },
@@ -248,34 +253,34 @@ const COMPARISON_ROWS: {
   legacy: string;
 }[] = [
   {
-    capability: 'GPU Capture & Scaling',
-    kexo: 'Native DXGI + scale_cuda VRAM scaling + 1-click Preview Kill (0% GPU)',
-    legacy: 'CPU frame copies, manual canvas scaling & preview overhead',
+    capability: 'First-Time Setup',
+    kexo: 'Silent Auto-Pilot + Simple Mode + 5-Second Sound Check (ready in 1 click)',
+    legacy: 'Manual encoder bitrates, canvas scaling math & audio device routing',
   },
   {
-    capability: 'Native Game Audio',
-    kexo: 'Zero-setup WASAPI loopback (0.0 dB) + 3 isolated Game/Discord/Mic tracks',
-    legacy: 'Virtual audio cables, Stereo Mix routing & sync drift',
+    capability: 'In-Game FPS Protection',
+    kexo: 'Native DXGI + scale_cuda + Auto-Protect FPS self-healing + 0% Preview GPU',
+    legacy: 'Preview GPU contention and unexpected mid-match encoder overload',
   },
   {
-    capability: '2K 60 FPS Live Streaming',
-    kexo: 'Built-in Enhanced RTMP (HEVC/AV1), SRT, Bandwidth Test & Auto-Reconnect',
-    legacy: 'Third-party plugins & manual bitrate trial-and-error',
+    capability: 'In-Game FPS & Telemetry HUD',
+    kexo: 'Uncapped 360 Hz live game FPS + encoder FPS on a capture-excluded HUD',
+    legacy: 'Requires separate RivaTuner/Afterburner OSD or shows up inside recordings',
   },
   {
-    capability: 'Crash Protection',
-    kexo: 'Automatic MKV recording with instant lossless MP4 auto-remux on stop',
-    legacy: 'Manual remux step or unplayable MP4 after crashes',
+    capability: 'Game & Mic Audio',
+    kexo: 'Zero-setup WASAPI (0.0 dB), 3 isolated MP4 tracks, RNNoise & Auto-Ducking',
+    legacy: 'Virtual audio cables, clipping microphones & manual ducking filters',
   },
   {
-    capability: 'Clips, Covers & Discord',
-    kexo: 'Built-in ~1s lossless trim, Auto-Clipper, Thumbnail Studio & <10 MB export',
-    legacy: 'Export to separate editor, cover designer & file compressor',
+    capability: '2K 60 FPS Live Broadcast',
+    kexo: 'Built-in Enhanced RTMP (HEVC/AV1), SRT, Upload Speed Test & Dynamic Bitrate',
+    legacy: 'Third-party plugins and manual stream bitrate guesswork',
   },
   {
-    capability: 'Updates & Settings Vault',
-    kexo: 'Pinned desktop origin + atomic disk vault keeps login & presets intact',
-    legacy: 'Manual profile backups and frequent re-authentication',
+    capability: 'Export & Sharing',
+    kexo: '1-click YouTube 16:9, Discord <10 MB, Shorts 9:16, ~1s trim & Thumbnail Studio',
+    legacy: 'Separate video editor, vertical crop tool & external file compressor',
   },
 ];
 
@@ -284,7 +289,8 @@ export function PromoLandingPage({
   onOpenInstallerModal,
 }: PromoLandingPageProps) {
   const [selectedOs, setSelectedOs] = useState<PromoOs>(detectVisitorOs);
-  const [activePillarId, setActivePillarId] = useState<SuitePillarId>('capture');
+  const [activePillarId, setActivePillarId] = useState<SuitePillarId>('autopilot');
+  const [previewMode, setPreviewMode] = useState<ExperiencePreviewMode>('simple');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [audioImgFailed, setAudioImgFailed] = useState(false);
   const [deckImgFailed, setDeckImgFailed] = useState(false);
@@ -297,14 +303,14 @@ export function PromoLandingPage({
   return (
     <div
       data-testid="promo-landing-page"
-      className="min-h-screen w-full bg-[#09090B] text-[#FAFAFA] overflow-x-hidden flex flex-col"
+      className="min-h-screen w-full kexo-ambient-stage text-[#FAFAFA] overflow-x-hidden flex flex-col"
     >
-      {/* Top Navigation — Strict 3-Zone Centered Contract */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/95 backdrop-blur-md">
-        <div className="mx-auto grid h-16 max-w-6xl grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center gap-6 px-4 sm:px-6">
+      {/* Top Navigation — Strict 3-Zone Contract */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
           <a
             href="#top"
-            className="justify-self-start inline-flex items-center gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight text-[#FAFAFA] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
+            className="inline-flex items-center gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight text-[#FAFAFA] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
           >
             <KexoLogoMark className="w-6 h-6 shrink-0" />
             <span>Kexo Studio</span>
@@ -312,19 +318,19 @@ export function PromoLandingPage({
 
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center justify-center gap-7 text-sm font-medium text-[#A1A1AA]"
+            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#A1A1AA]"
           >
+            <a
+              href="#experience"
+              className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+            >
+              Experience
+            </a>
             <a
               href="#suite"
               className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
             >
-              Suite
-            </a>
-            <a
-              href="#studio"
-              className="hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
-            >
-              Audio &amp; Deck
+              Capabilities
             </a>
             <a
               href="#compare"
@@ -347,12 +353,12 @@ export function PromoLandingPage({
             </a>
           </nav>
 
-          <div className="justify-self-end shrink-0">
+          <div className="shrink-0">
             <button
               type="button"
               onClick={onLaunchStudio}
               data-testid="promo-launch-studio-header"
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-[#FAFAFA] hover:bg-white px-3.5 sm:px-4 py-2 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-[#FAFAFA] hover:bg-white px-4 py-2 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
             >
               <span>Open Studio</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -362,25 +368,25 @@ export function PromoLandingPage({
       </header>
 
       <main id="top" className="flex-1">
-        {/* Flagship Full-App Hero */}
+        {/* Flagship Hero */}
         <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-10 pb-14 sm:pt-14 sm:pb-18">
           <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
-            <p className="text-xs font-medium tracking-wide text-[#A1A1AA]">
-              Kexo Studio v{KEXO_APP_VERSION} · Native Broadcast Suite for Windows, macOS &amp; Linux
+            <p className="text-xs font-medium text-[#A1A1AA] tabular-nums">
+              Kexo Studio v{KEXO_APP_VERSION} · Windows, macOS &amp; Linux · Zero-Config Auto-Pilot
             </p>
 
             <h1
-              className="mt-3.5 font-display font-bold tracking-tight text-[#FAFAFA] leading-[1.04] text-balance"
-              style={{ fontSize: 'clamp(2.25rem, 4.9vw, 4.15rem)' }}
+              className="mt-3.5 font-display font-bold tracking-tight text-[#FAFAFA] leading-[1.05] text-balance"
+              style={{ fontSize: 'clamp(2.3rem, 4.8vw, 4.1rem)' }}
             >
-              The native studio built for{' '}
-              <span className="whitespace-nowrap">full-speed</span> PC gaming.
+              Effortless on day one. Unstoppable at 8K 120 FPS.
             </h1>
 
             <p className="mt-4 max-w-2xl text-sm sm:text-base md:text-lg leading-relaxed text-[#A1A1AA] text-pretty">
-              Capture up to 8K 120 FPS straight from GPU VRAM, broadcast razor-sharp 2K 60 FPS via
-              Enhanced RTMP or SRT, mix zero-setup 3-track WASAPI audio, and trim clips losslessly
-              in ~1 second—all inside one lightweight desktop app.
+              Open Kexo and press Record—Silent Auto-Pilot tunes your GPU for crisp 16:9 gameplay,
+              5-Second Sound Check balances your voice and game audio automatically, and 1-Click Pro
+              Studio unlocks 3-track WASAPI, 2K60 Enhanced RTMP, and ~1-second lossless clipping
+              whenever you want full broadcast power.
             </p>
 
             <div className="mt-7 flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -405,7 +411,7 @@ export function PromoLandingPage({
             </div>
 
             <p className="mt-4 text-xs text-[#A1A1AA]">
-              Free &amp; offline-ready · 1-click FFmpeg GPU installer ·{' '}
+              Bundled FFmpeg GPU engine · Free &amp; offline-ready ·{' '}
               <a
                 href="/docs.html"
                 data-testid="promo-hero-docs-link"
@@ -417,57 +423,239 @@ export function PromoLandingPage({
           </div>
 
           {/* Dominant 16:9 Flagship Visual */}
-          <figure className="mx-auto mt-8 sm:mt-10 overflow-hidden rounded-xl sm:rounded-2xl border border-white/[0.09] bg-[#111114]">
+          <figure className="mx-auto mt-8 sm:mt-10 overflow-hidden rounded-2xl kexo-panel">
             <div className="aspect-[16/9] w-full bg-[#111114]">
               {!heroImgFailed ? (
                 <img
                   src={heroCommandPhoto}
-                  alt="Kexo Studio flagship dual-monitor broadcast desk running 2K60 gameplay capture and live mixer"
+                  alt="Kexo Studio flagship dual-monitor 16:9 broadcast desk running 2K60 gameplay capture and live mixer"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgFailed(true)}
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="h-full w-full bg-[#111114] flex items-center justify-center text-sm text-[#A1A1AA]">
-                  Kexo Studio Broadcast Command Desk
+                <div className="h-full w-full bg-gradient-to-br from-[#14161F] to-[#09090B] flex flex-col items-center justify-center gap-2 text-sm text-[#A1A1AA]">
+                  <KexoLogoMark className="w-10 h-10" />
+                  <span>Kexo Studio 16:9 Broadcast Command Workspace</span>
                 </div>
               )}
             </div>
           </figure>
 
-          {/* 4-Column Quantified Full-App Proof Strip */}
+          {/* 4-Column Quantified Proof Strip */}
           <div className="mt-10 sm:mt-12 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 border-y border-white/[0.08] py-8 text-center">
+            <div>
+              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
+                0 Settings
+              </p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Silent Auto-Pilot &amp; 5-Sec Sound Check</p>
+            </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
                 8K · 120 FPS
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Direct NVENC, AMF, QSV &amp; AV1 capture</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Direct DXGI, NVENC, AMF, QSV &amp; AV1</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
-                2K · 60 FPS Live
+                360 Hz HUD
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Enhanced RTMP HEVC/AV1, SRT &amp; Dual-Encode</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">Live in-game FPS &amp; Auto-Protect guard</p>
             </div>
             <div>
               <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
-                0% Preview GPU
+                1-Click Ship
               </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">1-click preview kill &amp; in-game auto-pause</p>
-            </div>
-            <div>
-              <p className="font-mono text-lg sm:text-2xl font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
-                3-Track · 48 kHz
-              </p>
-              <p className="mt-1.5 text-xs text-[#A1A1AA]">Native WASAPI Game, Discord &amp; Mic tracks</p>
+              <p className="mt-1.5 text-xs text-[#A1A1AA]">YouTube 16:9, Discord &lt;10 MB &amp; Shorts 9:16</p>
             </div>
           </div>
         </section>
 
-        {/* Interactive 4-Pillar Full-Suite Explorer */}
-        <section id="suite" className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
+        {/* Interactive Dual-Experience Showcase: Simple Mode vs. Pro Studio */}
+        <section id="experience" className="mx-auto max-w-6xl px-4 sm:px-6 py-12 sm:py-18">
           <div className="mx-auto max-w-2xl text-center">
-            <p className="text-xs font-medium text-[#E11D48]">Complete Broadcast Suite</p>
+            <p className="text-xs font-medium text-[#E11D48]">Two Workspaces, One Engine</p>
+            <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
+              Simple enough for your first clip. Deep enough for a tournament broadcast.
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-[#A1A1AA]">
+              Beginners never see an intimidating encoder tree, while seasoned streamers get every
+              OBS-grade control in a single click.
+            </p>
+          </div>
+
+          <div className="mt-8 flex justify-center">
+            <div
+              role="tablist"
+              aria-label="Preview Studio Experience Mode"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#111116] border border-white/[0.09] p-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewMode === 'simple'}
+                data-testid="promo-mode-preview-simple"
+                onClick={() => setPreviewMode('simple')}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  previewMode === 'simple'
+                    ? 'bg-[#FAFAFA] text-[#09090B]'
+                    : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Simple Mode (Default)</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewMode === 'pro'}
+                data-testid="promo-mode-preview-pro"
+                onClick={() => setPreviewMode('pro')}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  previewMode === 'pro'
+                    ? 'bg-[#FAFAFA] text-[#09090B]'
+                    : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Pro Studio (1-Click)</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            data-testid="promo-mode-preview-panel"
+            className="mt-7 rounded-2xl kexo-panel p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+          >
+            {previewMode === 'simple' ? (
+              <>
+                <div className="lg:col-span-5 space-y-4">
+                  <p className="text-xs font-medium text-emerald-400">
+                    Zero-Knowledge Default · Ready Out of the Box
+                  </p>
+                  <h3 className="font-display text-xl sm:text-2xl font-bold text-[#FAFAFA] text-balance">
+                    No bitrates, no CQP jargon, no audio routing guesswork.
+                  </h3>
+                  <p className="text-sm leading-relaxed text-[#A1A1AA]">
+                    Simple Mode centers your spacious 16:9 widescreen preview above visual scene
+                    layout cards, two plain-English audio sliders, a 5-Second Guided Sound Check,
+                    and an always-on FPS guardrail.
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={onLaunchStudio}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#FAFAFA] hover:bg-white px-4 py-2.5 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap"
+                    >
+                      <span>Try Simple Mode Now</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <Sparkles className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      Auto-Pilot Readiness
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      Displays plain-English status like &ldquo;Auto-Tuned · 1440p 16:9 · 60 FPS ·
+                      Space for 18 hrs&rdquo; with 1-click Re-Tune PC.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <Mic className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      5-Sec Sound Check
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      Speak for 5 seconds—Kexo sets My Voice, Game Sound, RNNoise cleanup, and
+                      auto-ducking so gunfire never drowns you out.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      Auto-Protect FPS
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      Automatically steps background encoder load to Safe Gaming (P1) if a heavy
+                      fight ever threatens your in-game frame rate.
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="lg:col-span-5 space-y-4">
+                  <p className="text-xs font-medium text-sky-400">
+                    Full Broadcast Command · Zero Compromises
+                  </p>
+                  <h3 className="font-display text-xl sm:text-2xl font-bold text-[#FAFAFA] text-balance">
+                    Every OBS-grade scene, encoder, and multi-track DSP control.
+                  </h3>
+                  <p className="text-sm leading-relaxed text-[#A1A1AA]">
+                    Flip to Pro Studio from the top workspace bar to access multi-layer Scenes &amp;
+                    Sources, 16:9 PiP corner snaps, per-channel Noise Gate/Compressor/Limiter chains,
+                    Multi-Action Macros, and live R / E / N pipeline telemetry.
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={onLaunchStudio}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#FAFAFA] hover:bg-white px-4 py-2.5 text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap"
+                    >
+                      <span>Explore Pro Studio</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <Monitor className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      16:9 Compositor &amp; PiP
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      16:9 Fit/Fill/Stretch framing, rule-of-thirds safe-zone overlay, 1-click
+                      corner PiP snaps, chroma key, and OBS .json import.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <Sliders className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      NVENC P1–P5 &amp; AV1
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      Choose Safe Gaming P1, OBS Balanced P4, Max Detail P5, Dual-NVENC Split, Hybrid
+                      MP4, and CQP/CBR up to 8K 120 FPS.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0D0E13] border border-white/[0.07] p-4 space-y-2">
+                    <Mic className="w-4 h-4 text-[#FB7185]" aria-hidden="true" />
+                    <h4 className="font-display text-sm font-semibold text-[#FAFAFA]">
+                      3-Track NLE Audio
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                      Discrete 48 kHz Game, Discord, and Mic MP4 tracks plus Twitch VOD music
+                      exclusion and nanosecond sync offsets.
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Interactive 4-Pillar Full-Suite Explorer */}
+        <section
+          id="suite"
+          className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 border-t border-white/[0.08]"
+        >
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="text-xs font-medium text-[#E11D48]">Complete Creator Platform</p>
             <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
               Everything you need to capture, stream, mix, and ship.
             </h2>
@@ -477,8 +665,8 @@ export function PromoLandingPage({
           <div className="mt-8 sm:mt-10 flex justify-center">
             <div
               role="tablist"
-              aria-label="Kexo Studio Platform Pillars"
-              className="inline-flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 rounded-xl bg-[#111114] border border-white/[0.08] p-1.5 max-w-full"
+              aria-label="Kexo Studio Platform Capabilities"
+              className="inline-flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 rounded-xl bg-[#111116] border border-white/[0.08] p-1.5 max-w-full"
             >
               {SUITE_PILLARS.map((pillar) => {
                 const active = pillar.id === activePillar.id;
@@ -509,7 +697,7 @@ export function PromoLandingPage({
             data-testid={`promo-suite-panel-${activePillar.id}`}
             className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
           >
-            <div className="lg:col-span-5 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-8">
+            <div className="lg:col-span-5 rounded-2xl kexo-panel p-6 sm:p-8 flex flex-col justify-between gap-8">
               <div>
                 <p className="text-xs font-medium text-[#E11D48]">{activePillar.eyebrow}</p>
                 <h3 className="mt-2.5 font-display text-xl sm:text-2xl font-bold tracking-tight text-[#FAFAFA] text-balance">
@@ -522,7 +710,10 @@ export function PromoLandingPage({
 
               <dl className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-4 border-t border-white/[0.08] pt-6">
                 {activePillar.metrics.map((metric) => (
-                  <div key={metric.label} className="flex flex-col lg:flex-row lg:items-baseline lg:justify-between gap-1">
+                  <div
+                    key={metric.label}
+                    className="flex flex-col lg:flex-row lg:items-baseline lg:justify-between gap-1"
+                  >
                     <dt className="text-xs text-[#71717A]">{metric.label}</dt>
                     <dd className="font-mono text-sm font-semibold text-[#FAFAFA] tabular-nums whitespace-nowrap">
                       {metric.value}
@@ -536,15 +727,13 @@ export function PromoLandingPage({
               {activePillar.items.map((item) => (
                 <article
                   key={item.title}
-                  className="rounded-2xl bg-[#111114] border border-white/[0.08] p-6 flex flex-col justify-between gap-5"
+                  className="rounded-2xl kexo-panel p-6 flex flex-col justify-between gap-5"
                 >
                   <div>
                     <h4 className="font-display text-base font-bold text-[#FAFAFA]">
                       {item.title}
                     </h4>
-                    <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                      {item.detail}
-                    </p>
+                    <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">{item.detail}</p>
                   </div>
                   <p className="border-t border-white/[0.06] pt-3.5 font-mono text-[11px] text-[#D4D4D8]">
                     {item.spec}
@@ -563,13 +752,13 @@ export function PromoLandingPage({
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-xs font-medium text-[#E11D48]">Hardware-First Craft</p>
             <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
-              Studio audio, wireless phone control, and instant post-production.
+              Studio audio, wireless phone control, and 1-click publishing.
             </h2>
           </div>
 
           <div className="mt-10 sm:mt-12 grid grid-cols-1 md:grid-cols-12 gap-6">
             {/* Large Photography Card 1: Audio Studio */}
-            <article className="md:col-span-7 overflow-hidden rounded-2xl bg-[#111114] border border-white/[0.08] flex flex-col">
+            <article className="md:col-span-7 overflow-hidden rounded-2xl kexo-panel flex flex-col">
               <div className="aspect-[16/9] md:aspect-auto md:h-[340px] w-full bg-[#0D0D10] overflow-hidden border-b border-white/[0.06]">
                 {!audioImgFailed ? (
                   <img
@@ -580,31 +769,30 @@ export function PromoLandingPage({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center text-sm text-[#A1A1AA]">
-                    Studio 3-Track Native Audio
+                  <div className="h-full w-full bg-gradient-to-br from-[#14161F] to-[#09090B] flex items-center justify-center text-sm text-[#A1A1AA]">
+                    5-Second Sound Check &amp; 3-Track Native WASAPI Audio
                   </div>
                 )}
               </div>
               <div className="p-6 sm:p-7 flex flex-col justify-between gap-4 flex-1">
                 <div>
                   <h3 className="font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                    Zero-Setup Native WASAPI &amp; 3-Track Isolation
+                    5-Second Sound Check &amp; 3-Track Native WASAPI
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                    Capture bit-perfect native game audio directly from your playback device at
-                    0.0 dB—no Stereo Mix or virtual audio cables. Separate Game, Discord, and
-                    Microphone onto discrete MP4 tracks with real-time RNNoise, gate, compressor,
-                    auto-ducking, and Twitch VOD music exclusion.
+                    Speak for 5 seconds to lock in clean vocal headroom, RNNoise fan/keyboard
+                    removal, and automatic game ducking—while capturing bit-perfect 0.0 dB WASAPI
+                    system audio and discrete Game, Discord, and Mic MP4 stems.
                   </p>
                 </div>
                 <p className="border-t border-white/[0.06] pt-3.5 font-mono text-xs text-[#D4D4D8]">
-                  48 kHz WASAPI · Track 1 Game · Track 2 Discord · Track 3 Mic
+                  5s Guided Calibration · 48 kHz WASAPI · Track 1 Game · Track 2 Discord · Track 3 Mic
                 </p>
               </div>
             </article>
 
             {/* Large Photography Card 2: Phone Remote Stream Deck */}
-            <article className="md:col-span-5 overflow-hidden rounded-2xl bg-[#111114] border border-white/[0.08] flex flex-col">
+            <article className="md:col-span-5 overflow-hidden rounded-2xl kexo-panel flex flex-col">
               <div className="aspect-[4/3] md:aspect-auto md:h-[340px] w-full bg-[#0D0D10] overflow-hidden border-b border-white/[0.06]">
                 {!deckImgFailed ? (
                   <img
@@ -615,7 +803,7 @@ export function PromoLandingPage({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center text-sm text-[#A1A1AA]">
+                  <div className="h-full w-full bg-gradient-to-br from-[#14161F] to-[#09090B] flex items-center justify-center text-sm text-[#A1A1AA]">
                     Phone QR Wireless Stream Deck
                   </div>
                 )}
@@ -628,7 +816,7 @@ export function PromoLandingPage({
                   <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
                     Scan a local Wi-Fi QR code to turn any iPhone or Android into a tactile
                     zero-login control deck for scenes, recording, markers, and macros—or drop
-                    teammates live onto your canvas via peer-to-peer WebRTC.
+                    teammates live onto your 16:9 stage via peer-to-peer WebRTC.
                   </p>
                 </div>
                 <p className="border-t border-white/[0.06] pt-3.5 font-mono text-xs text-[#D4D4D8]">
@@ -637,41 +825,40 @@ export function PromoLandingPage({
               </div>
             </article>
 
-            {/* Typographic Card 3: Invisible HUD & Macros */}
-            <article className="md:col-span-6 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-5">
+            {/* Typographic Card 3: Invisible 360 Hz HUD & FPS Guard */}
+            <article className="md:col-span-6 rounded-2xl kexo-panel p-6 sm:p-8 flex flex-col justify-between gap-5">
               <div>
-                <p className="font-mono text-xs text-[#71717A]">IN-GAME OVERLAYS &amp; AUTOMATION</p>
+                <p className="text-xs font-medium text-[#A1A1AA]">In-Game Telemetry &amp; Protection</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  Capture-Excluded HUD, Input Overlay &amp; Multi-Action Macros
+                  Capture-Excluded 360 Hz HUD &amp; Auto-Protect FPS
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  See live recording status, FPS, CPU/GPU temperatures, and P99 frame-time graphs
-                  on a transparent click-through Windows overlay that stays completely invisible to
-                  viewers. Show real-time WASD, mouse, or Xbox/PS5 controller inputs on stream, and
-                  fire multi-step macros with a single global hotkey.
+                  Monitor uncapped real-time In-Game FPS, Recording Encoder FPS, frame-time graphs,
+                  and CPU/GPU temps on a click-through Windows overlay that never appears in your
+                  footage—paired with live self-healing protection that keeps gameplay silky smooth.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 font-mono text-xs text-[#D4D4D8]">
-                WDA_EXCLUDEFROMCAPTURE · WASD/Gamepad Overlay · Global Hotkeys
+                WDA_EXCLUDEFROMCAPTURE · 360 Hz Game FPS · Auto-Protect Guard
               </p>
             </article>
 
-            {/* Typographic Card 4: Post-Production & Persistence */}
-            <article className="md:col-span-6 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 flex flex-col justify-between gap-5">
+            {/* Typographic Card 4: Destination Exports & Vault */}
+            <article className="md:col-span-6 rounded-2xl kexo-panel p-6 sm:p-8 flex flex-col justify-between gap-5">
               <div>
-                <p className="font-mono text-xs text-[#71717A]">FINISHING &amp; PERMANENT VAULT</p>
+                <p className="text-xs font-medium text-[#A1A1AA]">Destination Finishing &amp; Permanent Vault</p>
                 <h3 className="mt-2 font-display text-lg sm:text-xl font-bold text-[#FAFAFA]">
-                  ~1s Lossless Clipping, Thumbnail Studio &amp; Zero-Reset Updates
+                  YouTube 16:9, Discord &lt;10 MB, Shorts 9:16 &amp; Zero-Reset Updates
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#A1A1AA]">
-                  Auto-merge tagged kills and clutches, trim gigabyte recordings in ~1 second via
-                  native stream-copy, design 16:9 YouTube or 9:16 TikTok covers, and shrink clips
-                  under 10 MB for Discord. Every account session, scene, and preset stays locked in
-                  an atomic disk vault across restarts and updates.
+                  Export finished videos by destination instead of file codec: 1-click YouTube 16:9
+                  masters, automatic Discord &lt;10 MB compression, and vertical 9:16 Shorts with
+                  Word-Pop captions—while every login, scene, and preset persists safely in an
+                  atomic disk vault.
                 </p>
               </div>
               <p className="border-t border-white/[0.06] pt-4 font-mono text-xs text-[#D4D4D8]">
-                Auto-Clipper · Discord &lt;10 MB · Atomic Disk Vault + Cloud Sync
+                ~1s Lossless Cut · Cinema Theater Frame Grab · Atomic .bak Vault
               </p>
             </article>
           </div>
@@ -685,15 +872,17 @@ export function PromoLandingPage({
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-xs font-medium text-[#E11D48]">Why Creators Switch</p>
             <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
-              One native GPU pipeline instead of five fragile tools.
+              Zero-setup simplicity with native OBS-grade GPU throughput.
             </h2>
           </div>
 
-          <div className="mt-10 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114]">
-            <div className="hidden md:grid md:grid-cols-12 border-b border-white/[0.08] bg-[#0D0D10] px-6 py-3.5 text-xs font-mono uppercase tracking-wider text-[#71717A]">
-              <div className="col-span-3">Capability</div>
-              <div className="col-span-5 text-[#FAFAFA]">Kexo Studio v{KEXO_APP_VERSION}</div>
-              <div className="col-span-4">Multi-App Setup</div>
+          <div className="mt-10 overflow-hidden rounded-2xl kexo-panel">
+            <div className="hidden md:grid md:grid-cols-12 border-b border-white/[0.08] bg-[#0D0D11] px-6 py-3.5 text-xs font-medium text-[#A1A1AA]">
+              <div className="col-span-3">Workflow Stage</div>
+              <div className="col-span-5 text-[#FAFAFA] tabular-nums">
+                Kexo Studio v{KEXO_APP_VERSION}
+              </div>
+              <div className="col-span-4">Traditional Multi-App Setup</div>
             </div>
 
             <div className="divide-y divide-white/[0.06]">
@@ -706,10 +895,7 @@ export function PromoLandingPage({
                     {row.capability}
                   </div>
                   <div className="md:col-span-5 flex items-start gap-2.5 text-sm text-[#E4E4E7]">
-                    <Check
-                      className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{row.kexo}</span>
                   </div>
                   <div className="md:col-span-4 text-sm text-[#71717A]">{row.legacy}</div>
@@ -719,66 +905,18 @@ export function PromoLandingPage({
           </div>
         </section>
 
-        {/* 3-Step End-to-End Creator Workflow */}
-        <section
-          id="workflow"
-          className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 border-t border-white/[0.08]"
-        >
-          <div className="mx-auto max-w-2xl text-center mb-10 sm:mb-12">
-            <p className="text-xs font-medium text-[#E11D48]">End-to-End Pipeline</p>
-            <h2 className="mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA] text-balance">
-              From first frame to published clip without leaving Kexo.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
-            <div className="text-center md:text-left">
-              <p className="font-mono text-xs text-[#E11D48]">01 · Capture</p>
-              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                Launch any game at full FPS
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Kexo detects your game, applies your per-game profile, kills preview GPU load, and
-                streams hardware-encoded MKV footage with 3-track WASAPI audio straight to SSD.
-              </p>
-            </div>
-
-            <div className="text-center md:text-left">
-              <p className="font-mono text-xs text-[#E11D48]">02 · Broadcast</p>
-              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                Stream 2K 60 FPS with confidence
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Verify upload headroom with a 1-click speed test, go live via Enhanced RTMP or SRT
-                with automatic reconnect, and control scenes or macros from your phone QR deck.
-              </p>
-            </div>
-
-            <div className="text-center md:text-left">
-              <p className="font-mono text-xs text-[#E11D48]">03 · Ship</p>
-              <h3 className="mt-2 font-display text-lg font-bold text-[#FAFAFA]">
-                Clip, cover, and share in seconds
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                Auto-remux to MP4 on stop, trim clutches losslessly in ~1 second, render 16:9 or
-                9:16 thumbnails, compress clips under 10 MB for Discord, and export chapters.
-              </p>
-            </div>
-          </div>
-        </section>
-
         {/* Native Download Showcase — Balanced 12-Col Split */}
-        <section id="download" className="border-t border-white/[0.08] bg-[#0C0C0F]">
+        <section id="download" className="border-t border-white/[0.08] bg-[#0B0C10]">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 lg:py-24">
             <div className="mx-auto max-w-xl text-center">
-              <p className="text-xs font-medium text-[#E11D48]">Native Desktop App</p>
+              <p className="text-xs font-medium text-[#E11D48]">Native Desktop Suite</p>
               <h2 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#FAFAFA] text-balance">
                 Built for Windows, macOS &amp; Linux.
               </h2>
             </div>
 
             <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
-              <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114] aspect-[16/10] lg:aspect-auto lg:min-h-[380px]">
+              <div className="lg:col-span-7 overflow-hidden rounded-2xl kexo-panel aspect-[16/10] lg:aspect-auto lg:min-h-[380px]">
                 {!rigImgFailed ? (
                   <img
                     src={deskRigPhoto}
@@ -788,15 +926,15 @@ export function PromoLandingPage({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center text-sm text-[#A1A1AA]">
-                    Creator Desk Setup
+                  <div className="h-full w-full bg-gradient-to-br from-[#14161F] to-[#09090B] flex items-center justify-center text-sm text-[#A1A1AA]">
+                    Creator Dual-Monitor Desk Setup
                   </div>
                 )}
               </div>
 
               <div
                 data-testid="promo-download-card"
-                className="lg:col-span-5 flex flex-col items-center justify-between gap-7 rounded-2xl bg-[#111114] border border-white/[0.08] p-6 sm:p-8 text-center"
+                className="lg:col-span-5 flex flex-col items-center justify-between gap-7 rounded-2xl kexo-panel p-6 sm:p-8 text-center"
               >
                 <div className="flex flex-col items-center w-full">
                   {/* OS Selector */}
@@ -892,11 +1030,11 @@ export function PromoLandingPage({
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-6">
-            <a href="#suite" className="hover:text-[#FAFAFA] transition-colors">
-              Suite
+            <a href="#experience" className="hover:text-[#FAFAFA] transition-colors">
+              Experience
             </a>
-            <a href="#studio" className="hover:text-[#FAFAFA] transition-colors">
-              Audio &amp; Deck
+            <a href="#suite" className="hover:text-[#FAFAFA] transition-colors">
+              Capabilities
             </a>
             <a href="#compare" className="hover:text-[#FAFAFA] transition-colors">
               Compare

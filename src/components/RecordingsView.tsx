@@ -41,6 +41,8 @@ import {
   buildYouTubeChaptersBlock,
 } from '../utils/studioV26Features';
 import { buildNativeRecordingPlaybackUrl } from '../utils/recordingPipeline';
+import { ClipAspectMode } from '../utils/clipTrimmer';
+import { getDestinationExportOptions } from '../utils/creatorAutopilot';
 import { computeDiscordCompressionPlan } from '../utils/ultimateSuite';
 import { ClipTrimmerModal } from './ClipTrimmerModal';
 import { MontageStitcherModal } from './MontageStitcherModal';
@@ -150,6 +152,7 @@ export function RecordingsView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [trimmingItem, setTrimmingItem] = useState<RecordingItem | null>(null);
+  const [trimDefaultAspect, setTrimDefaultAspect] = useState<ClipAspectMode>('vertical-9-16');
   const [trimDefaultDiscord, setTrimDefaultDiscord] = useState(false);
   const [trimInitialRange, setTrimInitialRange] = useState<{
     startSec: number;
@@ -430,8 +433,41 @@ export function RecordingsView({
     setTrimmingItem(item);
   };
 
+  const destinationOptions = useMemo(() => getDestinationExportOptions(), []);
+
+  const handleDestinationExport = (
+    item: RecordingItem,
+    destinationId: 'youtube-16x9' | 'discord-10mb' | 'shorts-9x16'
+  ) => {
+    if (destinationId === 'youtube-16x9') {
+      if (item.nativeFilePath && typeof window !== 'undefined' && window.kexoDesktop?.showInFolder) {
+        void window.kexoDesktop.showInFolder(item.nativeFilePath).then((res) => {
+          if (res?.ok) {
+            onNotice?.(`Ready for YouTube 16:9 upload: revealed ${item.filename} on SSD.`);
+          } else if (res?.error) {
+            onNotice?.(res.error);
+          }
+        });
+      } else if (item.url) {
+        handleDownload(item.url, item.filename);
+        onNotice?.(`Exported full-quality YouTube 16:9 master: ${item.filename}`);
+      }
+      return;
+    }
+
+    if (destinationId === 'discord-10mb') {
+      void handleCompressForDiscord(item);
+      return;
+    }
+
+    setTrimDefaultAspect('vertical-9-16');
+    setTrimDefaultDiscord(false);
+    setTrimInitialRange(null);
+    setTrimmingItem(item);
+  };
+
   return (
-    <main className="flex-1 overflow-y-auto bg-[#09090B]">
+    <main className="flex-1 overflow-y-auto kexo-ambient-stage">
       <div className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.06] pb-6">
           <div>
@@ -439,7 +475,7 @@ export function RecordingsView({
               Recordings &amp; Clips
             </h1>
             <p className="mt-1 text-sm text-[#A1A1AA]">
-              Direct-to-Disk 100GB+ recordings, isolated microphone stems, and instant 9:16 Vertical Shorts trimming.
+              1-click exports for YouTube 16:9, Discord &lt;10 MB, and Shorts / TikTok 9:16—backed by direct SSD recording.
             </p>
           </div>
 
@@ -702,6 +738,33 @@ export function RecordingsView({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  data-testid="theater-export-youtube-btn"
+                  onClick={() => handleDestinationExport(theaterItem, 'youtube-16x9')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16161B] hover:bg-[#222229] border border-white/[0.1] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  <span>YouTube 16:9</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="theater-export-discord-btn"
+                  onClick={() => handleDestinationExport(theaterItem, 'discord-10mb')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border border-[#5865F2]/35 text-xs font-medium text-[#C7D2FE] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Discord &lt;10 MB</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="theater-export-shorts-btn"
+                  onClick={() => handleDestinationExport(theaterItem, 'shorts-9x16')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Shorts / TikTok 9:16</span>
+                </button>
+                <button
+                  type="button"
                   data-testid="theater-grab-png-btn"
                   onClick={() => handleGrabFramePng(theaterItem, theaterVideoRef.current)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FAFAFA] hover:bg-white text-xs font-semibold text-[#09090B] transition-colors whitespace-nowrap shrink-0"
@@ -709,37 +772,39 @@ export function RecordingsView({
                   <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Grab PNG Frame</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTrimDefaultDiscord(false);
-                    setTrimmingItem(theaterItem);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Trim Clip</span>
-                </button>
               </div>
             </div>
           </section>
         )}
 
         {visibleItems.length === 0 ? (
-          <div className="rounded-2xl kexo-panel p-14 text-center space-y-4">
+          <div className="rounded-2xl kexo-panel p-12 sm:p-14 text-center space-y-5" data-testid="recordings-empty-state">
             <div className="w-12 h-12 rounded-xl bg-[#18181D] border border-white/[0.08] mx-auto flex items-center justify-center text-[#A1A1AA]">
               <Film className="w-5 h-5" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <h2 className="font-display text-base font-semibold text-[#FAFAFA]">
                 {recordings.length === 0 ? 'No captures yet' : 'No matching recordings'}
               </h2>
               <p className="text-sm text-[#A1A1AA] max-w-md mx-auto">
                 {recordings.length === 0
-                  ? 'Start a gameplay recording, enable the rolling Replay Buffer, or capture a PNG screenshot from Kexo Studio to see it listed here.'
+                  ? 'Press Start Recording in Studio to capture crisp 16:9 gameplay. Every finished video gets 1-click exports ready for your favorite platforms:'
                   : 'Try clearing your search or game filter to view all saved captures.'}
               </p>
             </div>
+            {recordings.length === 0 && (
+              <div className="max-w-xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+                {destinationOptions.map((dest) => (
+                  <div
+                    key={dest.id}
+                    className="rounded-xl bg-[#0D0D12] border border-white/[0.07] px-3.5 py-2.5"
+                  >
+                    <div className="text-xs font-semibold text-[#FAFAFA]">{dest.label}</div>
+                    <div className="text-[11px] text-[#A1A1AA] mt-0.5">{dest.subtitle}</div>
+                  </div>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               onClick={recordings.length === 0 ? onBackToStudio : () => {
@@ -1083,6 +1148,40 @@ export function RecordingsView({
                         <>
                           <button
                             type="button"
+                            data-testid="export-youtube-16x9-btn"
+                            onClick={() => handleDestinationExport(item, 'youtube-16x9')}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>YouTube 16:9</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="export-discord-10mb-btn"
+                            disabled={compressingDiscordId === item.id}
+                            onClick={() => {
+                              handleDestinationExport(item, 'discord-10mb');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border border-[#5865F2]/35 text-[#C7D2FE] text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {compressingDiscordId === item.id ? 'Compressing...' : 'Discord <10 MB'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="export-shorts-9x16-btn"
+                            onClick={() => {
+                              handleDestinationExport(item, 'shorts-9x16');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>Shorts / TikTok 9:16</span>
+                          </button>
+                          <button
+                            type="button"
                             data-testid="open-theater-player-btn"
                             onClick={() => {
                               setTheaterItemId((prev) => (prev === item.id ? null : item.id));
@@ -1096,32 +1195,6 @@ export function RecordingsView({
                           >
                             <Maximize2 className="w-3.5 h-3.5 text-[#38BDF8]" />
                             <span>{theaterItem?.id === item.id ? 'In Theater' : 'Theater & Frame Grab'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="open-clip-trimmer-btn"
-                            onClick={() => {
-                              setTrimDefaultDiscord(false);
-                              setTrimmingItem(item);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/35 text-[#FDA4AF] text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Scissors className="w-3.5 h-3.5" />
-                            <span>Trim / 9:16 Short</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="discord-compress-btn"
-                            disabled={compressingDiscordId === item.id}
-                            onClick={() => {
-                              void handleCompressForDiscord(item);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border border-[#5865F2]/35 text-[#C7D2FE] text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>
-                              {compressingDiscordId === item.id ? 'Compressing...' : 'Discord <10 MB'}
-                            </span>
                           </button>
                         </>
                       )}
@@ -1228,10 +1301,12 @@ export function RecordingsView({
 
       <ClipTrimmerModal
         recording={trimmingItem}
+        defaultAspect={trimDefaultAspect}
         defaultDiscordMode={trimDefaultDiscord}
         initialRange={trimInitialRange}
         onClose={() => {
           setTrimmingItem(null);
+          setTrimDefaultAspect('vertical-9-16');
           setTrimDefaultDiscord(false);
           setTrimInitialRange(null);
         }}

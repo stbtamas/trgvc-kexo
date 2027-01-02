@@ -55,7 +55,7 @@ function downloadToFile(urlStr, destPath, redirectsLeft = 8) {
     }
     const req = https.get(
       urlStr,
-      { headers: { 'User-Agent': 'KexoStudioBuild/2.21.0' }, timeout: 90000 },
+      { headers: { 'User-Agent': 'KexoStudioBuild/2.22.0' }, timeout: 90000 },
       (res) => {
         const code = res.statusCode || 0;
         if (code >= 300 && code < 400 && res.headers.location) {

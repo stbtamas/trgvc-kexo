@@ -24,6 +24,7 @@ interface AudioMixerPanelProps {
   onToggleMicLive: () => void;
   onUpdateChannel: (channelId: string, patch: Partial<AudioChannel>) => void;
   onChangeVocalPreset?: (preset: VocalChainPresetId) => void;
+  onOpenSoundCheck?: () => void;
 }
 
 const VOCAL_PRESET_OPTIONS: Array<{ id: VocalChainPresetId; label: string }> = [
@@ -49,6 +50,7 @@ export function AudioMixerPanel({
   onToggleMicLive,
   onUpdateChannel,
   onChangeVocalPreset,
+  onOpenSoundCheck,
 }: AudioMixerPanelProps) {
   const [expandedFilterId, setExpandedFilterId] = useState<string | null>(null);
   const [clippedChannels, setClippedChannels] = useState<Record<string, boolean>>({});
@@ -124,22 +126,35 @@ export function AudioMixerPanel({
 
   return (
     <section aria-label="Audio Mixer" data-testid="audio-mixer-panel" className="flex flex-col">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06]">
         <h2 className="font-display text-xs font-semibold tracking-wide text-[#FAFAFA]">
           Audio Mixer
         </h2>
-        <button
-          type="button"
-          onClick={onToggleMicLive}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-            micLive
-              ? 'bg-[#10B981]/15 text-[#34D399] hover:bg-[#10B981]/25'
-              : 'bg-white/[0.06] text-[#D4D4D8] hover:bg-white/[0.11] hover:text-[#FAFAFA]'
-          }`}
-        >
-          {micLive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenSoundCheck && (
+            <button
+              type="button"
+              data-testid="mixer-sound-check-btn"
+              onClick={onOpenSoundCheck}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Headphones className="w-3 h-3" aria-hidden="true" />
+              <span>5s Check</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleMicLive}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              micLive
+                ? 'bg-[#10B981]/15 text-[#34D399] hover:bg-[#10B981]/25'
+                : 'bg-white/[0.06] text-[#D4D4D8] hover:bg-white/[0.11] hover:text-[#FAFAFA]'
+            }`}
+          >
+            {micLive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
           <span>{micLive ? 'Mic Live' : 'Connect Mic'}</span>
-        </button>
+          </button>
+        </div>
       </div>
 
       <div className="divide-y divide-white/[0.05]">

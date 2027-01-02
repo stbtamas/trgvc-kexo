@@ -41,6 +41,7 @@ import {
 
 interface ClipTrimmerModalProps {
   recording: RecordingItem | null;
+  defaultAspect?: ClipAspectMode;
   defaultDiscordMode?: boolean;
   initialRange?: { startSec: number; endSec: number; label?: string } | null;
   onClose: () => void;
@@ -50,6 +51,7 @@ interface ClipTrimmerModalProps {
 
 export function ClipTrimmerModal({
   recording,
+  defaultAspect = 'vertical-9-16',
   defaultDiscordMode = false,
   initialRange = null,
   onClose,
@@ -63,7 +65,7 @@ export function ClipTrimmerModal({
   const [endSec, setEndSec] = useState<number>(() =>
     Math.min(Math.max(1, recording?.durationSec || 10), 30)
   );
-  const [aspect, setAspect] = useState<ClipAspectMode>('vertical-9-16');
+  const [aspect, setAspect] = useState<ClipAspectMode>(defaultAspect);
   const [verticalFraming, setVerticalFraming] = useState<VerticalFramingMode>('split-cam');
   const [playing, setPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
@@ -116,10 +118,8 @@ export function ClipTrimmerModal({
     setErrorMsg(null);
     setAutoCutSilence(false);
     setDiscord10MbMode(defaultDiscordMode);
-    setInstantLosslessCopy(Boolean(recording.nativeFilePath && !defaultDiscordMode));
-    if (defaultDiscordMode) {
-      setAspect('landscape-16-9');
-    }
+    setInstantLosslessCopy(Boolean(recording.nativeFilePath && !defaultDiscordMode && defaultAspect === 'landscape-16-9'));
+    setAspect(defaultDiscordMode ? 'landscape-16-9' : defaultAspect);
     const chapterSeed =
       recording.chapters.length > 0
         ? recording.chapters.map((c) => c.label).join(' · ')
